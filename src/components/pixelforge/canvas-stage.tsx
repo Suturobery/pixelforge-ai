@@ -718,12 +718,33 @@ export function CanvasStage() {
       }
       const snap = getAiActivitySnapshot()
 
-      // 1. Hold-to-Compare Before/After peek takes precedence
+      // 1. Before/After compare (Hold peek OR Interactive Wipe Slider) takes precedence
       const cmp = snap.comparePreview
       if (cmp && cmp.clipId === activeClipId && cmp.frameId === activeFrameId && cmp.width === W && cmp.height === H) {
         const target = ensureRevealCanvas()
         if (!target) return
-        target.imgData.data.set(cmp.before)
+        if (cmp.mode === 'wipe') {
+          // Composite BEFORE on x < splitCol, AFTER (captured or live frame) on x >= splitCol
+          const splitCol = Math.round(Math.max(0, Math.min(1, cmp.splitRatio)) * W)
+          const afterBuf =
+            cmp.after && cmp.after.length === cmp.before.length
+              ? cmp.after
+              : offRef.current?.getContext('2d')?.getImageData(0, 0, W, H).data ?? cmp.before
+          const dst = target.imgData.data
+          for (let y = 0; y < H; y++) {
+            const rowStart = y * W * 4
+            const splitByte = rowStart + splitCol * 4
+            const rowEnd = rowStart + W * 4
+            if (splitCol > 0) {
+              dst.set(cmp.before.subarray(rowStart, splitByte), rowStart)
+            }
+            if (splitCol < W) {
+              dst.set(afterBuf.subarray(splitByte, rowEnd), splitByte)
+            }
+          }
+        } else {
+          target.imgData.data.set(cmp.before)
+        }
         target.rctx.putImageData(target.imgData, 0, 0)
         aiDisplayOverrideRef.current = true
         paintBoardRef.current?.(target.rcv)

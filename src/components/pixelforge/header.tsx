@@ -33,10 +33,17 @@ import {
   Loader2,
   Settings,
   Clock,
+  Film,
 } from 'lucide-react'
 import { NewProjectDialog, OpenProjectDialog, ResizeCanvasDialog } from './project-dialogs'
 import { ExportDialog } from './export-dialog'
+import { TimelapseDialog } from './timelapse-dialog'
 import { SettingsDialog } from './settings-dialog'
+import {
+  ensureTimelapseRecorderAttached,
+  getTimelapseSnapshot,
+  subscribeTimelapse,
+} from '@/lib/pixelforge/timelapse'
 
 interface ProjectSummary {
   id: string
@@ -180,7 +187,12 @@ export function Header() {
   const [openOpen, setOpenOpen] = useState(false)
   const [resizeOpen, setResizeOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  const [timelapseOpen, setTimelapseOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const timelapse = useSyncExternalStore(subscribeTimelapse, getTimelapseSnapshot, getTimelapseSnapshot)
+  useEffect(() => {
+    ensureTimelapseRecorderAttached()
+  }, [])
   const desktopChrome = useSyncExternalStore(
     noopSubscribe,
     getDesktopChromeSnapshot,
@@ -286,6 +298,26 @@ export function Header() {
             </TooltipTrigger>
             <TooltipContent>Settings</TooltipContent>
           </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Export speedpaint timelapse"
+                className="h-7 shrink-0 gap-1 px-2 text-xs text-zinc-300 hover:text-teal-200"
+                onClick={() => setTimelapseOpen(true)}
+              >
+                <Film className="h-3.5 w-3.5 text-teal-400" />
+                <span className="hidden lg:inline">Timelapse</span>
+                {timelapse.frames.length > 1 && (
+                  <span className="rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9px] text-teal-300">
+                    {timelapse.frames.length}
+                  </span>
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Export Speedpaint Timelapse (GIF / WebM)</TooltipContent>
+          </Tooltip>
           <Button
             size="sm"
             aria-label="Export assets"
@@ -301,6 +333,7 @@ export function Header() {
       <OpenProjectDialog open={openOpen} onOpenChange={setOpenOpen} />
       <ResizeCanvasDialog open={resizeOpen} onOpenChange={setResizeOpen} />
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} />
+      <TimelapseDialog open={timelapseOpen} onOpenChange={setTimelapseOpen} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </TooltipProvider>
   )

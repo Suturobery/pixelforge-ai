@@ -4,6 +4,12 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.0] — 2026-11-29
+- **Interactive Before/After Wipe Slider:** Toggle **Split** from the Live AI HUD pill or any Activity Feed row to drag a crisp vertical split-screen divider directly across the canvas (**BEFORE** on the left, **AFTER** on the right), with pointer-capture dragging, Left/Right keyboard nudging, and `Esc` to close.
+- **1-Click Speedpaint Timelapse Export (`GIF` & `WebM` Video):**
+  - Automatic session recorder captures manual strokes and live AI MCP edits (CRC32 deduplicated, smartly thinned up to 180 keyframes, zero canvas lag).
+  - New **Timelapse** button in the top bar and AI Activity Feed opens a live preview scrubber with configurable scale (`4×`–`16×`), FPS (`2`–`24`), final-frame hold (`0`–`3s`), custom background color, optional progressive serpentine brush-sweep interpolation, and optional `PixelForge AI` step badge for WebM videos ready for TikTok, Shorts, Reddit, and Discord.
+
 ## [0.8.0] — 2026-11-29
 - **Full Studio Co-Pilot MCP Pack (111 MCP Tools):** Added 15 new MCP tools giving paired IDE agents (Cursor, Claude Code, Codex, Windsurf, Antigravity) end-to-end studio control while preserving artist-first safety guardrails (`L0`/`L1`/`L2`, Pause AI, `dirty_project` guard).
 - **Direct Game-Engine Export & Smart Imports:**

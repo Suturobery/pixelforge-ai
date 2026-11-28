@@ -103,6 +103,8 @@ export interface AiActivityEntry {
   compare?: AiCompareSnapshot
 }
 
+export type AiCompareMode = 'hold' | 'wipe'
+
 export interface AiComparePreview {
   entryId: number
   clipId: string
@@ -110,7 +112,12 @@ export interface AiComparePreview {
   width: number
   height: number
   before: Uint8ClampedArray
+  /** Optional captured after-frame; canvas falls back to live composited pixels when absent. */
+  after?: Uint8ClampedArray
   label: string
+  mode: AiCompareMode
+  /** Horizontal split position in [0, 1] for 'wipe' mode (left = Before, right = After). */
+  splitRatio: number
 }
 
 export interface AiLiveSnapshot {
@@ -125,7 +132,7 @@ export interface AiLiveSnapshot {
 const MAX_SAMPLED_PIXELS = 900
 const MAX_ACTIVE_PULSES = 8
 const MAX_FEED_ENTRIES = 16
-const MAX_COMPARE_SNAPSHOTS = 3
+const MAX_COMPARE_SNAPSHOTS = 6
 const IDLE_BANNER_MS = 3_600
 const NOTICE_BANNER_MS = 2_400
 
@@ -250,7 +257,10 @@ export function setAiAutoFollow(follow: boolean): void {
   notify()
 }
 
-export function setAiComparePreview(entryId: number | null): void {
+export function setAiComparePreview(
+  entryId: number | null,
+  opts?: { mode?: AiCompareMode; splitRatio?: number },
+): void {
   if (entryId === null) {
     if (!activeCompare) return
     activeCompare = null
@@ -259,6 +269,9 @@ export function setAiComparePreview(entryId: number | null): void {
   }
   const entry = activityFeed.find((e) => e.id === entryId)
   if (!entry?.compare) return
+  const mode: AiCompareMode = opts?.mode ?? 'hold'
+  const rawSplit = opts?.splitRatio ?? (activeCompare?.entryId === entryId ? activeCompare.splitRatio : 0.5)
+  const splitRatio = Math.max(0, Math.min(1, Number.isFinite(rawSplit) ? rawSplit : 0.5))
   activeCompare = {
     entryId: entry.id,
     clipId: entry.compare.clipId,
@@ -266,8 +279,19 @@ export function setAiComparePreview(entryId: number | null): void {
     width: entry.compare.width,
     height: entry.compare.height,
     before: entry.compare.before,
+    after: entry.compare.after,
     label: entry.label,
+    mode,
+    splitRatio,
   }
+  notify()
+}
+
+export function setAiCompareSplitRatio(splitRatio: number): void {
+  if (!activeCompare || activeCompare.mode !== 'wipe') return
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(splitRatio) ? splitRatio : 0.5))
+  if (Math.abs(clamped - activeCompare.splitRatio) < 0.0005) return
+  activeCompare = { ...activeCompare, splitRatio: clamped }
   notify()
 }
 

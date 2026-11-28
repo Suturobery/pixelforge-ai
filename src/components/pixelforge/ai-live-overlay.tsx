@@ -11,8 +11,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import {
   ChevronDown,
   ChevronUp,
+  Columns2,
   Eye,
   EyeOff,
+  Film,
+  MoveHorizontal,
   Navigation,
   Pause,
   Play,
@@ -20,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react'
 import {
   clearAiActivityFeed,
@@ -29,11 +33,13 @@ import {
   replayAiActivityEntry,
   setAiAutoFollow,
   setAiComparePreview,
+  setAiCompareSplitRatio,
   setAiPaused,
   subscribeAiActivity,
   type AiActivityEntry,
   type AiDrawPulse,
 } from '@/lib/pixelforge/ai-live-activity'
+import { TimelapseDialog } from './timelapse-dialog'
 import { getBridgeState, subscribeBridge } from '@/lib/pixelforge/mcp-bridge'
 import { followCommandTarget } from '@/lib/pixelforge/mcp-follow'
 import { getBus, useEditor } from '@/lib/pixelforge/store'
@@ -75,9 +81,11 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
   frameId: string
 }) {
   const { banner, pulses, comparePreview } = useAiActivity()
+  const overlayRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const cursorRef = useRef<HTMLDivElement>(null)
   const cursorLabelRef = useRef<HTMLSpanElement>(null)
+  const draggingSplitRef = useRef(false)
 
   const cssW = Math.max(1, Math.round(width * zoom))
   const cssH = Math.max(1, Math.round(height * zoom))
@@ -95,6 +103,36 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
     comparePreview !== null &&
     comparePreview.clipId === clipId &&
     comparePreview.frameId === frameId
+  const isWipeMode = isComparingHere && comparePreview.mode === 'wipe'
+
+  // Allow Escape or Left/Right arrows while Wipe Slider is active
+  useEffect(() => {
+    if (!isWipeMode) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setAiComparePreview(null)
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        const cur = getAiActivitySnapshot().comparePreview?.splitRatio ?? 0.5
+        setAiCompareSplitRatio(cur - 0.05)
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        const cur = getAiActivitySnapshot().comparePreview?.splitRatio ?? 0.5
+        setAiCompareSplitRatio(cur + 0.05)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isWipeMode])
+
+  const updateSplitFromClientX = useCallback((clientX: number) => {
+    const el = overlayRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0) return
+    setAiCompareSplitRatio((clientX - r.left) / r.width)
+  }, [])
 
   useEffect(() => {
     const cv = canvasRef.current
@@ -235,14 +273,68 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
   if (visiblePulses.length === 0 && !isComparingHere && !isAiBusy) return null
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 overflow-visible" aria-hidden>
+    <div ref={overlayRef} className="pointer-events-none absolute inset-0 z-20 overflow-visible">
       {isAiBusy && !isComparingHere && (
         <div className="absolute inset-0 animate-pulse rounded-md ring-2 ring-teal-400/75 shadow-[0_0_24px_rgba(45,212,191,0.35)]" />
       )}
-      {isComparingHere && (
+      {isComparingHere && !isWipeMode && (
         <div className="absolute left-1.5 top-1.5 rounded bg-amber-500/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-zinc-950 shadow">
           BEFORE
         </div>
+      )}
+      {isWipeMode && comparePreview && (
+        <>
+          <div className="absolute left-1.5 top-1.5 rounded bg-amber-500/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-zinc-950 shadow">
+            BEFORE
+          </div>
+          <div className="absolute right-1.5 top-1.5 flex items-center gap-1">
+            <span className="rounded bg-teal-400/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-zinc-950 shadow">
+              AFTER
+            </span>
+            <button
+              type="button"
+              onClick={() => setAiComparePreview(null)}
+              title="Close Before/After Wipe Slider [Esc]"
+              className="pointer-events-auto inline-flex h-4 w-4 items-center justify-center rounded bg-zinc-950/90 text-zinc-200 ring-1 ring-zinc-700 hover:bg-zinc-800"
+            >
+              <X className="h-2.5 w-2.5" />
+            </button>
+          </div>
+          {/* Interactive draggable vertical split divider */}
+          <div
+            role="slider"
+            tabIndex={0}
+            aria-label="Before and After wipe slider"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(comparePreview.splitRatio * 100)}
+            style={{ left: `${comparePreview.splitRatio * 100}%` }}
+            onPointerDown={(e) => {
+              e.stopPropagation()
+              e.currentTarget.setPointerCapture(e.pointerId)
+              draggingSplitRef.current = true
+              updateSplitFromClientX(e.clientX)
+            }}
+            onPointerMove={(e) => {
+              if (!draggingSplitRef.current) return
+              e.stopPropagation()
+              updateSplitFromClientX(e.clientX)
+            }}
+            onPointerUp={(e) => {
+              draggingSplitRef.current = false
+              e.currentTarget.releasePointerCapture(e.pointerId)
+            }}
+            onPointerCancel={() => {
+              draggingSplitRef.current = false
+            }}
+            className="pointer-events-auto absolute inset-y-0 z-30 -ml-3 flex w-6 cursor-ew-resize select-none items-center justify-center"
+          >
+            <div className="h-full w-0.5 bg-teal-300 shadow-[0_0_10px_rgba(45,212,191,0.95)]" />
+            <div className="absolute flex h-7 w-7 items-center justify-center rounded-full border-2 border-teal-300 bg-zinc-950/95 text-teal-200 shadow-[0_0_14px_rgba(20,184,166,0.75)]">
+              <MoveHorizontal className="h-3.5 w-3.5" />
+            </div>
+          </div>
+        </>
       )}
       <canvas
         ref={canvasRef}
@@ -286,6 +378,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
   const historyUndoDepth = useEditor((s) => s.historyUndoDepth)
   const loadEpoch = useEditor((s) => s.loadEpoch)
   const [feedOpen, setFeedOpen] = useState(false)
+  const [timelapseOpen, setTimelapseOpen] = useState(false)
   const hudRef = useRef<HTMLDivElement>(null)
 
   const connectedAgents =
@@ -333,13 +426,28 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
     (entry: AiActivityEntry) => {
       if (!entry.compare) return
       followCommandTarget({ clipId: entry.compare.clipId, frameId: entry.compare.frameId }, { force: true })
-      setAiComparePreview(entry.id)
+      setAiComparePreview(entry.id, { mode: 'hold' })
+    },
+    [],
+  )
+
+  const toggleWipeCompare = useCallback(
+    (entry: AiActivityEntry) => {
+      if (!entry.compare) return
+      const cur = getAiActivitySnapshot().comparePreview
+      if (cur && cur.entryId === entry.id && cur.mode === 'wipe') {
+        setAiComparePreview(null)
+        return
+      }
+      followCommandTarget({ clipId: entry.compare.clipId, frameId: entry.compare.frameId }, { force: true })
+      setAiComparePreview(entry.id, { mode: 'wipe', splitRatio: 0.5 })
     },
     [],
   )
 
   const stopCompare = useCallback(() => {
-    setAiComparePreview(null)
+    const cur = getAiActivitySnapshot().comparePreview
+    if (cur?.mode === 'hold') setAiComparePreview(null)
   }, [])
 
   if (!banner && !paused && feed.length === 0 && connectedAgents === 0) return null
@@ -473,25 +581,40 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
           </button>
         )}
 
-        {/* Quick Hold-to-Compare Before/After on latest visual edit */}
+        {/* Quick Hold-to-Compare + Interactive Wipe Slider on latest visual edit */}
         {canCompareFeatured && featuredEntry && !banner?.busy && (
-          <button
-            type="button"
-            onPointerDown={() => startCompare(featuredEntry)}
-            onPointerUp={stopCompare}
-            onPointerLeave={stopCompare}
-            onPointerCancel={stopCompare}
-            onBlur={stopCompare}
-            title="Hold to peek Before this AI edit"
-            className={`inline-flex shrink-0 select-none items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
-              comparePreview?.entryId === featuredEntry.id
-                ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
-                : 'border-zinc-700/80 bg-zinc-900/90 text-zinc-300 hover:border-teal-500/50 hover:text-teal-200'
-            }`}
-          >
-            <Eye className="h-2.5 w-2.5" />
-            <span className="hidden sm:inline">Before</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onPointerDown={() => startCompare(featuredEntry)}
+              onPointerUp={stopCompare}
+              onPointerLeave={stopCompare}
+              onPointerCancel={stopCompare}
+              onBlur={stopCompare}
+              title="Hold to peek Before this AI edit"
+              className={`inline-flex shrink-0 select-none items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
+                comparePreview?.entryId === featuredEntry.id && comparePreview.mode === 'hold'
+                  ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
+                  : 'border-zinc-700/80 bg-zinc-900/90 text-zinc-300 hover:border-teal-500/50 hover:text-teal-200'
+              }`}
+            >
+              <Eye className="h-2.5 w-2.5" />
+              <span className="hidden sm:inline">Before</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleWipeCompare(featuredEntry)}
+              title="Toggle draggable Before/After Wipe Slider on canvas"
+              className={`inline-flex shrink-0 select-none items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
+                comparePreview?.entryId === featuredEntry.id && comparePreview.mode === 'wipe'
+                  ? 'border-teal-400/70 bg-teal-500/25 text-teal-200'
+                  : 'border-zinc-700/80 bg-zinc-900/90 text-zinc-300 hover:border-teal-500/50 hover:text-teal-200'
+              }`}
+            >
+              <Columns2 className="h-2.5 w-2.5" />
+              <span className="hidden sm:inline">Split</span>
+            </button>
+          </>
         )}
 
         {/* Quick 1-click Undo for latest AI step */}
@@ -554,6 +677,15 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
               <span>AI Activity Feed</span>
             </div>
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setTimelapseOpen(true)}
+                title="Export speedpaint timelapse GIF or WebM video"
+                className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[9px] text-teal-300 transition-colors hover:border-teal-500/50 hover:bg-teal-500/15"
+              >
+                <Film className="h-2.5 w-2.5" />
+                <span>Timelapse</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setAiAutoFollow(!autoFollow)}
@@ -654,22 +786,36 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
                       </button>
                     )}
                     {hasCompare && (
-                      <button
-                        type="button"
-                        onPointerDown={() => startCompare(entry)}
-                        onPointerUp={stopCompare}
-                        onPointerLeave={stopCompare}
-                        onPointerCancel={stopCompare}
-                        onBlur={stopCompare}
-                        title="Hold to peek Before this edit"
-                        className={`inline-flex select-none items-center rounded border p-1 transition-colors ${
-                          comparePreview?.entryId === entry.id
-                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                            : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-teal-500/50 hover:text-teal-200'
-                        }`}
-                      >
-                        <Eye className="h-3 w-3" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => toggleWipeCompare(entry)}
+                          title="Toggle draggable Before/After Wipe Slider"
+                          className={`inline-flex select-none items-center rounded border p-1 transition-colors ${
+                            comparePreview?.entryId === entry.id && comparePreview.mode === 'wipe'
+                              ? 'border-teal-400/70 bg-teal-500/20 text-teal-200'
+                              : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-teal-500/50 hover:text-teal-200'
+                          }`}
+                        >
+                          <Columns2 className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={() => startCompare(entry)}
+                          onPointerUp={stopCompare}
+                          onPointerLeave={stopCompare}
+                          onPointerCancel={stopCompare}
+                          onBlur={stopCompare}
+                          title="Hold to peek Before this edit"
+                          className={`inline-flex select-none items-center rounded border p-1 transition-colors ${
+                            comparePreview?.entryId === entry.id && comparePreview.mode === 'hold'
+                              ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                              : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-teal-500/50 hover:text-teal-200'
+                          }`}
+                        >
+                          <Eye className="h-3 w-3" />
+                        </button>
+                      </>
                     )}
                     {undoSteps !== null && (
                       <button
@@ -693,6 +839,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
           </div>
         </div>
       )}
+      <TimelapseDialog open={timelapseOpen} onOpenChange={setTimelapseOpen} />
     </div>
   )
 })
