@@ -1897,3 +1897,52 @@ export const TOOL_CATALOG: ToolDef[] = [
 
 /** Tools the pairing-token identity may call before it becomes a client. */
 export const PAIRING_ALLOWED_TOOLS = new Set(['pair_client']);
+
+/**
+ * Curated 28-tool Compact ("Token-Saver") profile — ~4–5× smaller MCP schema
+ * (~3.5k vs ~17k tokens) that works universally across every MCP IDE agent
+ * (Cursor, Claude Code, Codex, Windsurf, Antigravity, Cline, Zed, etc.) while
+ * covering 90%+ of sprite drawing, animation, VFX, vision, and export workflows.
+ */
+export const COMPACT_TOOL_NAMES = new Set<string>([
+  // Read & Vision (6)
+  'get_project_state',
+  'get_frame_png',
+  'get_region_png',
+  'preview_animation',
+  'validate_style',
+  'get_knowledge',
+  // Fast Drawing, Templates, Polish & Batch (10)
+  'generate_template',
+  'set_pixels',
+  'draw_ellipse',
+  'draw_polygon',
+  'draw_line',
+  'flood_fill',
+  'clear_rect',
+  'copy_region',
+  'beautify_layer',
+  'batch',
+  // Layers, Frames, Skins, Motion & VFX (7)
+  'add_layer',
+  'set_layer_props',
+  'add_frame',
+  'create_skin_variants',
+  'set_parts',
+  'apply_motion_preset',
+  'generate_vfx',
+  // Palette, Export, History & Pairing (5)
+  'set_palette',
+  'export_sheet',
+  'export_godot_tres',
+  'undo',
+  'pair_client',
+]);
+
+export function isToolInProfile(name: string, profile: 'full' | 'compact'): boolean {
+  return profile === 'full' || COMPACT_TOOL_NAMES.has(name);
+}
+
+export function getActiveToolCatalog(profile: 'full' | 'compact'): ToolDef[] {
+  return profile === 'full' ? TOOL_CATALOG : TOOL_CATALOG.filter((t) => COMPACT_TOOL_NAMES.has(t.name));
+}

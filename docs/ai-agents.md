@@ -129,6 +129,9 @@ Coordinates are whole canvas pixels.
 111 tools: 96 are relayed to the editor and 15 are answered by the server. **Where** is *Editor*
 (needs the app open) or *Server* (no editor needed).
 
+### Universal Token-Saver Profile (`Compact` vs `Full Studio`)
+In **Settings → AI Connection**, switch between **Compact Mode** (**28 core tools**, ~65% smaller MCP schema — ~3× lighter, compatible with every MCP IDE agent including Cursor, Claude Code, Codex, Windsurf, and Antigravity) and **Full Studio Mode** (**111 tools**). Switching updates live MCP sessions immediately via `notifications/tools/list_changed`. You can also enable **Auto-Eyes Eco Mode** to omit per-edit preview PNGs & ASCII maps while keeping explicit vision tools (`get_frame_png`, `get_region_png`, `get_layer_png`, `compare_frames_png`) available on demand.
+
 ### Reading the project
 
 | Tool | Tier | Where | Parameters | Result |

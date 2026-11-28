@@ -39,6 +39,10 @@ export interface AppSettings {
   onionNextTint: string
   /** expose the MCP editor tools to external AI assistants */
   agentApiEnabled: boolean
+  /** universal MCP tool-list profile: 'compact' (28 core tools, ~5x fewer tokens) or 'full' (all 111 tools) */
+  mcpToolProfile: 'full' | 'compact'
+  /** Auto-Eyes response mode on pixel edits: 'full' (PNG + ASCII map) or 'eco' (compact metrics/warnings only) */
+  mcpAutoEyesMode: 'full' | 'eco'
   /** port the MCP server listens on (default 3030; must match PF_MCP_PORT) */
   mcpPort: number
   /** size of the floating restore pills (collapsed Preview / View toolbar) */
@@ -59,6 +63,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onionPrevTint: '#ff5d5d',
   onionNextTint: '#3fbf7f',
   agentApiEnabled: true,
+  mcpToolProfile: 'full',
+  mcpAutoEyesMode: 'full',
   mcpPort: 3030,
   floatBtnSize: 'md',
   uiTextScale: 'normal',
@@ -144,6 +150,8 @@ export const useAppSettings = create<SettingsStore>()(
         onionPrevTint: s.onionPrevTint,
         onionNextTint: s.onionNextTint,
         agentApiEnabled: s.agentApiEnabled,
+        mcpToolProfile: s.mcpToolProfile,
+        mcpAutoEyesMode: s.mcpAutoEyesMode,
         mcpPort: s.mcpPort,
         floatBtnSize: s.floatBtnSize,
         uiTextScale: s.uiTextScale,

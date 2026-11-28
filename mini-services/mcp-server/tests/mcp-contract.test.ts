@@ -1255,4 +1255,40 @@ describe('v0.8.0 Full Studio Co-Pilot tools (tier gating, vision blocks, relay)'
     expect(textEnvelope(await l2.callTool({ name: 'restore_snapshot', arguments: { at: '2026-11-29T00:00:00Z', confirm: true } })).ok).toBe(true);
     await l2.close();
   });
+
+  test('v0.9.1 Token-Saver Compact profile switches live tools/list between 28 and 111 tools', async () => {
+    const client = await pairedClient('L2', 'v091-profile');
+    try {
+      const fullList = await client.listTools();
+      expect(fullList.tools.length).toBeGreaterThanOrEqual(110);
+      const fullSchemaBytes = JSON.stringify(fullList.tools).length;
+
+      const toCompact = await ctrl<{ ok: boolean; data?: { toolProfile: string; activeToolCount: number } }>({
+        kind: 'set-tool-profile',
+        profile: 'compact',
+      });
+      expect(toCompact.ok).toBe(true);
+      expect(toCompact.data?.toolProfile).toBe('compact');
+      expect(toCompact.data?.activeToolCount).toBe(28);
+
+      const compactList = await client.listTools();
+      expect(compactList.tools.length).toBe(28);
+      const compactNames = new Set(compactList.tools.map((t) => t.name));
+      expect(compactNames.has('get_project_state')).toBe(true);
+      expect(compactNames.has('generate_template')).toBe(true);
+      expect(compactNames.has('export_godot_tres')).toBe(true);
+      expect(compactNames.has('batch')).toBe(true);
+      const compactSchemaBytes = JSON.stringify(compactList.tools).length;
+      // Compact mode cuts serialized MCP tool schema payload by ~65% (>60% guaranteed)
+      expect(compactSchemaBytes).toBeLessThan(fullSchemaBytes * 0.4);
+
+      const caps = await client.readResource({ uri: 'pixelforge://capabilities' });
+      const capsJson = JSON.parse((caps.contents[0] as { text: string }).text) as { toolProfile: string; counts: { total: number } };
+      expect(capsJson.toolProfile).toBe('compact');
+      expect(capsJson.counts.total).toBe(28);
+    } finally {
+      await ctrl({ kind: 'set-tool-profile', profile: 'full' });
+      await client.close();
+    }
+  });
 });

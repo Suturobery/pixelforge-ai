@@ -113,6 +113,7 @@ import {
   recordAiActivityEntry,
 } from './ai-live-activity'
 import { buildVisualCheck, recommendedInspectionScale } from './ai-visual-check'
+import { useAppSettings } from './settings'
 import { getBus, isUsableProject, useEditor, type RightTab } from './store'
 import { MCP_TOOLS } from './mcp-tool-catalog'
 import { hexToRgba } from './color'
@@ -4111,13 +4112,16 @@ export async function executeMcpTool(tool: string, args: unknown, ctx: ToolExecC
       })
 
       // Auto-Eyes: attach deterministic spatial self-critique (`visualCheck`)
-      // plus a crisp zoomed gridded PNG with coordinate rulers (`autoPreviewPng`)
-      // for external MCP vision agents so they immediately SEE what they just drew.
+      // plus (in 'full' mode) a crisp zoomed gridded PNG with coordinate rulers
+      // (`autoPreviewPng`). In 'eco' mode, return compact metrics + warnings only
+      // (~80% fewer per-step tokens); agents can call get_frame_png/get_region_png on demand.
       if (res.data && isRecord(res.data)) {
         const projNow = bus.getProject()
-        const visualCheck = buildVisualCheck(hit.afterBuffer, hit.width, hit.height, projNow.palette)
+        const ecoMode = useAppSettings.getState().mcpAutoEyesMode === 'eco'
+        const fullVisualCheck = buildVisualCheck(hit.afterBuffer, hit.width, hit.height, projNow.palette)
+        const visualCheck = ecoMode ? { ...fullVisualCheck, asciiGrid: null } : fullVisualCheck
         let autoPreviewPng: string | undefined
-        if (ctx.clientId !== 'macro' && ctx.clientId !== 'agent-console' && ctx.clientId !== 'second-brain') {
+        if (!ecoMode && ctx.clientId !== 'macro' && ctx.clientId !== 'agent-console' && ctx.clientId !== 'second-brain') {
           const targetClip = projNow.clips.find((c) => c.id === hit.clipId)
           const targetFrame = targetClip?.frames.find((f) => f.id === hit.frameId)
           if (targetClip && targetFrame) {

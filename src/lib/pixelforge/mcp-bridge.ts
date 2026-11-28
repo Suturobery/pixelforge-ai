@@ -30,6 +30,9 @@ export type BridgeStatus = 'disconnected' | 'connecting' | 'connected'
 
 export interface BridgeServerStatus {
   mcpEnabled: boolean
+  toolProfile?: 'full' | 'compact'
+  activeToolCount?: number
+  totalToolCount?: number
   endpoint: string
   clientsPaired: number
   clientsConnected: number
@@ -273,6 +276,7 @@ socket.onopen = async () => {
         appVersion: 'pixelforge-editor',
         origin: typeof location !== 'undefined' ? location.origin : null,
         mcpEnabled: useAppSettings.getState().agentApiEnabled,
+        mcpToolProfile: useAppSettings.getState().mcpToolProfile,
         // explicit user intent only (Settings → MCP): two live editors in
         // different browser contexts must never steal the slot back and forth
         ...(forceTakeover ? { takeover: true } : {}),
@@ -430,10 +434,10 @@ export function mcpCtrl<T = unknown>(payload: unknown, timeoutMs = 8000): Promis
   })
 }
 
-/** Enabled toggle → server master switch (Settings → MCP). */
-function pushEnabled(enabled: boolean): void {
+/** Enabled toggle + tool profile → server status mirror (Settings → MCP). */
+function pushStatus(patch: { mcpEnabled?: boolean; mcpToolProfile?: 'full' | 'compact' }): void {
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'status-update', mcpEnabled: enabled }))
+    ws.send(JSON.stringify({ type: 'status-update', ...patch }))
   }
 }
 
@@ -461,9 +465,11 @@ export function forceBridgeTakeover(): void {
 export function initMcpBridge(): void {
   if (started || typeof window === 'undefined') return
   started = true
-  // master switch mirror (Settings → MCP toggle)
+  // master switch + universal tool profile mirror (Settings → MCP)
   unsubSettings = useAppSettings.subscribe((s, prev) => {
-    if (s.agentApiEnabled !== prev.agentApiEnabled) pushEnabled(s.agentApiEnabled)
+    if (s.agentApiEnabled !== prev.agentApiEnabled || s.mcpToolProfile !== prev.mcpToolProfile) {
+      pushStatus({ mcpEnabled: s.agentApiEnabled, mcpToolProfile: s.mcpToolProfile })
+    }
   })
   // document events (bus changes only — pointer strokes bump renderTick, not
   // the bus; playhead moves never touch the bus)

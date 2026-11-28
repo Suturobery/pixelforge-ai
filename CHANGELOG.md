@@ -4,6 +4,11 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.1] — 2026-11-29
+- **Universal Token-Saver MCP Profile (`Compact` vs `Full Studio`):** Switch between **Compact Mode** (**28 core tools**, **~65% smaller schema** — ~3× lighter, faster, and friendly to IDE tool-count limits) and **Full Studio Mode** (**111 tools**) right in **Settings → AI Connection**. Controlled server-side so it works universally across **Cursor, Claude Code, Codex, Windsurf, Antigravity, Cline, Zed**, and any MCP IDE agent with live `notifications/tools/list_changed` updates.
+- **Auto-Eyes Eco Mode:** Optional toggle in **Settings → AI Connection** that omits per-step preview PNGs and ASCII pixel maps on routine edits (keeping compact bounds, symmetry %, and warnings) while explicit vision calls (`get_frame_png`, `get_region_png`, `get_layer_png`, `compare_frames_png`, `preview_animation`) remain available on demand.
+- **Token-Aware Agent Instructions:** Updated MCP server instructions to guide every IDE agent toward `generate_template`, shapes, `copy_region`, `apply_motion_preset`, `generate_vfx`, `batch`, and `includePng: false` on metadata-only exports.
+
 ## [0.9.0] — 2026-11-29
 - **Interactive Before/After Wipe Slider:** Toggle **Split** from the Live AI HUD pill or any Activity Feed row to drag a crisp vertical split-screen divider directly across the canvas (**BEFORE** on the left, **AFTER** on the right), with pointer-capture dragging, Left/Right keyboard nudging, and `Esc` to close.
 - **1-Click Speedpaint Timelapse Export (`GIF` & `WebM` Video):**

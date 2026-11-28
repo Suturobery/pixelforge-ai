@@ -95,6 +95,8 @@ function operationFailureHint(op: OpRow): string | null {
 export function McpConnections() {
   const bridge = useBridge()
   const agentApiEnabled = useAppSettings((s) => s.agentApiEnabled)
+  const mcpToolProfile = useAppSettings((s) => s.mcpToolProfile)
+  const mcpAutoEyesMode = useAppSettings((s) => s.mcpAutoEyesMode)
   const setSetting = useAppSettings((st) => st.setSetting)
   const { toast } = useToast()
 
@@ -390,6 +392,63 @@ export function McpConnections() {
             Take over the bridge
           </Button>
         )}
+      </div>
+
+      {/* ----------------------------------------- Token-Saver MCP Profile (Universal) */}
+      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-xs text-zinc-100">Token-Saver MCP Profile</p>
+            <p className="break-words font-mono text-[10px] leading-tight text-zinc-400">
+              Works universally across all IDE agents (Cursor, Claude Code, Codex, Windsurf, Antigravity).
+            </p>
+          </div>
+          {bridge.server?.activeToolCount ? (
+            <span className="shrink-0 rounded border border-teal-500/40 bg-teal-500/10 px-1.5 py-0.5 font-mono text-[9px] text-teal-300">
+              {bridge.server.activeToolCount} tools live
+            </span>
+          ) : null}
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSetting('mcpToolProfile', 'compact')}
+            className={`flex flex-col items-start rounded-md border px-2.5 py-1.5 text-left font-mono transition-colors ${
+              mcpToolProfile === 'compact'
+                ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
+                : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+            }`}
+          >
+            <span className="text-[11px] font-semibold">Compact (28 tools)</span>
+            <span className="text-[9px] text-zinc-400">~65% smaller schema · fastest</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSetting('mcpToolProfile', 'full')}
+            className={`flex flex-col items-start rounded-md border px-2.5 py-1.5 text-left font-mono transition-colors ${
+              mcpToolProfile === 'full'
+                ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
+                : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+            }`}
+          >
+            <span className="text-[11px] font-semibold">Full Studio (111 tools)</span>
+            <span className="text-[9px] text-zinc-400">~17k tokens · every studio feature</span>
+          </button>
+        </div>
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-zinc-800/80 pt-2">
+          <div className="min-w-0">
+            <p className="font-mono text-[10px] text-zinc-200">Auto-Eyes Eco Mode</p>
+            <p className="font-mono text-[9px] text-zinc-500">
+              Skip per-edit preview PNG &amp; ASCII grid (agents still call get_frame_png / get_region_png on demand)
+            </p>
+          </div>
+          <Switch
+            className="shrink-0"
+            checked={mcpAutoEyesMode === 'eco'}
+            onCheckedChange={(v) => setSetting('mcpAutoEyesMode', v ? 'eco' : 'full')}
+            aria-label="Enable Auto-Eyes Eco Mode"
+          />
+        </div>
       </div>
 
       {/* -------------------------------------------- 1-click IDE setup (desktop) */}

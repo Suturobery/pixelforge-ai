@@ -40,6 +40,17 @@ Desktop builds bundle the studio and local MCP sidecar automatically (no termina
 - **Auto-Eyes & Surgical Vision:** Every pixel-writing MCP tool automatically returns a zoomed gridded PNG plus a structured `visualCheck` (ASCII pixel map, bounds, floating fragments, symmetry %, and warnings). Plus `get_layer_png` (isolated layer), `get_region_png` (8× zoomed crop for eyes/details), and `compare_frames_png` (side-by-side frame/clip diff & ground-line check).
 - **1-Click IDE Setup (111 MCP Tools):** Auto-detects **Cursor, Claude Code, Codex, Windsurf, and Antigravity** (with safe `.pixelforge.bak` backups, loopback `127.0.0.1` binding, revocable tokens, `L0`/`L1`/`L2` permission tiers, Godot 4 `.tres` export, Aseprite & auto-normalized PNG import, rollback snapshots, 2-layer level room composition, and live studio playback/focus controls).
 
+### ⚡ Token-Saver MCP Mode (Universal Across All IDE Agents)
+Worried about AI IDE token budgets or tool-count limits? PixelForge AI includes a **server-side MCP Tool Profile** in **Settings → AI Connection** that works automatically with **every MCP IDE agent** (**Cursor, Claude Code, Codex, Windsurf, Antigravity, Cline, Zed**, etc.) — no per-IDE config edits needed:
+
+| Mode | Active MCP Tools | Schema Footprint | Best For |
+| :--- | :---: | :---: | :--- |
+| **⚡ Compact Mode** | **28 Core Tools** | **~65% smaller** *(~3× lighter)* | Daily sprite drawing, templates, skins, Motion presets, VFX, vision checks, `batch`, and Godot/sheet export — fast & IDE tool-limit friendly |
+| **🧰 Full Studio Mode** | **111 Tools** | **Full catalog** *(prompt-cached)* | Power workflows: tilesets, 2-layer level mockup rooms, editable vectors, Aseprite import, snapshots, macros, and live studio playback control |
+
+- **Auto-Eyes Eco Mode:** Toggle **Eco Mode** in **Settings → AI Connection** to return compact spatial metrics & warnings on routine edits instead of attaching a zoomed PNG + ASCII grid on every step, while keeping `get_frame_png`, `get_region_png`, `get_layer_png`, and `compare_frames_png` ready on demand.
+- **Live Switching:** Changing profiles broadcasts `notifications/tools/list_changed` to every connected IDE session immediately.
+
 ### Pixel Art, Animation, Tilesets & VFX Studio
 - **Pixel-Perfect Editable Vectors (`N`) & Live FX:** Draw crisp, zero-anti-aliasing lines, quadratic/cubic Bézier curves, rects, ellipses, and polygons with live draggable handles + 1-click Bake. Stack **Non-Destructive Live FX** (1px Solid or hue-shifted **Sel-Out** outlines, drop shadows, and OKLab skin/color remaps) across every frame.
 - **Tileset Stamp Picker & 2-Layer Level Mockup Theater:** `8`–`64` px tiles, live brush sync, Rotate/Flip, 2-layer rooms (**Ground** + **Overlay/Props**), 40-step room undo, hover ghost preview, animated multi-frame tiles, Bake to Clip, and PNG export.

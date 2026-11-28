@@ -26,6 +26,10 @@ review, L1 for drawing and animation, or L2 for project saves and disk exports.
 Desktop app: it supervises the MCP service itself — no terminal needed.
 Web/dev: `bun src/index.ts` inside `mini-services/mcp-server`.
 
+## Token-Saver MCP Profile (Compact vs Full Studio)
+
+In **Settings → AI Connection**, you can switch between **Compact Mode (28 core tools, ~65% smaller schema)** and **Full Studio Mode (all 111 tools)** at any time. Because filtering runs on the local MCP server and broadcasts `notifications/tools/list_changed`, it works universally across **Cursor, Claude Code, Codex, Windsurf, Antigravity**, and any other MCP IDE client. Turn on **Auto-Eyes Eco Mode** for even lower per-step token usage during long animation sessions.
+
 ## The workflow agents are asked to follow
 
 1. Call `get_project_state` for the current document, target IDs and Style Lock.

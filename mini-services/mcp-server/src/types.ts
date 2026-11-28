@@ -8,6 +8,9 @@
 
 export type Tier = 'L0' | 'L1' | 'L2' | 'L3';
 
+/** Universal MCP tool-list profile (Token-Saver Compact ~28 tools vs Full Studio 111 tools). */
+export type ToolProfile = 'full' | 'compact';
+
 export const TIER_RANK: Record<Tier, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
 
 /** True when `held` grants access to a tool of tier `needed`. */
@@ -109,6 +112,7 @@ export interface EditorInbound {
   ctrl?: CtrlRequest;
   // status-update
   mcpEnabled?: boolean;
+  mcpToolProfile?: ToolProfile;
   // event
   event?: EditorEvent;
 }
@@ -130,6 +134,8 @@ export type CtrlRequest =
   | { kind: 'brain-review'; id: string; verdict: 'approved' | 'needs_changes'; clipId: string; frameIndex: number }
   /** editor-side cancel — the human may cancel ANY unfinished task */
   | { kind: 'brain-cancel'; id: string }
+  /** Switch universal MCP tool profile (compact = ~28 core tools, full = all 111 tools) and notify clients. */
+  | { kind: 'set-tool-profile'; profile: ToolProfile }
   /** dormant: broadcast tools/list_changed when the catalog ever becomes dynamic */
   | { kind: 'tools-changed' };
 
@@ -145,6 +151,9 @@ export interface EditorEvent {
 
 export interface EditorServerStatus {
   mcpEnabled: boolean;
+  toolProfile?: ToolProfile;
+  activeToolCount?: number;
+  totalToolCount?: number;
   endpoint: string;
   clientsPaired: number;
   clientsConnected: number;

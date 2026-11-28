@@ -29,10 +29,12 @@ import { EditorLink, type EditorSocket } from './editor-link';
 import { McpStore } from './store';
 import { McpHost, type RequestIdentity } from './server';
 import { extractBearer, generateClientId, generateClientToken, newPendingPairing, sha256Hex } from './auth';
+import { TOOL_CATALOG } from './tools-catalog';
 import {
   type CtrlRequest,
   type EditorInbound,
   type Tier,
+  type ToolProfile,
 } from './types';
 
 const PORT = Number(process.env.PF_MCP_PORT ?? 3030);
@@ -64,6 +66,9 @@ function handleCtrl(msg: EditorInbound, reply: (id: string, ok: boolean, data?: 
     case 'status': {
       reply(id, true, {
         mcpEnabled,
+        toolProfile: host.activeToolProfile,
+        activeToolCount: host.activeToolCount,
+        totalToolCount: TOOL_CATALOG.length,
         endpoint: endpointUrl,
         editorConnected: link.connected,
         editorAppVersion: link.appVersion,
@@ -219,6 +224,17 @@ function handleCtrl(msg: EditorInbound, reply: (id: string, ok: boolean, data?: 
       // no requesterClient: the editor speaks for the human, who outranks agents
       const cancelled = typeof ctrl.id === 'string' ? store.brainCancel(ctrl.id) : null;
       reply(id, !!cancelled, cancelled ? { task: cancelled } : undefined, cancelled ? undefined : { code: 'not_found', message: 'Task not cancellable (unknown id or already finished)' });
+      return;
+    }
+    case 'set-tool-profile': {
+      const profile: ToolProfile = ctrl.profile === 'compact' ? 'compact' : 'full';
+      const changed = host.setToolProfile(profile);
+      reply(id, true, {
+        toolProfile: host.activeToolProfile,
+        activeToolCount: host.activeToolCount,
+        totalToolCount: TOOL_CATALOG.length,
+        changed,
+      });
       return;
     }
     case 'tools-changed': {
@@ -464,11 +480,17 @@ export function createPixelForgeServer() {
           // second connection is rejected inside handleInbound
           link.handleInbound(msg, adapter);
           if (typeof msg.mcpEnabled === 'boolean') mcpEnabled = msg.mcpEnabled;
+          if (msg.mcpToolProfile === 'compact' || msg.mcpToolProfile === 'full') {
+            host.setToolProfile(msg.mcpToolProfile);
+          }
           if (!link.isEditor(adapter)) return; // candidate was rejected — no hello-ok to a dead socket
           link.send({
             type: 'hello-ok',
             server: {
               mcpEnabled,
+              toolProfile: host.activeToolProfile,
+              activeToolCount: host.activeToolCount,
+              totalToolCount: TOOL_CATALOG.length,
               endpoint: endpointUrl,
               clientsPaired: store.listClients().filter((c) => !c.revoked).length,
               clientsConnected: host.sessionCount,
@@ -491,10 +513,16 @@ export function createPixelForgeServer() {
             return;
           case 'status-update':
             if (typeof msg.mcpEnabled === 'boolean') mcpEnabled = msg.mcpEnabled;
+            if (msg.mcpToolProfile === 'compact' || msg.mcpToolProfile === 'full') {
+              host.setToolProfile(msg.mcpToolProfile);
+            }
             link.send({
               type: 'status',
               server: {
                 mcpEnabled,
+                toolProfile: host.activeToolProfile,
+                activeToolCount: host.activeToolCount,
+                totalToolCount: TOOL_CATALOG.length,
                 endpoint: endpointUrl,
                 clientsPaired: store.listClients().filter((c) => !c.revoked).length,
                 clientsConnected: host.sessionCount,

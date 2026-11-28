@@ -17,8 +17,8 @@
 import { randomUUID } from 'node:crypto';
 import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { sha256Hex, generateClientId, generateClientToken, hashesMatch, RateLimiter } from './auth';
-import { PAIRING_ALLOWED_TOOLS, TOOL_CATALOG, type ToolDef } from './tools-catalog';
-import { TIER_RATE_LIMITS, tierGrants, type AuditEntry, type EditorEvent, type PairedClient, type Tier, type ToolEnvelope } from './types';
+import { PAIRING_ALLOWED_TOOLS, TOOL_CATALOG, getActiveToolCatalog, isToolInProfile, type ToolDef } from './tools-catalog';
+import { TIER_RATE_LIMITS, tierGrants, type AuditEntry, type EditorEvent, type PairedClient, type Tier, type ToolEnvelope, type ToolProfile } from './types';
 import type { EditorLink } from './editor-link';
 import { getKnowledge, loadPalettes, studyReference } from './knowledge';
 import type { McpStore } from './store';
@@ -86,10 +86,13 @@ interface PairingIdentity {
 
 export type RequestIdentity = SessionIdentity | PairingIdentity;
 
+type RegisteredToolHandle = ReturnType<McpServer['registerTool']>;
+
 interface SessionEntry {
   transport: WebStandardStreamableHTTPServerTransport;
   server: McpServer;
   identity: RequestIdentity | null;
+  tools: Map<string, RegisteredToolHandle>;
 }
 
 export const ERROR_CODES = {
@@ -111,6 +114,7 @@ export class McpHost {
   private initializing: RequestIdentity | null = null;
   private unsubEvents: (() => void) | null = null;
   private readonly rate = new RateLimiter();
+  private toolProfile: ToolProfile = 'full';
 
   constructor(deps: HostDeps) {
     this.deps = deps;
@@ -121,6 +125,31 @@ export class McpHost {
 
   get sessionCount(): number {
     return this.sessions.size;
+  }
+
+  get activeToolProfile(): ToolProfile {
+    return this.toolProfile;
+  }
+
+  get activeToolCount(): number {
+    return getActiveToolCatalog(this.toolProfile).length;
+  }
+
+  /**
+   * Switch between 'full' (all 111 tools) and 'compact' (~28 Token-Saver tools)
+   * across every live MCP session and notify connected IDE agents immediately.
+   */
+  setToolProfile(profile: ToolProfile): boolean {
+    if (this.toolProfile === profile) return false;
+    this.toolProfile = profile;
+    for (const entry of this.sessions.values()) {
+      for (const [name, handle] of entry.tools.entries()) {
+        if (isToolInProfile(name, profile)) handle.enable();
+        else handle.disable();
+      }
+    }
+    this.broadcastToolsChanged();
+    return true;
   }
 
   // ------------------------------------------------------------------ events
@@ -184,16 +213,16 @@ export class McpHost {
     try {
       // Stateful pattern: one transport + one McpServer PER SESSION so
       // projectChanged notifications reach exactly the connected clients.
+      const { server, tools } = this.buildServer();
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         onsessioninitialized: (sid) => {
           if (this.initializing) {
             createdSid = sid;
-            this.sessions.set(sid, { transport, server, identity: this.initializing });
+            this.sessions.set(sid, { transport, server, identity: this.initializing, tools });
           }
         },
       });
-      const server = this.buildServer();
       await server.connect(transport);
       const res = await transport.handleRequest(request);
       if (!createdSid) {
@@ -231,30 +260,24 @@ export class McpHost {
 
   // ----------------------------------------------------------------- server
 
-  private buildServer(): McpServer {
+  private buildServer(): { server: McpServer; tools: Map<string, RegisteredToolHandle> } {
     const server = new McpServer(
       { name: 'pixelforge-ai', version: '1.0.0' },
       {
         instructions:
-          'PixelForge AI pixel art & animation editor. Read get_project_state first; ids, stateHash, and artistContext ' +
-          '(live marquee selection, colors, symmetry, tiledWrap) feed every tool. Follow the project palette and Style Lock. ' +
-          'For drawing, read get_knowledge on methodology, shade, and the matching subject topic (characters, tileset, vfx). ' +
-          'Block organic silhouettes with draw_ellipse, draw_polygon, draw_line, flood_fill, and set_pixels (avoid boxy rectangles). ' +
-          'AUTO-EYES SELF-CRITIQUE: every pixel-writing tool returns a live zoomed gridded preview image plus visualCheck ' +
-          '(cropped asciiGrid pixel map with exact y rows, bounds, floatingFragments, symmetryX, and warnings) and craftGate. ' +
-          'Inspect both after every stage to catch crooked eyes, detached parts, stray pixels, flat shading, or bad proportions ' +
-          'and fix them immediately before continuing. For surgical inspection call get_frame_png (scale=8, showGrid=true), ' +
-          'get_layer_png (isolated layer), or get_region_png (high-zoom crop of faces/weapons/hands). ' +
-          'Use copy_region, clear_rect, scale_sprite, import_and_normalize_image, import_aseprite, compose_level_room, ' +
-          'create_snapshot/restore_snapshot, select_studio_context, set_studio_view, and export_godot_tres for full studio control. ' +
-          'Polish with beautify_layer (selOut=true, cleanDoubles=true, paletteLock=true). ' +
-          'For animation read the animation topic, inspect preview_animation frames, and check timing and emptyFrames. ' +
-          'Run validate_style for technical checks. Respect dirty_project, editor_busy, and artist_paused.',
+          'PixelForge AI local pixel art & animation studio. Call get_project_state first (ids, stateHash, artistContext). ' +
+          'TOKEN-EFFICIENT WORKFLOW: prefer generate_template, draw_ellipse, draw_polygon, draw_line, flood_fill, copy_region, ' +
+          'beautify_layer, apply_motion_preset, generate_vfx, and batch (up to 50 steps in 1 undo) instead of brute-forcing hundreds of raw set_pixels. ' +
+          'For export_godot_tres when only .tres text is needed, pass includePng:false. ' +
+          'AUTO-EYES: pixel writes return visualCheck (bounds, floatingFragments, symmetryX, warnings) and zoomed preview (full mode); ' +
+          'call get_frame_png / get_region_png / get_layer_png / compare_frames_png for surgical vision checks. ' +
+          'Respect dirty_project, editor_busy, and artist_paused.',
       }
     );
 
+    const tools = new Map<string, RegisteredToolHandle>();
     for (const def of TOOL_CATALOG) {
-      server.registerTool(
+      const handle = server.registerTool(
         def.name,
         {
           title: def.title,
@@ -283,18 +306,23 @@ export class McpHost {
           };
         }
       );
+      if (!isToolInProfile(def.name, this.toolProfile)) {
+        handle.disable();
+      }
+      tools.set(def.name, handle);
     }
     // ---- read-only resources (shared-Brain phase 5) ------------------------
     // Contents are plain JSON snapshots; both sit behind the same HTTP bearer
-    // auth as tools, and the catalog is filtered to the session's tier.
+    // auth as tools, and the catalog is filtered to the session's tier + active profile.
     server.registerResource(
       'capabilities',
       'pixelforge://capabilities',
-      { title: 'PixelForge capability catalog', description: 'Every MCP tool PixelForge exposes, filtered to the reader tier', mimeType: 'application/json' },
+      { title: 'PixelForge capability catalog', description: 'Every MCP tool PixelForge exposes, filtered to the reader tier and active profile', mimeType: 'application/json' },
       async (uri, ctx) => {
         const entry = ctx.sessionId ? this.sessions.get(ctx.sessionId) : undefined;
         const tier: Tier = entry?.identity && entry.identity.kind === 'client' ? entry.identity.tier : 'L0';
-        const granted = TOOL_CATALOG.filter((d) => tierGrants(tier, d.tier) && d.name !== 'pair_client');
+        const activeCatalog = getActiveToolCatalog(this.toolProfile);
+        const granted = activeCatalog.filter((d) => tierGrants(tier, d.tier) && d.name !== 'pair_client');
         return {
           contents: [
             {
@@ -303,8 +331,9 @@ export class McpHost {
               text: JSON.stringify(
                 {
                   tier,
+                  toolProfile: this.toolProfile,
                   tools: granted.map((d) => ({ name: d.name, title: d.title, tier: d.tier, relay: d.relay, paid: Boolean(d.paid) })),
-                  counts: { total: TOOL_CATALOG.length, granted: granted.length },
+                  counts: { total: activeCatalog.length, catalogTotal: TOOL_CATALOG.length, granted: granted.length },
                 },
                 null,
                 2,
@@ -339,7 +368,7 @@ export class McpHost {
         };
       }
     );
-    return server;
+    return { server, tools };
   }
 
   // ------------------------------------------------------------- execution
@@ -516,13 +545,14 @@ export class McpHost {
         };
       }
       if (def.name === 'brain_get_capabilities') {
-        // deterministic catalog, filtered to the caller's tier (doc §7: keep
-        // lists deterministic and filter by permission)
-        const granted = TOOL_CATALOG.filter((d) => tierGrants(identity.tier, d.tier) && d.name !== 'pair_client');
+        // deterministic catalog, filtered to the caller's tier and active tool profile
+        const activeCatalog = getActiveToolCatalog(this.toolProfile);
+        const granted = activeCatalog.filter((d) => tierGrants(identity.tier, d.tier) && d.name !== 'pair_client');
         return {
           ok: true,
           data: {
             tier: identity.tier,
+            toolProfile: this.toolProfile,
             tools: granted.map((d) => ({
               name: d.name,
               title: d.title,
@@ -531,9 +561,9 @@ export class McpHost {
               paid: Boolean(d.paid),
               description: d.description,
             })),
-            counts: { total: TOOL_CATALOG.length, granted: granted.length },
+            counts: { total: activeCatalog.length, catalogTotal: TOOL_CATALOG.length, granted: granted.length },
           },
-          summary: `capabilities: ${granted.length}/${TOOL_CATALOG.length} tools at tier ${identity.tier}`,
+          summary: `capabilities: ${granted.length}/${activeCatalog.length} tools (${this.toolProfile}) at tier ${identity.tier}`,
         };
       }
       if (def.name === 'brain_claim_task') {
