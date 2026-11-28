@@ -31,6 +31,9 @@ extraResources:
     to: renderer
   - from: resources/prisma
     to: prisma
+    filter:
+      - template.db
+      - schema.prisma
 
 asar: true
 

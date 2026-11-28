@@ -24,6 +24,7 @@ fs.rmSync(path.join(source, 'apps'), { recursive: true, force: true });
 
 // Sweep any stale .renderer-staging-* directories left by interrupted runs.
 const resourcesDir = path.join(root, 'apps', 'desktop', 'resources');
+fs.mkdirSync(resourcesDir, { recursive: true });
 for (const entry of fs.readdirSync(resourcesDir)) {
   if (entry.startsWith('.renderer-staging-')) {
     fs.rmSync(path.join(resourcesDir, entry), { recursive: true, force: true });
