@@ -4,6 +4,13 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.2] — 2026-11-29
+- **Roomier Speedpaint Timelapse Theater & UX:** Fixed Tailwind `sm:max-w-lg` specificity squeezing the Timelapse modal to 512px — upgraded to a spacious `sm:max-w-4xl` theater stage (`min-h-[440px]`) with Prev/Next frame stepping, a manual **Snap** capture button, `24×`/`32×` pixel scales (auto-clamped to `1024px`), estimated duration badge, and clear empty-state instructions.
+- **Multi-Format Reference Panel & All Canvas Sizes:** Upgraded the Reference sidebar (`ReferenceCreator` & `buildSketchPack`) to accept **PNG, JPG/JPEG, WebP, GIF, BMP, and AVIF** (lossless fast-path for PNGs, local canvas conversion for other formats), auto-fit imported references cleanly to `16×16`/`32×32`, unlock offline image cleanup & sketch-pack export for **any canvas size** (not just `16×16`/`32×32`), and fix stale preview caching when replacing files with the same filename.
+- **Floating Reference Overlay Fixes:** Fixed `NotFoundError` when releasing pointer capture after dragging an unlocked reference image, prevented `Quantize to palette` toggles from resetting custom resized widths, cleared `<input>` values so re-picking the same file works, accepted image extensions when OS MIME types are empty, and revoked object URLs cleanly on unmount.
+- **Updated Settings & Troubleshooting Copy:** Replaced legacy `Z.AI` / `L3 (§5.5)` / hardcoded `3030` strings in Settings → AI Connection with accurate live-endpoint info, **1-Click IDE Setup** (including Windsurf & Antigravity), **Compact Mode / Eco Auto-Eyes** guidance, and `artist_paused` / `editor_busy` troubleshooting.
+- **README Polish:** Added 60-Second Setup, copy-pasteable Example Prompts, comparison table, and Quick FAQ.
+
 ## [0.9.1] — 2026-11-29
 - **Universal Token-Saver MCP Profile (`Compact` vs `Full Studio`):** Switch between **Compact Mode** (**28 core tools**, **~65% smaller schema** — ~3× lighter, faster, and friendly to IDE tool-count limits) and **Full Studio Mode** (**111 tools**) right in **Settings → AI Connection**. Controlled server-side so it works universally across **Cursor, Claude Code, Codex, Windsurf, Antigravity, Cline, Zed**, and any MCP IDE agent with live `notifications/tools/list_changed` updates.
 - **Auto-Eyes Eco Mode:** Optional toggle in **Settings → AI Connection** that omits per-step preview PNGs and ASCII pixel maps on routine edits (keeping compact bounds, symmetry %, and warnings) while explicit vision calls (`get_frame_png`, `get_region_png`, `get_layer_png`, `compare_frames_png`, `preview_animation`) remain available on demand.

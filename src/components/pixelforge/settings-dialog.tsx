@@ -290,15 +290,15 @@ export function SettingsDialog({
                 <div className="min-w-0">
                   <p className="font-mono text-sm text-zinc-100">Connect your AI workspace</p>
                   <p className="mt-1 font-mono text-[10px] leading-relaxed text-zinc-400">
-                    PixelForge provides the editor tools; your IDE provides the AI model. Enable a local MCP connection below for Codex, Cursor, Claude Code, Z.AI, or another compatible assistant.
+                    PixelForge provides the local pixel-art tools; your IDE provides the AI model. Connect Cursor, Claude Code, Codex, Windsurf, Antigravity, or any MCP-compatible assistant below.
                   </p>
                 </div>
               </div>
               <ol className="mt-3 grid gap-1.5 sm:grid-cols-3" aria-label="AI connection steps">
                 {[
-                  ['1', 'Enable MCP', 'Starts a local-only bridge.'],
-                  ['2', 'Choose access', 'L2 gives a trusted agent full project control.'],
-                  ['3', 'Pair your IDE', 'Copy the one-time code into your assistant.'],
+                  ['1', 'Enable MCP', 'Runs a local-only bridge on 127.0.0.1.'],
+                  ['2', 'Pick profile', 'Compact (28 tools) saves ~65% token overhead.'],
+                  ['3', 'Connect IDE', 'Use 1-Click IDE Setup or copy a pairing code.'],
                 ].map(([step, title, detail]) => (
                   <li key={step} className="flex min-w-0 gap-2 rounded-md border border-zinc-800/80 bg-zinc-950/45 p-2">
                     <span className="grid size-5 shrink-0 place-items-center rounded-full bg-frost-400/15 font-mono text-[10px] font-semibold text-frost-200">{step}</span>
@@ -314,13 +314,12 @@ export function SettingsDialog({
               <div className="flex min-w-0 items-start gap-2">
                 <Bot className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
                 <div className="min-w-0">
-                  <p className="font-mono text-xs text-zinc-100">Agents use your IDE subscription</p>
+                  <p className="font-mono text-xs text-zinc-100">Agents use your IDE subscription — zero hidden keys</p>
                   <p className="mt-1 break-words font-mono text-[10px] leading-relaxed text-zinc-400">
-                    PixelForge does not ship provider API keys or in-app image generation. Connect your
-                    coding agent (Z.AI IDE, Cursor, Claude Code, Codex — any MCP client) to the local
-                    MCP server below and it drives the same editor tools an artist would use: pixels,
-                    layers, animation presets and deterministic procedural VFX. Nothing is billed
-                    behind your back; the only cost is your existing IDE subscription.
+                    PixelForge does not require separate API keys or paid image credits. Connect your
+                    coding agent (Cursor, Claude Code, Codex, Windsurf, Antigravity — any MCP client)
+                    to the local MCP server below and it drives the exact same local editor tools:
+                    pixels, layers, animation presets, procedural VFX, and visual inspection.
                   </p>
                 </div>
               </div>

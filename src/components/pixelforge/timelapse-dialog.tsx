@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { slugify } from '@pixelforge/core'
 import { useEditor } from '@/lib/pixelforge/store'
 import {
+  captureTimelapseKeyframe,
   clearTimelapseFrames,
   encodeTimelapseGif,
   encodeTimelapseWebm,
@@ -30,7 +31,19 @@ import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/hooks/use-toast'
-import { Download, Film, Loader2, Pause, Play, Sparkles, Trash2, Video } from 'lucide-react'
+import {
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Film,
+  Loader2,
+  Pause,
+  Play,
+  Sparkles,
+  Trash2,
+  Video,
+} from 'lucide-react'
 
 function triggerBrowserDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
@@ -160,64 +173,113 @@ export function TimelapseDialog({
     }
   }
 
+  const estimatedSeconds = useMemo(() => {
+    if (frames.length === 0) return 0
+    const baseSec = frames.length / Math.max(1, fps)
+    return baseSec + endHoldMs / 1000
+  }, [frames.length, fps, endHoldMs])
+
+  const handleCaptureSnapshot = () => {
+    const ok = captureTimelapseKeyframe('Manual snapshot', 'ui', true)
+    if (ok) {
+      setPlaying(false)
+      setCursor(getTimelapseSnapshot().frames.length - 1)
+      toast({ title: 'Frame captured', description: 'Added current canvas state to the timelapse.' })
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl border-zinc-800 bg-zinc-950 text-zinc-100">
+      <DialogContent className="max-h-[92dvh] w-[calc(100%-2rem)] overflow-y-auto border-zinc-800 bg-zinc-950 text-zinc-100 sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
+          <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
             <Film className="h-4 w-4 text-teal-400" />
             Speedpaint Timelapse Export
             <span className="rounded-full border border-teal-500/40 bg-teal-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-teal-300">
               {frames.length} {frames.length === 1 ? 'step' : 'steps'}
             </span>
+            {frames.length > 0 && (
+              <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+                ~{estimatedSeconds.toFixed(1)}s
+              </span>
+            )}
           </DialogTitle>
           <DialogDescription className="text-xs text-zinc-400">
-            Turn your live manual + AI drawing session into a crisp speedpaint GIF or WebM video ready for TikTok, Shorts, or Discord.
+            Every manual stroke and AI edit is recorded automatically. Scrub your session below and export a crisp nearest-neighbor GIF or WebM video.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 md:grid-cols-[1.15fr_1fr]">
+        <div className="grid gap-5 md:grid-cols-[minmax(0,1.45fr)_minmax(270px,1fr)]">
           {/* Preview stage */}
-          <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-3">
             <div
-              className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg border border-zinc-800"
+              className="relative flex min-h-[320px] w-full items-center justify-center overflow-hidden rounded-xl border border-zinc-800 sm:min-h-[440px]"
               style={{ backgroundColor: bg }}
             >
               {currentFrame ? (
                 <>
                   <canvas
                     ref={canvasRef}
-                    className="h-full w-full object-contain"
+                    className="max-h-[440px] h-full w-full object-contain p-3"
                     style={{ imageRendering: 'pixelated' }}
                   />
-                  <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1.5 rounded bg-zinc-950/85 px-2 py-0.5 font-mono text-[10px] text-zinc-200 backdrop-blur">
+                  <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1.5 rounded-md border border-zinc-800/80 bg-zinc-950/85 px-2.5 py-1 font-mono text-[11px] text-zinc-200 backdrop-blur">
                     {currentFrame.origin === 'mcp' && <Sparkles className="h-3 w-3 text-teal-400" />}
-                    <span>
+                    <span className="font-semibold text-teal-300">
                       {safeCursor + 1}/{frames.length}
                     </span>
-                    <span className="text-zinc-500">·</span>
-                    <span className="max-w-[140px] truncate text-zinc-400">{currentFrame.label}</span>
+                    <span className="text-zinc-600">·</span>
+                    <span className="max-w-[200px] truncate text-zinc-300">{currentFrame.label}</span>
+                  </div>
+                  <div className="pointer-events-none absolute bottom-2.5 right-2.5 rounded-md border border-zinc-800/80 bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-zinc-400 backdrop-blur">
+                    {currentFrame.width}×{currentFrame.height}px canvas
                   </div>
                 </>
               ) : (
-                <p className="px-6 text-center font-mono text-xs text-zinc-500">
-                  Start drawing or run an AI edit to record timelapse keyframes automatically.
-                </p>
+                <div className="max-w-sm space-y-2 px-6 text-center">
+                  <p className="font-mono text-xs font-medium text-zinc-200">No steps recorded yet</p>
+                  <p className="font-mono text-[11px] leading-relaxed text-zinc-400">
+                    1. Draw on the canvas or let your IDE agent edit your sprite.<br />
+                    2. Each stroke or AI edit saves a keyframe automatically.<br />
+                    3. Come back here to preview and export GIF or WebM.
+                  </p>
+                </div>
               )}
             </div>
 
+            {frames.length === 1 && (
+              <p className="rounded-md border border-zinc-800/80 bg-zinc-900/50 px-3 py-1.5 font-mono text-[10px] text-zinc-400">
+                Tip: Draw a few strokes or run an AI edit to build a multi-step speedpaint — right now only the starting frame is captured.
+              </p>
+            )}
+
             {/* Scrubber & transport */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-2">
               <Button
                 type="button"
                 variant="outline"
                 size="icon"
-                className="h-7 w-7 shrink-0 border-zinc-800 bg-zinc-900 text-zinc-200"
+                className="h-8 w-8 shrink-0 border-zinc-800 bg-zinc-950 text-zinc-200"
                 onClick={() => setPlaying((p) => !p)}
                 disabled={frames.length <= 1}
                 aria-label={playing ? 'Pause timelapse preview' : 'Play timelapse preview'}
               >
                 {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 shrink-0 text-zinc-400 hover:text-zinc-100"
+                onClick={() => {
+                  setPlaying(false)
+                  setCursor((c) => Math.max(0, c - 1))
+                }}
+                disabled={frames.length <= 1 || safeCursor === 0}
+                aria-label="Previous step"
+                title="Previous step"
+              >
+                <ChevronLeft className="h-4 w-4" />
               </Button>
               <Slider
                 value={[safeCursor]}
@@ -234,7 +296,34 @@ export function TimelapseDialog({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 shrink-0 text-zinc-400 hover:text-rose-300"
+                className="h-8 w-8 shrink-0 text-zinc-400 hover:text-zinc-100"
+                onClick={() => {
+                  setPlaying(false)
+                  setCursor((c) => Math.min(frames.length - 1, c + 1))
+                }}
+                disabled={frames.length <= 1 || safeCursor >= frames.length - 1}
+                aria-label="Next step"
+                title="Next step"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1 border-zinc-800 bg-zinc-950 px-2.5 font-mono text-[10px] text-zinc-200 hover:text-teal-300"
+                onClick={handleCaptureSnapshot}
+                disabled={exporting}
+                title="Capture current canvas as a timelapse keyframe"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                Snap
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 shrink-0 text-zinc-400 hover:text-rose-300"
                 onClick={() => {
                   clearTimelapseFrames()
                   setCursor(0)
@@ -249,10 +338,10 @@ export function TimelapseDialog({
           </div>
 
           {/* Export settings */}
-          <div className="flex flex-col justify-between gap-3">
-            <div className="space-y-3">
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-800/80 bg-zinc-900/35 p-4">
+            <div className="space-y-3.5">
               {/* Recording switch */}
-              <div className="flex items-center justify-between rounded-md border border-zinc-800/80 bg-zinc-900/60 px-3 py-2">
+              <div className="flex items-center justify-between rounded-md border border-zinc-800/80 bg-zinc-900/70 px-3 py-2">
                 <div>
                   <Label className="text-xs text-zinc-200">Auto-Record Session</Label>
                   <p className="font-mono text-[10px] text-zinc-500">Captures manual + AI strokes</p>
@@ -271,7 +360,7 @@ export function TimelapseDialog({
                   <button
                     type="button"
                     onClick={() => setFormat('gif')}
-                    className={`flex h-8 items-center justify-center gap-1.5 rounded-md border font-mono text-[11px] transition-colors ${
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-md border font-mono text-[11px] transition-colors ${
                       format === 'gif'
                         ? 'border-teal-500/60 bg-teal-500/15 text-teal-200'
                         : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
@@ -283,7 +372,7 @@ export function TimelapseDialog({
                   <button
                     type="button"
                     onClick={() => setFormat('webm')}
-                    className={`flex h-8 items-center justify-center gap-1.5 rounded-md border font-mono text-[11px] transition-colors ${
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-md border font-mono text-[11px] transition-colors ${
                       format === 'webm'
                         ? 'border-teal-500/60 bg-teal-500/15 text-teal-200'
                         : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
@@ -305,13 +394,13 @@ export function TimelapseDialog({
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {[4, 8, 12, 16].map((s) => (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[4, 8, 12, 16, 24, 32].map((s) => (
                     <button
                       key={s}
                       type="button"
                       onClick={() => setScale(s)}
-                      className={`h-7 rounded border font-mono text-[11px] transition-colors ${
+                      className={`h-8 rounded border font-mono text-[11px] transition-colors ${
                         scale === s
                           ? 'border-teal-500/60 bg-teal-500/15 text-teal-200'
                           : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
@@ -321,6 +410,7 @@ export function TimelapseDialog({
                     </button>
                   ))}
                 </div>
+                <p className="font-mono text-[9px] text-zinc-500">Auto-clamped to 1024px max so exports stay crisp and fast.</p>
               </div>
 
               {/* Speed (FPS) & End Hold */}
@@ -381,7 +471,7 @@ export function TimelapseDialog({
               type="button"
               onClick={() => void handleExport()}
               disabled={frames.length === 0 || exporting}
-              className="w-full bg-teal-600 text-xs font-semibold text-white hover:bg-teal-500"
+              className="h-9 w-full bg-teal-600 text-xs font-semibold text-white hover:bg-teal-500"
             >
               {exporting ? (
                 <>

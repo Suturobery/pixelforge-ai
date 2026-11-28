@@ -32,6 +32,40 @@ Desktop builds bundle the studio and local MCP sidecar automatically (no termina
 
 ---
 
+## 60-Second Setup
+
+```text
+PixelForge Desktop App  ──►  1-Click IDE Setup (Local 127.0.0.1 MCP)  ──►  Your IDE Agent Paints Live
+```
+
+1. **Install & open PixelForge AI** from [GitHub Releases](https://github.com/Suturobery/pixelforge-ai/releases/latest) (no terminal or API keys needed).
+2. Open **Settings → AI Connection** and click **Connect** next to your IDE (**Cursor, Claude Code, Codex, Windsurf, or Antigravity**), then reload/restart your IDE once.
+3. **Ask your IDE agent to paint!** Watch the live 60fps AI brush cursor work on your canvas, compare with the **Before/After Wipe Slider (`Split`)**, press `Ctrl+Z` anytime, or click **Timelapse** to export a GIF/WebM speedpaint.
+
+### Example Prompts to Try
+
+- *"Create a 32×32 knight sprite with a 4-frame idle and 6-frame walk cycle, then export a Godot 4 `.tres` SpriteFrames file."*
+- *"Generate a Fire skin and an Ice skin from my active sprite and check frame alignment with `compare_frames_png`."*
+- *"Add a 1px hue-shifted Sel-Out outline Live FX and a seeded fire-slash VFX clip."*
+- *"Build an 8×6 2-layer dungeon mockup room from my tileset (Ground + Props) and bake the animated torch frames to a clip."*
+- *"Import and clean this external concept JPG/WebP into our project palette on a new layer."*
+
+---
+
+## Why PixelForge AI?
+
+| Capability | PixelForge AI | Traditional Pixel Editors | Cloud AI Image Generators |
+| :--- | :---: | :---: | :---: |
+| **Live AI Co-Pilot via your existing IDE subscription** | ✅ Local MCP (`127.0.0.1`) | ❌ | ❌ Paid cloud credits / API keys |
+| **Token-Saver Mode (28 Compact vs 111 Full tools)** | ✅ Universal across all IDEs | — | — |
+| **True pixel-by-pixel editable layers & `Ctrl+Z` undo** | ✅ Native layers + vectors | ✅ | ❌ Flat raster output / mixels |
+| **Before/After Wipe Slider & 1-Click Speedpaint Timelapse** | ✅ Built-in GIF & WebM | ❌ / plugins | ❌ |
+| **Pixel-Perfect Vectors (`N`) + Non-Destructive Live FX** | ✅ Sel-Out, shadows, OKLab skins | Partial | ❌ |
+| **Multi-Format Reference Cleanup (PNG/JPG/WebP/GIF/BMP)** | ✅ Offline grid-snap & palette lock | ❌ | ❌ |
+| **Aseprite Import + Godot 4 `.tres` & Master Atlas Export** | ✅ Built-in | Partial | ❌ |
+
+---
+
 ## Built for Both Beginners & Pixel Artists
 
 ### Live AI Artist Co-Pilot & Local MCP (No Cloud API Keys)
@@ -56,7 +90,21 @@ Worried about AI IDE token budgets or tool-count limits? PixelForge AI includes 
 - **Tileset Stamp Picker & 2-Layer Level Mockup Theater:** `8`–`64` px tiles, live brush sync, Rotate/Flip, 2-layer rooms (**Ground** + **Overlay/Props**), 40-step room undo, hover ghost preview, animated multi-frame tiles, Bake to Clip, and PNG export.
 - **Motion Composer & 244 Procedural VFX:** 10 deterministic body-part presets (`idle`, `walk`, `run`, `attack`, `jump`, `spin`, `duck`, `hurt`, `swim`, `death`) and seeded `pixelfx` VFX (`fire`, `lightning`, `explosion`, `portal`, `smoke`, and more).
 - **Beginner-Friendly Head Starts:** 8 hand-crafted 16-bit **Starter Sprite Templates**, **1-Click Sprite Skins** (`Fire`, `Ice`, `Poison`, `Shadow`, `Royal Gold`, `Cyber`, `Retro GB`, `Stone`), **Automatic Hue Shifter**, 2,000+ curated palettes, **Second Brain** prompt interpreter & instant actions, **Hero Style Anchor**, and **Clips Contact Sheet** theater.
-- **Aseprite Import & Game Engine Export:** Drag-and-drop `.ase` / `.aseprite` files with layers, timings, tags, and palettes preserved. Export PNG frames, Sprite Sheets, **Master Atlas**, lossless **GIF**, **Aseprite JSON** (Unity / Phaser / PixiJS), and **Godot 4 `SpriteFrames` (`.tres`)**.
+- **Reference & Offline Image Cleanup:** Import **PNG, JPG/JPEG, WebP, GIF, BMP, or AVIF** as an approved style reference or external concept sprite — PixelForge detects the pixel grid, removes backgrounds, maps to your OKLab project palette, and fits cleanly to **any** canvas size completely offline. Plus a floating **Reference Overlay** over the canvas with opacity, mirror, drag/resize, and live palette quantization.
+- **Aseprite Import & Game Engine Export:** Drag-and-drop `.ase` / `.aseprite` files with layers, timings, tags, and palettes preserved. Export PNG frames, Sprite Sheets, **Master Atlas**, lossless **GIF**, **Speedpaint Timelapse (`GIF`/`WebM`)**, **Aseprite JSON** (Unity / Phaser / PixiJS), and **Godot 4 `SpriteFrames` (`.tres`)**.
+
+---
+
+## FAQ
+
+- **Does PixelForge AI require separate AI API keys or paid credits?**
+  No. PixelForge never charges for AI usage or requires cloud API keys. When you connect an IDE agent (**Cursor, Claude Code, Codex, Windsurf, Antigravity**), it uses the IDE subscription you already have and calls 100% local editor tools.
+- **Will connecting PixelForge eat a lot of tokens in my IDE?**
+  Switch to **⚡ Compact Mode (28 tools)** + **Auto-Eyes Eco Mode** in **Settings → AI Connection** to cut MCP schema overhead by **~65%** (~3× lighter) and avoid per-step preview images on routine edits.
+- **Can I use PixelForge AI completely offline without any AI IDE?**
+  Yes! Every drawing tool, editable vector, Live FX modifier, tileset & 2-layer level mockup theater, Motion composer, 244 procedural VFX, Reference cleanup, Timelapse exporter, and Godot/Aseprite export works 100% offline.
+- **Who owns the artwork I create?**
+  **100% you.** The AGPL-3.0 license applies only to PixelForge AI's source code — sprites, animations, tilesets, timelapses, and game assets you create belong entirely to you for personal or commercial games.
 
 ---
 

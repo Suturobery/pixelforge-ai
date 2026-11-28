@@ -551,9 +551,9 @@ export function McpConnections() {
           <p className="font-mono text-xs text-zinc-100">Connect AI Assistant</p>
         </div>
         <p className="mt-1 break-words font-mono text-[10px] leading-tight text-zinc-400">
-          Generate a one-time code for Codex, Claude, Z.AI, Cursor, or any MCP-capable IDE. It exchanges
-          the code for its own token via the <code className="text-zinc-300">pair_client</code> tool. Codes expire in
-          15 minutes and work once.
+          Generate a one-time pairing code for Cursor, Claude Code, Codex, Windsurf, Antigravity, or any MCP-capable
+          IDE. Your client exchanges the code for its own token via <code className="text-zinc-300">pair_client</code>.
+          Codes expire in 15 minutes and work once.
         </p>
         {!pairing ? (
           <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
@@ -562,7 +562,7 @@ export function McpConnections() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="border-zinc-800 bg-zinc-950">
-                {['Codex', 'Claude', 'Antigravity', 'Cursor', 'Other IDE'].map((name) => <SelectItem key={name} value={name} className="font-mono text-[11px] text-zinc-200">{name}</SelectItem>)}
+                {['Codex', 'Claude', 'Cursor', 'Windsurf', 'Antigravity', 'Other IDE'].map((name) => <SelectItem key={name} value={name} className="font-mono text-[11px] text-zinc-200">{name}</SelectItem>)}
               </SelectContent>
             </Select>
             <Select value={pairTier} onValueChange={(v) => setPairTier(v as 'L0' | 'L1' | 'L2')}>
@@ -768,16 +768,53 @@ export function McpConnections() {
           <PlugZap className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
           <p className="font-mono text-xs text-zinc-100">Troubleshooting</p>
         </div>
-        <ul className="mt-1.5 min-w-0 space-y-1 break-words font-mono text-[10px] leading-tight text-zinc-400">
-          <li>• The server binds <span className="text-zinc-300">127.0.0.1:3030</span> only — LAN devices cannot reach it.</li>
-          <li>• Tool calls need <span className="text-zinc-300">Authorization: Bearer &lt;token&gt;</span> — the old static header is no longer accepted on MCP.</li>
-          <li>• <span className="text-zinc-300">editor_not_connected</span> → keep the PixelForge app open (it is the tool executor).</li>
-          <li>• <span className="text-zinc-300">dirty_project</span> → save the project, then retry the agent action.</li>
-          <li>• <span className="text-zinc-300">rate_limited</span> → per tool tier: L0 60/min, L1 120/min, L2 60/min, L3 20/min (§5.5). Rejected calls still count — pace with <span className="text-zinc-300">get_quota</span>.</li>
-          <li>• No paid tools: provider-backed image generation was removed. Everything agents call runs locally (pixels, layers, animation, procedural VFX).</li>
-          <li>• Desktop app: it supervises the MCP service itself (starts, adopts or stops it) — no terminal needed.</li>
-          <li>• Browser tab shows <span className="text-zinc-300">ERR_CONNECTION_REFUSED</span> on ws://127.0.0.1:3030 → no MCP service is running: open the desktop app, or start one with <span className="text-zinc-300">bun run dev</span> / <span className="text-zinc-300">npm run mcp:dev</span>.</li>
-          <li>• Spawn-based clients: run <span className="text-zinc-300">mini-services/mcp-server/src/stdio-proxy.ts</span> with <span className="text-zinc-300">PF_MCP_TOKEN</span> = the <span className="text-zinc-300">paired client token</span> (not the one-time pairing code).</li>
+        <ul className="mt-1.5 min-w-0 space-y-1.5 break-words font-mono text-[10px] leading-snug text-zinc-400">
+          <li>
+            • <span className="text-zinc-300">Local-only bridge</span> — binds{' '}
+            <span className="break-all text-zinc-300">{bridge.server?.endpoint ?? 'http://127.0.0.1:3030/mcp'}</span>{' '}
+            on loopback only; other devices on your network cannot reach it.
+          </li>
+          <li>
+            • <span className="text-zinc-300">After 1-Click IDE Setup</span> — restart or reload MCP servers in your IDE
+            once so it loads the new PixelForge entry.
+          </li>
+          <li>
+            • <span className="text-zinc-300">Tool limit warnings or high token use</span> — switch to{' '}
+            <span className="text-zinc-300">Compact (28 tools)</span> and enable{' '}
+            <span className="text-zinc-300">Auto-Eyes Eco Mode</span> above (~65% lighter schema; works in Cursor,
+            Claude Code, Codex, Windsurf, Antigravity, etc.).
+          </li>
+          <li>
+            • <span className="text-zinc-300">artist_paused</span> → click <span className="text-zinc-300">Resume</span>{' '}
+            on the AI HUD pill above the canvas so the agent can edit again.
+          </li>
+          <li>
+            • <span className="text-zinc-300">editor_busy</span> → finish your active brush stroke and let the agent
+            retry.
+          </li>
+          <li>
+            • <span className="text-zinc-300">editor_not_connected</span> → keep the PixelForge window open (it executes
+            all pixel, layer, and animation tools).
+          </li>
+          <li>
+            • <span className="text-zinc-300">dirty_project</span> → save your project (<span className="text-zinc-300">Ctrl+S</span>),
+            then retry project-switching or destructive actions.
+          </li>
+          <li>
+            • <span className="text-zinc-300">rate_limited</span> → per permission tier: L0 60/min, L1 120/min, L2
+            60/min. Agents can check remaining budget with <span className="text-zinc-300">get_quota</span>.
+          </li>
+          <li>
+            • <span className="text-zinc-300">Manual / stdio clients</span> — send{' '}
+            <span className="text-zinc-300">Authorization: Bearer &lt;paired_token&gt;</span> (not the one-time pairing
+            code), or run <span className="text-zinc-300">mini-services/mcp-server/src/stdio-proxy.ts</span> with{' '}
+            <span className="text-zinc-300">PF_MCP_TOKEN</span>.
+          </li>
+          <li>
+            • <span className="text-zinc-300">Desktop vs browser dev</span> — the Desktop app starts and supervises the
+            local MCP server automatically (no terminal needed). In browser dev mode, start it with{' '}
+            <span className="text-zinc-300">bun run mcp:dev</span> or <span className="text-zinc-300">bun run dev</span>.
+          </li>
         </ul>
       </div>
     </div>

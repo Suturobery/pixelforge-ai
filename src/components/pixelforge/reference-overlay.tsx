@@ -50,12 +50,25 @@ export function ReferenceOverlay() {
    *  whole panel — the natural gesture users try first. */
   const [unlocked, setUnlocked] = useState(false)
   const aspectRef = useRef(1)
+  const imgSrcRef = useRef<string | null>(null)
+  const sizedForSrcRef = useRef<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const headerRef = useRef<HTMLDivElement>(null)
   const handleRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
   const resizeRef = useRef<{ sx: number; startW: number } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    imgSrcRef.current = imgSrc
+  }, [imgSrc])
+
+  // Revoke any active object URL when the overlay unmounts so RAM is freed cleanly.
+  useEffect(() => {
+    return () => {
+      if (imgSrcRef.current) URL.revokeObjectURL(imgSrcRef.current)
+    }
+  }, [])
 
   // keep the window inside the stage on container resizes
   useEffect(() => {
@@ -110,8 +123,10 @@ export function ReferenceOverlay() {
       y: Math.min(Math.max(8, ny), Math.max(8, parent.clientHeight - (el?.offsetHeight ?? 0) - 8)),
     })
   }
-  const onHeaderPointerUp = (e: React.PointerEvent) => {
-    headerRef.current?.releasePointerCapture(e.pointerId)
+  const onDragPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
     dragRef.current = null
     setDragging(false)
   }
@@ -129,8 +144,10 @@ export function ReferenceOverlay() {
     const next = Math.min(MAX_W, Math.max(MIN_W, d.startW + (e.clientX - d.sx)))
     setWidth(Math.round(next))
   }
-  const onHandlePointerUp = (e: React.PointerEvent) => {
-    handleRef.current?.releasePointerCapture(e.pointerId)
+  const onHandlePointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
     resizeRef.current = null
     setResizing(false)
   }
@@ -168,9 +185,13 @@ export function ReferenceOverlay() {
   }, [quantizeKey, imgSrc, palette])
 
   const pickFile = (f: File | undefined) => {
-    if (!f || !f.type.startsWith('image/')) return
+    if (!f) return
+    const isImage = f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(f.name)
+    if (!isImage) return
     if (imgSrc) URL.revokeObjectURL(imgSrc)
-    setImgSrc(URL.createObjectURL(f))
+    const nextUrl = URL.createObjectURL(f)
+    sizedForSrcRef.current = null
+    setImgSrc(nextUrl)
     setQuantized(null)
     setQuantizeToPalette(false)
     setHidden(false)
@@ -191,16 +212,19 @@ export function ReferenceOverlay() {
           className="absolute right-3 top-14 z-30 h-8 w-8 text-zinc-400 hover:text-zinc-100"
           onClick={() => (imgSrc ? setHidden(false) : fileRef.current?.click())}
           aria-label={label}
-          title={imgSrc ? 'Show the reference image' : 'Reference image — float a picture over the canvas'}
+          title={imgSrc ? 'Show the reference image' : 'Reference image — float a PNG, JPG, WebP, or GIF over the canvas'}
         >
           {imgSrc ? <Eye className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
         </Button>
         <input
           ref={fileRef}
           type="file"
-          accept="image/*"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/*"
           className="hidden"
-          onChange={(e) => pickFile(e.target.files?.[0])}
+          onChange={(e) => {
+            pickFile(e.target.files?.[0])
+            e.target.value = ''
+          }}
         />
       </>
     )
@@ -223,8 +247,8 @@ export function ReferenceOverlay() {
           className={`flex items-center gap-1 ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           onPointerDown={onHeaderPointerDown}
           onPointerMove={onDragPointerMove}
-          onPointerUp={onHeaderPointerUp}
-          onPointerCancel={onHeaderPointerUp}
+          onPointerUp={onDragPointerUp}
+          onPointerCancel={onDragPointerUp}
         >
           <ImageIcon className="h-3.5 w-3.5 shrink-0 text-teal-400" aria-hidden />
           <p className="min-w-0 flex-1 truncate font-mono text-[10px] uppercase tracking-wider text-zinc-300">
@@ -274,7 +298,10 @@ export function ReferenceOverlay() {
             className="rounded p-0.5 text-zinc-400 hover:text-red-300"
             onClick={() => {
               if (imgSrc) URL.revokeObjectURL(imgSrc)
+              sizedForSrcRef.current = null
               setImgSrc(null)
+              setQuantized(null)
+              setQuantizeToPalette(false)
               setPos(null)
               setHidden(false)
               setOpacity(0.5)
@@ -297,8 +324,8 @@ export function ReferenceOverlay() {
           draggable={false}
           onPointerDown={onImagePointerDown}
           onPointerMove={onDragPointerMove}
-          onPointerUp={onHeaderPointerUp}
-          onPointerCancel={onHeaderPointerUp}
+          onPointerUp={onDragPointerUp}
+          onPointerCancel={onDragPointerUp}
           className={`pixelforge-checker select-none rounded-sm object-contain ${
             unlocked ? 'cursor-grab ring-1 ring-amber-400/50' : ''
           }`}
@@ -312,9 +339,10 @@ export function ReferenceOverlay() {
           }}
           onLoad={(e) => {
             const img = e.currentTarget
-            if (img.naturalWidth > 0) {
+            if (img.naturalWidth > 0 && imgSrc && sizedForSrcRef.current !== imgSrc) {
+              sizedForSrcRef.current = imgSrc
               aspectRef.current = img.naturalWidth / img.naturalHeight
-              // first load: fit within a sane default, keep aspect
+              // First load of a new image: fit within a sane default without clobbering later user resizes or palette quantization toggles.
               if (!resizing) setWidth(Math.max(MIN_W, Math.min(img.naturalWidth, 288)))
             }
           }}

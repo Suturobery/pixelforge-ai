@@ -1,24 +1,29 @@
-// PixelForge AI — Reference & Offline PNG Import panel.
+// PixelForge AI — Reference & Offline Image Import panel.
 //
-// Cleans external PNGs (e.g. sprites produced by external AI IDEs or models)
-// so they match an approved reference sprite and project style rules:
+// Cleans external images (PNG, JPG/JPEG, WebP, GIF, BMP, AVIF — e.g. sprites
+// produced by external AI tools or IDEs) so they match an approved reference
+// sprite and project style rules:
 //   pick/import the reference (saved with the project via Style Lock) → import
-//   a local PNG (fully offline) → grid-snap + palette-map + background cleanup
+//   a local image (fully offline) → grid-snap + palette-map + background cleanup
 //   via core normalize-v2 → review original vs cleaned beside the reference →
 //   add the cleaned candidate to the canvas as one editable layer (one undoable
-//   op). Supports 16×16 and 32×32 targets.
+//   op). Works on any canvas size.
 
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
+  buildReferenceCandidate,
+  buildReferencePrompt,
   cloneStyleProfile,
   composeFrameRgba,
   decodePng,
   defaultStyleProfile,
   encodePng,
-  buildReferenceCandidate,
+  normalizeV2,
   STYLE_CAMERA_ANGLES,
+  STYLE_REFERENCE_MAX_PNG_BASE64,
+  validateStyleCandidate,
   type ReferenceCandidate,
   type StyleCameraAngle,
   type StyleCheck,
@@ -27,17 +32,79 @@ import {
 import { getActiveClip, getActiveFrame, useEditor } from '@/lib/pixelforge/store'
 import { buildSketchPack } from '@/lib/pixelforge/sketch-pack'
 import { downloadData } from '@/lib/pixelforge/export'
-import { createProject, slugify } from '@/lib/pixelforge/factory'
+import { slugify } from '@/lib/pixelforge/factory'
 import { drawSpritePreview } from './sprite-preview'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import { confirmDialog } from '@/components/ui/confirm-dialog'
 import { CheckCircle2, ImagePlus, Info, TriangleAlert, Upload, Wand2 } from 'lucide-react'
 
 const MAX_CANDIDATES = 4
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/*'
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i
+
+function isPngSignature(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  )
+}
+
+/**
+ * Decode any browser-supported image (PNG, JPG/JPEG, WebP, GIF, BMP, AVIF) into
+ * RGBA pixels and lossless PNG bytes. Native PNGs bypass re-encoding so pixel
+ * art sprites keep exact original bytes.
+ */
+async function decodeImageFileToPng(file: File): Promise<{
+  bytes: Uint8Array
+  rgba: Uint8ClampedArray
+  width: number
+  height: number
+}> {
+  const raw = new Uint8Array(await file.arrayBuffer())
+  if (isPngSignature(raw)) {
+    const decoded = await decodePng(raw)
+    return { bytes: raw, rgba: decoded.rgba, width: decoded.width, height: decoded.height }
+  }
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error('Unsupported or unreadable image file.'))
+      el.src = url
+    })
+    const width = img.naturalWidth
+    const height = img.naturalHeight
+    if (!width || !height) throw new Error('Image has zero dimensions.')
+    const cv = document.createElement('canvas')
+    cv.width = width
+    cv.height = height
+    const ctx = cv.getContext('2d')
+    if (!ctx) throw new Error('Canvas 2D context unavailable.')
+    ctx.drawImage(img, 0, 0)
+    const rgba = ctx.getImageData(0, 0, width, height).data
+    const bytes = await encodePng(width, height, rgba)
+    return { bytes, rgba, width, height }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!)
+  return btoa(bin)
+}
 
 interface ResolvedReference {
   label: string
@@ -52,7 +119,11 @@ interface ResolvedReference {
 /** Decode the saved reference (embedded PNG or project frame) into pixels. */
 function useResolvedReference(profile: StyleProfile, project: ReturnType<typeof useEditor.getState>['project']) {
   const ref = profile.references[0] ?? null
-  const key = ref ? (ref.pngBase64 ? `png:${ref.width}:${ref.label}` : `frame:${ref.clipId}:${ref.frameId}`) : 'none'
+  const key = ref
+    ? ref.pngBase64
+      ? `png:${ref.width}:${ref.label}:${ref.pngBase64.length}:${ref.pngBase64.slice(0, 24)}`
+      : `frame:${ref.clipId}:${ref.frameId}`
+    : 'none'
   const [state, setState] = useState<{ key: string; value: ResolvedReference | null }>({ key: '', value: null })
   if (state.key !== key) {
     setState({ key, value: null })
@@ -168,7 +239,6 @@ type ReviewedCandidate = ReferenceCandidate & { sketch: Sketch | null }
 
 function ReferencePanel() {
   const project = useEditor((s) => s.project)
-  const docVersion = useEditor((s) => s.docVersion)
   const setStyleProfile = useEditor((s) => s.setStyleProfile)
   const importCandidateAsLayer = useEditor((s) => s.importCandidateAsLayer)
   const referenceDraft = useEditor((s) => s.referenceDraft)
@@ -201,42 +271,71 @@ function ReferencePanel() {
       guidedNoRefRef.current = true
       toast({
         title: 'No approved reference yet',
-        description: 'Import a 16×16/32×32 PNG or pick a clip frame in section 2 — the label stays prefilled.',
+        description: 'Import a reference image (PNG, JPG, WebP, GIF) or pick a clip frame in section 2 — the label stays prefilled.',
       })
     }
-  }, [adoptedRefDraft, profile.references])
-
-  const targetSize = useMemo(
-    () => (project.width === project.height && (project.width === 16 || project.width === 32) ? project.width : null),
-    [project.width, project.height, docVersion],
-  )
+  }, [adoptedRefDraft, profile.references, toast])
 
   const patchProfile = (patch: Partial<StyleProfile>) => {
     setStyleProfile({ ...cloneStyleProfile(profile), ...patch })
   }
 
-  // --- reference import (embedded with the project) --------------------------
+  // --- reference import (embedded with the project; supports PNG/JPG/WebP/GIF/BMP) ---
   const importReference = async (file: File) => {
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      const img = await decodePng(bytes)
-      if (img.width !== img.height || (img.width !== 16 && img.width !== 32)) {
+      const decoded = await decodeImageFileToPng(file)
+      let storeWidth = decoded.width
+      let storeHeight = decoded.height
+      let storeBytes = decoded.bytes
+      let autoFitted = false
+
+      if (decoded.width !== decoded.height || (decoded.width !== 16 && decoded.width !== 32)) {
+        const refTarget = project.width === 16 && project.height === 16 ? 16 : 32
+        const normalized = normalizeV2(decoded.rgba, decoded.width, decoded.height, {
+          targetW: refTarget,
+          targetH: refTarget,
+          removeBg: profile.transparentBackground !== false,
+          bgTolerance: 48,
+          paletteMode: profile.paletteMode === 'enforce' ? 'project' : 'auto',
+          palette: [...project.palette],
+          maxColors: Math.max(2, Math.min(64, project.palette.length)),
+          outlineCleanup: profile.outline !== 'none',
+          fit: 'contain',
+          paddingPct: 0.04,
+          alphaThreshold: 128,
+          strayCleanup: 'normal',
+        })
+        storeBytes = await encodePng(normalized.width, normalized.height, normalized.buffer)
+        storeWidth = normalized.width
+        storeHeight = normalized.height
+        autoFitted = true
+      }
+
+      const b64 = bytesToBase64(storeBytes)
+      if (b64.length > STYLE_REFERENCE_MAX_PNG_BASE64) {
         toast({
-          title: 'Unsupported reference size',
-          description: `This release supports square 16×16 and 32×32 references (got ${img.width}×${img.height}).`,
+          title: 'Reference image too large to embed',
+          description: 'Try a simpler or smaller sprite image so it fits inside the saved project file.',
           variant: 'destructive',
         })
         return
       }
-      let bin = ''
-      for (const b of bytes) bin += String.fromCharCode(b)
-      const b64 = btoa(bin)
+
       patchProfile({
-        references: [{ clipId: '', frameId: '', label: file.name.slice(0, 80), pngBase64: b64, width: img.width, height: img.height }],
+        references: [{ clipId: '', frameId: '', label: file.name.slice(0, 80), pngBase64: b64, width: storeWidth, height: storeHeight }],
       })
-      toast({ title: 'Reference saved', description: `"${file.name}" (${img.width}×${img.height}) is stored with the project style.` })
-    } catch {
-      toast({ title: 'Could not read that PNG', description: 'Import failed — is the file a valid PNG?', variant: 'destructive' })
+      toast({
+        title: 'Reference saved',
+        description: autoFitted
+          ? `"${file.name}" auto-fitted from ${decoded.width}×${decoded.height} to ${storeWidth}×${storeHeight} and stored with the project.`
+          : `"${file.name}" (${storeWidth}×${storeHeight}) is stored with the project style.`,
+      })
+    } catch (err) {
+      toast({
+        title: 'Could not read that image',
+        description: err instanceof Error ? err.message : 'Import failed — try a PNG, JPG, WebP, or GIF image.',
+        variant: 'destructive',
+      })
     }
   }
 
@@ -253,9 +352,9 @@ function ReferencePanel() {
     toast({ title: 'Reference cleared' })
   }
 
-  // --- offline PNG import & cleanup ------------------------------------------
+  // --- offline image import & cleanup (PNG, JPG, WebP, GIF, BMP, AVIF) -------
   const exportSketch = async () => {
-    if (!targetSize || busy) return
+    if (busy) return
     setBusy(true)
     setError(null)
     try {
@@ -264,10 +363,17 @@ function ReferencePanel() {
       const frame = getActiveFrame(editor)
       const buffer = composeFrameRgba(editor.project, clip, frame)
       const zip = await buildSketchPack({
-        buffer, targetSize, brief, profile, palette: project.palette, referencePng: resolvedRef?.png,
+        buffer,
+        targetSize: Math.max(editor.project.width, editor.project.height),
+        width: editor.project.width,
+        height: editor.project.height,
+        brief,
+        profile,
+        palette: project.palette,
+        referencePng: resolvedRef?.png,
       })
       downloadData(new Blob([new Uint8Array(zip)], { type: 'application/zip' }), `${slugify(brief || clip.name) || 'sprite'}-sketch.zip`)
-      setSketch({ buffer, width: targetSize, height: targetSize })
+      setSketch({ buffer, width: editor.project.width, height: editor.project.height })
       toast({ title: 'Sketch pack ready', description: 'Unzip it and give the PNG files and prompt to your image tool.' })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not export the active frame.')
@@ -283,25 +389,65 @@ function ReferencePanel() {
   }
 
   const runImportCandidate = async (file: File) => {
-    if (!targetSize) return
     setBusy(true)
     setError(null)
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      const candidate = await buildReferenceCandidate({
-        brief: brief.trim() || file.name.replace(/\.png$/i, ''),
-        providerId: 'import',
-        model: 'local-png',
-        providerPng: bytes,
-        reference: resolvedRef
-          ? { buffer: resolvedRef.buffer, width: resolvedRef.width, height: resolvedRef.height }
-          : { buffer: new Uint8ClampedArray(targetSize * targetSize * 4), width: targetSize, height: targetSize },
-        palette: [...project.palette],
-        profile,
-        targetSize,
-      })
+      const decoded = await decodeImageFileToPng(file)
+      const cleanBrief = (brief.trim() || file.name.replace(IMAGE_EXT_RE, '')).slice(0, 400)
+      let candidate: ReferenceCandidate
+
+      if (project.width === project.height && (project.width === 16 || project.width === 32)) {
+        candidate = await buildReferenceCandidate({
+          brief: cleanBrief,
+          providerId: 'import',
+          model: 'local-image',
+          providerPng: decoded.bytes,
+          reference: resolvedRef
+            ? { buffer: resolvedRef.buffer, width: resolvedRef.width, height: resolvedRef.height }
+            : { buffer: new Uint8ClampedArray(project.width * project.height * 4), width: project.width, height: project.height },
+          palette: [...project.palette],
+          profile,
+          targetSize: project.width,
+        })
+      } else {
+        const cleaned = normalizeV2(decoded.rgba, decoded.width, decoded.height, {
+          targetW: project.width,
+          targetH: project.height,
+          removeBg: profile.transparentBackground !== false,
+          bgTolerance: 48,
+          paletteMode: profile.paletteMode === 'enforce' ? 'project' : 'auto',
+          palette: [...project.palette],
+          maxColors: Math.max(2, Math.min(64, project.palette.length)),
+          outlineCleanup: profile.outline !== 'none',
+          fit: 'contain',
+          paddingPct: 0.04,
+          alphaThreshold: 128,
+          strayCleanup: 'normal',
+        })
+        const checks = validateStyleCandidate({
+          buffer: cleaned.buffer,
+          width: cleaned.width,
+          height: cleaned.height,
+          targetWidth: project.width,
+          targetHeight: project.height,
+          palette: project.palette,
+          profile,
+          grid: cleaned.stats.grid,
+        })
+        candidate = {
+          brief: cleanBrief,
+          prompt: buildReferencePrompt(cleanBrief, profile, Math.max(project.width, project.height)),
+          providerId: 'import',
+          model: 'local-image',
+          original: { buffer: decoded.rgba, width: decoded.width, height: decoded.height },
+          cleaned: { buffer: cleaned.buffer, width: cleaned.width, height: cleaned.height },
+          stats: cleaned.stats,
+          checks,
+        }
+      }
+
       pushCandidate({ ...candidate, sketch })
-      toast({ title: 'Sprite cleaned', description: 'Grid-snapped, palette-mapped, and checked — review it below.' })
+      toast({ title: 'Sprite cleaned', description: `Grid-snapped, palette-mapped, and fitted to ${project.width}×${project.height} — review it below.` })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -325,24 +471,7 @@ function ReferencePanel() {
     setBrief('')
     setSelectedIdx(0)
     briefRef.current?.focus()
-    toast({ title: 'Ready for next PNG', description: 'The reference and project style rules stay applied.' })
-  }
-
-  const startNewProject = async (size: 16 | 32) => {
-    if (
-      useEditor.getState().dirty &&
-      !(await confirmDialog({
-        title: 'Discard unsaved changes?',
-        message: `Starting a ${size}×${size} project will lose your unsaved changes.`,
-        confirmLabel: 'Discard & Create',
-        destructive: true,
-      }))
-    )
-      return
-    useEditor.getState().newProject(
-      createProject({ name: useEditor.getState().project.name, width: size, height: size, palette: [...project.palette] }),
-    )
-    toast({ title: `New ${size}×${size} project`, description: 'Palette kept — import your reference again if needed.' })
+    toast({ title: 'Ready for next image', description: 'The reference and project style rules stay applied.' })
   }
 
   return (
@@ -424,31 +553,17 @@ function ReferencePanel() {
           <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-500/15 text-[10px] font-semibold text-teal-300">2</span>
           <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">Approved reference</span>
         </header>
-        {targetSize === null && (
-          <p className="mb-2 rounded-md bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-300">
-            Offline reference cleanup supports 16×16 and 32×32 canvases — this project is {project.width}×{project.height}. Start a
-            matching project (unsaved changes are confirmed first; your palette is kept):
-            <span className="mt-1.5 flex gap-1.5">
-              <Button size="sm" variant="outline" className="h-6 px-2 text-[10px]" onClick={() => void startNewProject(16)}>
-                New 16×16
-              </Button>
-              <Button size="sm" variant="outline" className="h-6 px-2 text-[10px]" onClick={() => void startNewProject(32)}>
-                New 32×32
-              </Button>
-            </span>
-          </p>
-        )}
         {resolvedRef ? (
           <div className="mb-2 flex flex-wrap items-start gap-3">
             <SpritePair rgba={resolvedRef.buffer} width={resolvedRef.width} height={resolvedRef.height} caption="reference" />
-            <div className="min-w-0 min-w-[160px] flex-1">
+            <div className="min-w-[160px] flex-1">
               <p className="truncate text-xs font-medium text-zinc-200">{resolvedRef.label}</p>
               <p className="text-[10px] text-zinc-500">
                 {resolvedRef.width}×{resolvedRef.height} · stored with the project
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[10px]" onClick={() => referenceFileRef.current?.click()}>
-                  <Upload className="h-3 w-3" /> Replace PNG…
+                  <Upload className="h-3 w-3" /> Replace image…
                 </Button>
                 <Button size="sm" variant="ghost" className="h-6 px-2 text-[10px] text-zinc-400" onClick={clearReference}>
                   Clear
@@ -459,12 +574,12 @@ function ReferencePanel() {
         ) : (
           <div className="mb-2 space-y-2">
             <p className="text-[11px] leading-snug text-zinc-500">
-              Optionally import an approved sprite (16×16 or 32×32 PNG) or pick a frame from the project to compare
-              imported PNGs side-by-side.
+              Optionally import an approved reference image (PNG, JPG, WebP, or GIF — auto-fitted cleanly) or pick a frame
+              from your project to compare cleaned imports side-by-side.
             </p>
             <div className="flex flex-wrap gap-1.5">
               <Button size="sm" className="h-7 gap-1 rounded-md bg-teal-600 px-2.5 text-xs font-medium hover:bg-teal-500" onClick={() => referenceFileRef.current?.click()}>
-                <ImagePlus className="h-3.5 w-3.5" /> Import reference PNG…
+                <ImagePlus className="h-3.5 w-3.5" /> Import reference image…
               </Button>
               {project.clips.length > 0 && (
                 <Select onValueChange={pickReferenceFromClips}>
@@ -486,9 +601,9 @@ function ReferencePanel() {
         <input
           ref={referenceFileRef}
           type="file"
-          accept="image/png"
+          accept={IMAGE_ACCEPT}
           className="hidden"
-          aria-label="Import reference PNG file"
+          aria-label="Import reference image file"
           onChange={(e) => {
             const file = e.target.files?.[0]
             if (file) void importReference(file)
@@ -497,11 +612,11 @@ function ReferencePanel() {
         />
       </section>
 
-      {/* ---------------------------- offline PNG import ---------------------------- */}
-      <section aria-label="Import and clean PNG" className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3">
+      {/* ---------------------------- offline image import ---------------------------- */}
+      <section aria-label="Import and clean image" className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3">
         <header className="mb-2.5 flex items-center gap-2">
           <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-500/15 text-[10px] font-semibold text-teal-300">3</span>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">Import &amp; clean PNG</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">Import &amp; clean image</span>
         </header>
         <textarea
           ref={briefRef}
@@ -514,9 +629,9 @@ function ReferencePanel() {
         />
         <div className="mt-2 space-y-2">
           <Button size="sm" variant="outline" className="w-full text-xs"
-            disabled={busy || !targetSize}
+            disabled={busy}
             onClick={() => void exportSketch()}>
-            Export active frame as sketch pack
+            Export active frame as sketch pack ({project.width}×{project.height})
           </Button>
           <p className="text-[10px] leading-snug text-zinc-500">
             Give your image tool the sketch, silhouette and shading study, and prompt from the ZIP. Import the result below.
@@ -530,25 +645,26 @@ function ReferencePanel() {
           <Button
             className="h-8 w-full gap-1.5 rounded-md bg-teal-600 text-xs font-medium text-white hover:bg-teal-500"
             onClick={() => candidateFileRef.current?.click()}
-            disabled={busy || !targetSize}
-            aria-label="Import PNG to clean"
+            disabled={busy}
+            aria-label="Import image to clean"
           >
-            <Upload className="h-3.5 w-3.5 shrink-0" /> Import PNG (offline · grid-snap)
+            <Upload className="h-3.5 w-3.5 shrink-0" /> Import Image (PNG, JPG, WebP, GIF)
           </Button>
         </div>
         <p className="mt-1.5 text-[10px] leading-snug text-zinc-500">
-          Fully offline: pick any PNG from an external AI tool or IDE — PixelForge detects its pixel grid, removes the
-          background, maps to your project palette, and checks sizing locally.
+          Fully offline: pick any PNG, JPG, WebP, GIF, or BMP — PixelForge detects its pixel grid, removes the
+          background, maps to your project palette, and fits it cleanly to {project.width}×{project.height}.
+          PNG is best for lossless transparency, while JPG/WebP are auto-converted locally.
         </p>
         <input
           ref={candidateFileRef}
           type="file"
-          accept="image/png"
+          accept={IMAGE_ACCEPT}
           className="hidden"
-          aria-label="Import candidate PNG file"
+          aria-label="Import candidate image file"
           onChange={(e) => {
             const file = e.target.files?.[0]
-            if (file && targetSize) {
+            if (file) {
               setImportedName(file.name)
               void runImportCandidate(file)
             }
@@ -623,7 +739,7 @@ function ReferencePanel() {
                   variant="outline"
                   className="h-8 min-w-0 flex-1 whitespace-normal gap-1.5 rounded-md border-zinc-700 text-xs"
                   onClick={importAnother}
-                  aria-label="Import another PNG"
+                  aria-label="Import another image"
                 >
                   <Wand2 className="h-3.5 w-3.5 shrink-0" /> Import Another
                 </Button>
