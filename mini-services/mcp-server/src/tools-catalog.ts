@@ -1577,6 +1577,322 @@ export const TOOL_CATALOG: ToolDef[] = [
     relay: true,
     inputSchema: {},
   },
+
+  // ----------------------------------------- v0.8.0 Full Studio Co-Pilot
+  {
+    name: 'export_godot_tres',
+    title: 'Export Godot 4 SpriteFrames (.tres)',
+    description:
+      'Generate a native Godot 4 SpriteFrames (.tres) resource for a single clip (scope="clip") or the entire ' +
+      'multi-clip Master Atlas (scope="atlas"), plus its matching sprite sheet PNG data URL (when includePng=true) ' +
+      'so IDE agents can write both files straight into a Godot 4 project.',
+    tier: 'L2',
+    relay: true,
+    inputSchema: {
+      scope: z.enum(['clip', 'atlas']).optional().describe('"clip" = one clip sheet (default); "atlas" = all clips in one Master Atlas.'),
+      ...clipRef,
+      scale: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional().describe('Nearest-neighbor integer upscale (default 1).'),
+      columns: z.number().int().min(0).max(64).optional().describe('Optional column wrap for atlas layout (0 = auto).'),
+      padding: z.number().int().min(0).max(64).optional().describe('Outer border in pixels (default 0).'),
+      spacing: z.number().int().min(0).max(64).optional().describe('Gap between frames in pixels (default 0).'),
+      includePng: z.boolean().optional().describe('Include matching PNG data URL alongside the .tres text (default true).'),
+      sheetFilename: z.string().trim().min(1).max(120).optional().describe('Custom PNG filename referenced in res://<sheetFilename>.'),
+    },
+  },
+  {
+    name: 'import_and_normalize_image',
+    title: 'Import & auto-normalize PNG',
+    description:
+      'Import ANY sized PNG (up to 2048×2048) and run PixelForge\'s deterministic pixel-art normalizer: ' +
+      'flood background removal, automatic pixel-grid detection & snapping, despeckle, fringe cleanup, and ' +
+      'OKLab palette locking — then place the clean result onto a new layer in one undoable transaction.',
+    tier: 'L1',
+    relay: true,
+    inputSchema: {
+      ...clipRef,
+      ...frameRef,
+      pngBase64: z.string().min(8).max(4_000_000).describe('Base64 PNG (raw or data URL) of any resolution up to 2048×2048.'),
+      name: z.string().trim().min(1).max(120).optional().describe('Layer name (optional).'),
+      removeBg: z.boolean().optional().describe('Flood-remove solid border background (default true).'),
+      bgTolerance: z.number().int().min(0).max(255).optional().describe('Background color tolerance 0–255 (default 48).'),
+      paletteMode: z.enum(['project', 'auto', 'off']).optional().describe('"project" locks to project palette (default); "auto" median-cut; "off" keeps colors.'),
+      maxColors: z.number().int().min(2).max(64).optional().describe('Max colors when paletteMode="auto" (default 16).'),
+      outlineCleanup: z.boolean().optional().describe('Clean anti-aliased fringe pixels after bg removal (default true).'),
+      fit: z.enum(['contain', 'fill']).optional().describe('"contain" preserves aspect ratio (default); "fill" stretches to canvas.'),
+      gridSnap: z.enum(['auto', 'off']).optional().describe('Detect & snap fake-pixel grid blocks (default "auto").'),
+      paddingPct: z.number().min(0).max(0.25).optional().describe('Margin fraction for contain fit (0–0.25, default 0.04).'),
+      ...staleGuard,
+    },
+  },
+  {
+    name: 'import_aseprite',
+    title: 'Import Aseprite file',
+    description:
+      'Import a binary Aseprite (.ase / .aseprite) file as the active project — preserving layers, opacity, ' +
+      'blend modes, frame durations, animation tags (split into clips), and palettes. Requires confirm:true and ' +
+      'refuses with dirty_project while unsaved edits exist.',
+    tier: 'L2',
+    relay: true,
+    inputSchema: {
+      asepriteBase64: z.string().min(16).max(6_000_000).describe('Base64-encoded .ase or .aseprite file bytes.'),
+      name: z.string().trim().min(1).max(120).optional().describe('Optional project name override.'),
+      confirm: z.literal(true).describe('Required: confirms replacing the active document.'),
+    },
+  },
+  {
+    name: 'create_snapshot',
+    title: 'Create checkpoint snapshot',
+    description:
+      'Save a named rollback checkpoint snapshot of the active project before major redesigns or batch edits. ' +
+      'Use list_snapshots and restore_snapshot to roll back anytime.',
+    tier: 'L1',
+    relay: true,
+    inputSchema: {
+      label: z.string().trim().min(1).max(64).optional().describe('Short label for this checkpoint (e.g. "before-boss-redesign").'),
+    },
+  },
+  {
+    name: 'list_snapshots',
+    title: 'List checkpoint snapshots',
+    description: 'List saved rollback checkpoint snapshots for the active project (newest first).',
+    tier: 'L0',
+    relay: true,
+    inputSchema: {},
+  },
+  {
+    name: 'restore_snapshot',
+    title: 'Restore checkpoint snapshot',
+    description:
+      'Restore a previously saved rollback snapshot by its `at` ISO timestamp (from list_snapshots). ' +
+      'Requires confirm:true; replaces the active document cleanly.',
+    tier: 'L2',
+    relay: true,
+    inputSchema: {
+      at: z.string().trim().min(1).max(64).describe('Exact `at` timestamp from list_snapshots.'),
+      confirm: z.literal(true).describe('Required: confirms restoring this snapshot over the current state.'),
+    },
+  },
+  {
+    name: 'get_layer_png',
+    title: 'Render isolated layer PNG',
+    description:
+      'Render ONE isolated layer (with its vectors and optional Live FX modifiers) as a zoomed gridded PNG ' +
+      'plus visualCheck — lets vision agents inspect a single layer without occlusion from other layers.',
+    tier: 'L0',
+    relay: true,
+    inputSchema: {
+      ...clipRef,
+      ...frameRef,
+      ...layerRef,
+      scale: z.union([z.literal(0.25), z.literal(0.5), z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional().describe('Nearest-neighbor scale (default 1).'),
+      showGrid: z.boolean().optional().describe('Overlay 1px grid lines when scale >= 2 (default false).'),
+      showRulers: z.boolean().optional().describe('Overlay X/Y coordinate rulers when scale >= 4 (default false).'),
+      includeModifiers: z.boolean().optional().describe('Apply the layer\'s Live FX modifiers (default true).'),
+    },
+  },
+  {
+    name: 'get_region_png',
+    title: 'Render zoomed region PNG',
+    description:
+      'Crop a rectangular region {x, y, w, h} from a composited frame (or isolated layer when layerId/layerName ' +
+      'is given) and render it at high zoom with pixel grid & coordinate rulers for surgical detail inspection ' +
+      '(eyes, faces, hands, weapons).',
+    tier: 'L0',
+    relay: true,
+    inputSchema: {
+      ...clipRef,
+      ...frameRef,
+      layerId: z.string().min(1).optional().describe('Optional isolated layer id (omit to crop composited frame).'),
+      layerName: z.string().min(1).max(120).optional().describe('Optional isolated layer name.'),
+      rect: z.object({
+        x: z.number().int().min(0).max(4095),
+        y: z.number().int().min(0).max(4095),
+        w: z.number().int().min(1).max(512),
+        h: z.number().int().min(1).max(512),
+      }).describe('Pixel rectangle to crop and zoom.'),
+      scale: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional().describe('Nearest-neighbor zoom (default 8).'),
+      showGrid: z.boolean().optional().describe('Draw 1px grid lines (default true).'),
+      showRulers: z.boolean().optional().describe('Draw local coordinate rulers (default true).'),
+    },
+  },
+  {
+    name: 'clear_rect',
+    title: 'Clear pixel region',
+    description:
+      'Clear a rectangular region {x, y, w, h} — or the entire cel if rect is omitted — to transparent on a ' +
+      'target layer/frame in one undoable step.',
+    tier: 'L1',
+    relay: true,
+    inputSchema: {
+      ...clipRef,
+      ...frameRef,
+      ...layerRef,
+      rect: z.object({
+        x: z.number().int().min(0).max(4095),
+        y: z.number().int().min(0).max(4095),
+        w: z.number().int().min(1).max(4096),
+        h: z.number().int().min(1).max(4096),
+      }).optional().describe('Region to clear. Omit to clear the entire cel.'),
+      ...staleGuard,
+    },
+  },
+  {
+    name: 'copy_region',
+    title: 'Copy & paste pixel region',
+    description:
+      'Copy a rectangular region {x, y, w, h} from a source clip/frame/layer (or composited source frame) ' +
+      'and paste it at (destX, destY) onto a target clip/frame/layer in one undoable step. Ideal for reusing ' +
+      'heads, weapons, or props across animation frames.',
+    tier: 'L1',
+    relay: true,
+    inputSchema: {
+      ...clipRef,
+      ...frameRef,
+      ...layerRef,
+      sourceClipId: z.string().min(1).optional().describe('Source clip id (defaults to target clip).'),
+      sourceClipName: z.string().min(1).max(60).optional().describe('Source clip name.'),
+      sourceFrameId: z.string().min(1).optional().describe('Source frame id.'),
+      sourceFrameIndex: z.number().int().min(0).max(4095).optional().describe('Source frame index (defaults to target frame).'),
+      sourceLayerId: z.string().min(1).optional().describe('Source layer id (defaults to target layer).'),
+      sourceLayerName: z.string().min(1).max(120).optional().describe('Source layer name.'),
+      sourceComposited: z.boolean().optional().describe('true = sample composited source frame instead of one layer (default false).'),
+      rect: z.object({
+        x: z.number().int().min(0).max(4095),
+        y: z.number().int().min(0).max(4095),
+        w: z.number().int().min(1).max(4096),
+        h: z.number().int().min(1).max(4096),
+      }).describe('Source rectangle to copy.'),
+      destX: z.number().int().min(-4096).max(4096).describe('Destination top-left X.'),
+      destY: z.number().int().min(-4096).max(4096).describe('Destination top-left Y.'),
+      mode: z.enum(['over', 'replace']).optional().describe('"over" preserves target where source is transparent (default); "replace" overwrites verbatim.'),
+      ...staleGuard,
+    },
+  },
+  {
+    name: 'scale_sprite',
+    title: 'Nearest-neighbor scale sprite',
+    description:
+      'Nearest-neighbor scale a layer cel (or a specific {x, y, w, h} region) by factor 0.5, 2, 3, or 4 ' +
+      'in one undoable step (crisp pixel scaling, zero interpolation blur).',
+    tier: 'L1',
+    relay: true,
+    inputSchema: {
+      ...clipRef,
+      ...frameRef,
+      ...layerRef,
+      factor: z.union([z.literal(0.5), z.literal(2), z.literal(3), z.literal(4)]).describe('Scale multiplier: 0.5 (half) or integer 2, 3, 4.'),
+      rect: z.object({
+        x: z.number().int().min(0).max(4095),
+        y: z.number().int().min(0).max(4095),
+        w: z.number().int().min(1).max(4096),
+        h: z.number().int().min(1).max(4096),
+      }).optional().describe('Optional sub-region to scale (defaults to full canvas).'),
+      ...staleGuard,
+    },
+  },
+  {
+    name: 'select_studio_context',
+    title: 'Focus studio clip/frame/layer/panel',
+    description:
+      'Navigate the live studio UI without mutating document pixels: switch active clip, frame, or layer, ' +
+      'set or clear the marquee selection, focus a right-dock panel tab, or open/close the Clips Contact Sheet.',
+    tier: 'L0',
+    relay: true,
+    inputSchema: {
+      ...clipRef,
+      ...frameRef,
+      ...layerRef,
+      selection: z.object({
+        x: z.number().int().min(0).max(4095),
+        y: z.number().int().min(0).max(4095),
+        w: z.number().int().min(1).max(4096),
+        h: z.number().int().min(1).max(4096),
+      }).nullable().optional().describe('Set marquee selection rectangle, or null to clear selection.'),
+      rightTab: z.enum(['layers', 'tiles', 'reference', 'brain', 'motion', 'vfx', 'agent']).optional().describe('Switch right dock tab.'),
+      contactSheetOpen: z.boolean().optional().describe('Open or close the Clips Contact Sheet modal.'),
+    },
+  },
+  {
+    name: 'set_studio_view',
+    title: 'Control studio playback & view guides',
+    description:
+      'Control live studio animation playback and visual guides: play/pause animation, onion skin, pixel grid, ' +
+      '3×3 tiled wrap, mirror X/Y guides, grayscale value check, zoom, pan, and tile snap/size.',
+    tier: 'L0',
+    relay: true,
+    inputSchema: {
+      playing: z.boolean().optional().describe('Start or stop live animation playback.'),
+      onionSkin: z.boolean().optional().describe('Toggle onion-skin ghost frames.'),
+      showGrid: z.boolean().optional().describe('Toggle pixel grid overlay.'),
+      tiledWrap: z.boolean().optional().describe('Toggle 3×3 seamless tile wrap preview.'),
+      mirrorX: z.boolean().optional().describe('Toggle horizontal mirror symmetry guide.'),
+      mirrorY: z.boolean().optional().describe('Toggle vertical mirror symmetry guide.'),
+      grayscale: z.boolean().optional().describe('Toggle grayscale value-check preview.'),
+      zoom: z.number().min(0.25).max(64).optional().describe('Canvas zoom multiplier (0.25–64).'),
+      panX: z.number().min(-4096).max(4096).optional().describe('Canvas pan X offset.'),
+      panY: z.number().min(-4096).max(4096).optional().describe('Canvas pan Y offset.'),
+      tileSize: z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32), z.literal(48), z.literal(64)]).optional().describe('Active tileset grid size in px.'),
+      tileSnap: z.boolean().optional().describe('Toggle tile grid snap.'),
+    },
+  },
+  {
+    name: 'compose_level_room',
+    title: 'Compose 2-layer Level Mockup room',
+    description:
+      'Compose a 2-layer Level Mockup Theater room (Ground layer + alpha-composited Overlay/Props layer) ' +
+      'from a tileset clip, return its vision preview PNG + visualCheck, and optionally bake every animated ' +
+      'frame into a brand-new clip.',
+    tier: 'L1',
+    relay: true,
+    inputSchema: {
+      sourceClipId: z.string().min(1).optional().describe('Tileset clip id (defaults to active clip).'),
+      sourceClipName: z.string().min(1).max(60).optional().describe('Tileset clip name.'),
+      tileSize: z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32), z.literal(48), z.literal(64)]).optional().describe('Square tile size in px (default 16).'),
+      mapCols: z.number().int().min(1).max(16).describe('Room width in tiles (1–16).'),
+      mapRows: z.number().int().min(1).max(16).describe('Room height in tiles (1–16).'),
+      groundCells: z.array(z.object({
+        col: z.number().int().min(0).max(15),
+        row: z.number().int().min(0).max(15),
+        tileIndex: z.number().int().min(0).max(1023),
+        rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+        flipH: z.boolean().optional(),
+        flipV: z.boolean().optional(),
+      })).max(256).describe('Ground layer tile placements.'),
+      overlayCells: z.array(z.object({
+        col: z.number().int().min(0).max(15),
+        row: z.number().int().min(0).max(15),
+        tileIndex: z.number().int().min(0).max(1023),
+        rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+        flipH: z.boolean().optional(),
+        flipV: z.boolean().optional(),
+      })).max(256).optional().describe('Optional 2nd Overlay/Props layer alpha-composited over Ground.'),
+      bakeToClip: z.boolean().optional().describe('true = bake all animated frames into a new clip; false = preview PNG only (default false).'),
+      targetName: z.string().trim().min(1).max(60).optional().describe('Clip name when bakeToClip=true (default "level-room").'),
+      resizeToFit: z.boolean().optional().describe('Resize canvas if needed when bakeToClip=true (default true).'),
+      previewScale: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional().describe('Preview PNG scale (default 2).'),
+      ...staleGuard,
+    },
+  },
+  {
+    name: 'compare_frames_png',
+    title: 'Side-by-side frame vision comparison',
+    description:
+      'Render ANY two frames (same clip or across two clips, e.g. Idle F0 vs Walk F2) side-by-side in ONE zoomed ' +
+      'PNG with matching ground-line guides plus exact pixel-diff and height/ground-line delta metrics so vision ' +
+      'agents immediately spot proportion drift or jitter.',
+    tier: 'L0',
+    relay: true,
+    inputSchema: {
+      leftClipId: z.string().min(1).optional().describe('Left clip id (default: active clip).'),
+      leftClipName: z.string().min(1).max(60).optional().describe('Left clip name.'),
+      leftFrameIndex: z.number().int().min(0).max(4095).optional().describe('Left frame index (default: 0).'),
+      rightClipId: z.string().min(1).optional().describe('Right clip id (default: left clip).'),
+      rightClipName: z.string().min(1).max(60).optional().describe('Right clip name.'),
+      rightFrameIndex: z.number().int().min(0).max(4095).optional().describe('Right frame index (default: active frame or 1).'),
+      scale: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional().describe('Nearest-neighbor zoom (default 4).'),
+      showGrid: z.boolean().optional().describe('Draw 1px grid overlay (default true).'),
+    },
+  },
 ];
 
 /** Tools the pairing-token identity may call before it becomes a client. */

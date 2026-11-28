@@ -4,6 +4,24 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.8.0] — 2026-11-29
+- **Full Studio Co-Pilot MCP Pack (111 MCP Tools):** Added 15 new MCP tools giving paired IDE agents (Cursor, Claude Code, Codex, Windsurf, Antigravity) end-to-end studio control while preserving artist-first safety guardrails (`L0`/`L1`/`L2`, Pause AI, `dirty_project` guard).
+- **Direct Game-Engine Export & Smart Imports:**
+  - `export_godot_tres` (`L2`) — Generate native Godot 4 `SpriteFrames` (`.tres`) + matching PNG for a single clip or multi-clip Master Atlas.
+  - `import_and_normalize_image` (`L1`) — Import any PNG (up to 2048×2048) with automatic background removal, pixel-grid snapping, despeckle, fringe cleanup, and OKLab palette lock onto a new layer.
+  - `import_aseprite` (`L2`) — Import binary `.ase`/`.aseprite` files with layers, blend modes, timings, tags → clips, and palettes.
+- **Checkpoint Rollback Snapshots:** `create_snapshot` (`L1`), `list_snapshots` (`L0`), and `restore_snapshot` (`L2`) for safe named checkpoints before major redesigns.
+- **Surgical Vision & Region Editing:**
+  - `get_layer_png` (`L0`) — Isolated single-layer vision preview (with vectors & Live FX).
+  - `get_region_png` (`L0`) — High-zoom (`8×`) cropped region vision with grid & rulers for fixing tiny facial/weapon details.
+  - `compare_frames_png` (`L0`) — Side-by-side zoomed comparison of any two frames/clips with exact pixel-diff, height delta, and ground-line delta.
+  - `clear_rect`, `copy_region`, and `scale_sprite` (`L1`) — Fast undoable region clearing, cross-frame/layer copy-paste, and nearest-neighbor sprite scaling.
+- **Live Studio Focus, Playback & 2-Layer Level Mockup MCP Tools:**
+  - `select_studio_context` & `set_studio_view` (`L0`) — Switch active clip/frame/layer/panel, set marquee selection, control animation playback, onion skin, grid, tiled wrap, mirror guides, grayscale value check, zoom, and pan.
+  - `compose_level_room` (`L1`) — Compose 2-layer Level Mockup Theater rooms (`Ground` + `Overlay/Props`), inspect via vision PNG, and bake animated frames into a new clip.
+  - Enriched `get_project_state.artistContext` with live studio playback, zoom, onion skin, grid, grayscale, and panel state.
+- **Smaller Repo & Installers:** Untracked 132.9 MB of generated build/Prisma vendor bloat and filtered desktop `extraResources` so multi-OS installers stay lean.
+
 ## [0.7.2] — 2026-11-27
 - **8–64px Tile Sizes:** Full tileset support for `8`, `16`, `24`, `32`, `48`, and `64` px grids.
 - **2-Layer Level Mockup Theater:** Paint on separate **Ground** and alpha-composited **Overlay/Props** layers with expandable theater view, room presets (`6×4` to `12×8`), and `Alt+click` tile eyedropper.

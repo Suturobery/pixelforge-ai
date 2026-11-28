@@ -1162,3 +1162,97 @@ describe('SDK-v1-era client compatibility (raw 2025-06-18 dialect)', () => {
     });
   }
 });
+
+// ------------------------------------------- v0.8.0 Full Studio Co-Pilot
+describe('v0.8.0 Full Studio Co-Pilot tools (tier gating, vision blocks, relay)', () => {
+  async function pairedClient(tier: 'L0' | 'L1' | 'L2', name: string): Promise<Client> {
+    const p = await generatePairing(tier);
+    const pairer = await sdkClient(p.token);
+    const res = textEnvelope(await pairer.callTool({ name: 'pair_client', arguments: { name } }));
+    await pairer.close();
+    const token = (res.data as { token: string }).token;
+    return sdkClient(token);
+  }
+
+  const NEW_V08_TOOLS = [
+    'export_godot_tres',
+    'import_and_normalize_image',
+    'import_aseprite',
+    'create_snapshot',
+    'list_snapshots',
+    'restore_snapshot',
+    'get_layer_png',
+    'get_region_png',
+    'compare_frames_png',
+    'clear_rect',
+    'copy_region',
+    'scale_sprite',
+    'select_studio_context',
+    'set_studio_view',
+    'compose_level_room',
+  ] as const;
+
+  test('all 15 v0.8.0 tools are advertised and server/editor catalogs stay in sync', async () => {
+    const client = await pairedClient('L2', 'v08-catalog');
+    const list = await client.listTools();
+    const names = new Set(list.tools.map((t) => t.name));
+    for (const toolName of NEW_V08_TOOLS) {
+      expect(names.has(toolName), `expected ${toolName} in tools/list`).toBe(true);
+    }
+    await client.close();
+  });
+
+  test('new vision tools emit native MCP image/png content blocks', async () => {
+    const pngBytes = await encodePng(4, 4, new Uint8ClampedArray(4 * 4 * 4).fill(255));
+    const pngUrl = `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`;
+    toolResponders.set('get_layer_png', () => ({ width: 4, height: 4, png: pngUrl }));
+    toolResponders.set('get_region_png', () => ({ width: 4, height: 4, png: pngUrl }));
+    toolResponders.set('compare_frames_png', () => ({ width: 16, height: 4, changedPixels: 3, png: pngUrl }));
+    toolResponders.set('compose_level_room', () => ({ width: 32, height: 32, mapCols: 2, mapRows: 2, png: pngUrl }));
+
+    const client = await pairedClient('L1', 'v08-vision');
+    for (const [tool, args] of [
+      ['get_layer_png', { scale: 4, showGrid: true }],
+      ['get_region_png', { rect: { x: 0, y: 0, w: 4, h: 4 }, scale: 4 }],
+      ['compare_frames_png', { leftFrameIndex: 0, rightFrameIndex: 1, scale: 4 }],
+      ['compose_level_room', { tileSize: 16, mapCols: 2, mapRows: 2, groundCells: [{ col: 0, row: 0, tileIndex: 0 }] }],
+    ] as const) {
+      const res = await client.callTool({ name: tool, arguments: args });
+      const blocks = (res as { content?: Array<{ type: string; mimeType?: string; data?: string }> }).content ?? [];
+      const img = blocks.find((b) => b.type === 'image');
+      expect(img, `${tool} must attach native image/png block`).toBeTruthy();
+      expect(img?.mimeType).toBe('image/png');
+      expect((img?.data ?? '').length).toBeGreaterThan(20);
+    }
+    await client.close();
+  });
+
+  test('permission tier gates L0 / L1 / L2 correctly for v0.8.0 tools', async () => {
+    toolResponders.set('select_studio_context', (a) => ({ activePointers: a }));
+    toolResponders.set('set_studio_view', (a) => ({ playing: a.playing ?? false }));
+    toolResponders.set('list_snapshots', () => ({ count: 0, snapshots: [] }));
+    toolResponders.set('clear_rect', () => ({ cleared: true }));
+    toolResponders.set('export_godot_tres', () => ({ filename: 'hero.tres', tres: '[gd_resource type="SpriteFrames" format=3]' }));
+    toolResponders.set('restore_snapshot', () => ({ restoredAt: '2026-11-29T00:00:00Z' }));
+
+    const l0 = await pairedClient('L0', 'v08-l0');
+    expect(textEnvelope(await l0.callTool({ name: 'select_studio_context', arguments: { rightTab: 'layers' } })).ok).toBe(true);
+    expect(textEnvelope(await l0.callTool({ name: 'set_studio_view', arguments: { playing: true, onionSkin: true } })).ok).toBe(true);
+    expect(textEnvelope(await l0.callTool({ name: 'list_snapshots', arguments: {} })).ok).toBe(true);
+    expect(textEnvelope(await l0.callTool({ name: 'clear_rect', arguments: {} })).error?.code).toBe('permission_denied');
+    expect(textEnvelope(await l0.callTool({ name: 'export_godot_tres', arguments: { scope: 'clip' } })).error?.code).toBe('permission_denied');
+    await l0.close();
+
+    const l1 = await pairedClient('L1', 'v08-l1');
+    expect(textEnvelope(await l1.callTool({ name: 'clear_rect', arguments: {} })).ok).toBe(true);
+    expect(textEnvelope(await l1.callTool({ name: 'export_godot_tres', arguments: { scope: 'clip' } })).error?.code).toBe('permission_denied');
+    expect(textEnvelope(await l1.callTool({ name: 'restore_snapshot', arguments: { at: '2026-11-29T00:00:00Z', confirm: true } })).error?.code).toBe('permission_denied');
+    await l1.close();
+
+    const l2 = await pairedClient('L2', 'v08-l2');
+    const tresRes = textEnvelope(await l2.callTool({ name: 'export_godot_tres', arguments: { scope: 'clip' } }));
+    expect(tresRes.ok).toBe(true);
+    expect(textEnvelope(await l2.callTool({ name: 'restore_snapshot', arguments: { at: '2026-11-29T00:00:00Z', confirm: true } })).ok).toBe(true);
+    await l2.close();
+  });
+});

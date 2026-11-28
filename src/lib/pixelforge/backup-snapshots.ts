@@ -12,7 +12,8 @@
 import type { Project } from '@pixelforge/core'
 
 const KEY_PREFIX = 'pixelforge:backups:'
-const RING_SIZE = 5
+const RING_SIZE = 10
+const memoryFallback = new Map<string, BackupSnapshot[]>()
 
 export interface BackupSnapshot {
   at: string
@@ -25,7 +26,14 @@ function storageKey(projectId: string): string {
   return KEY_PREFIX + projectId
 }
 
+function hasLocalStorage(): boolean {
+  return typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+}
+
 function readAll(projectId: string): BackupSnapshot[] {
+  if (!hasLocalStorage()) {
+    return [...(memoryFallback.get(projectId) ?? [])]
+  }
   try {
     const raw = localStorage.getItem(storageKey(projectId))
     if (!raw) return []
@@ -37,6 +45,10 @@ function readAll(projectId: string): BackupSnapshot[] {
 }
 
 function writeAll(projectId: string, list: BackupSnapshot[]): void {
+  if (!hasLocalStorage()) {
+    memoryFallback.set(projectId, list)
+    return
+  }
   try {
     localStorage.setItem(storageKey(projectId), JSON.stringify(list))
   } catch {
@@ -50,17 +62,27 @@ function writeAll(projectId: string, list: BackupSnapshot[]): void {
   }
 }
 
-/** Push a snapshot (called after saves; the caller owns serialization). */
-export function pushBackupSnapshot(projectId: string, project: Project, serialized: unknown): void {
-  if (!projectId) return
+/** Push a snapshot (called after saves or explicit agent checkpoints; caller owns serialization). */
+export function pushBackupSnapshot(
+  projectId: string,
+  project: Project,
+  serialized: unknown,
+  label?: string,
+): { at: string; name: string; count: number } | null {
+  if (!projectId) return null
   const list = readAll(projectId)
-  list.unshift({ at: new Date().toISOString(), name: project.name, serialized })
-  // dedupe identical consecutive snapshots (content hash on the JSON)
+  const at = new Date().toISOString()
+  const displayName = label && label.trim() ? `${project.name} — ${label.trim()}` : project.name
+  list.unshift({ at, name: displayName, serialized })
+  // dedupe identical consecutive snapshots only for unlabeled auto-saves
   const last = list[1]
-  if (last && JSON.stringify(last.serialized) === JSON.stringify(serialized)) {
+  if (!label && last && JSON.stringify(last.serialized) === JSON.stringify(serialized)) {
     list.shift() // nothing changed since the last snapshot — drop the dupe
+    return { at: last.at, name: last.name, count: list.length }
   }
-  writeAll(projectId, list.slice(0, RING_SIZE))
+  const trimmed = list.slice(0, RING_SIZE)
+  writeAll(projectId, trimmed)
+  return { at, name: displayName, count: trimmed.length }
 }
 
 export function listBackupSnapshots(projectId: string): Array<{ at: string; name: string }> {

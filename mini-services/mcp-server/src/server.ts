@@ -37,7 +37,13 @@ function previewImages(tool: string, data: unknown) {
   if (!data || typeof data !== 'object') return [];
   const rec = data as Record<string, unknown>;
   const urls: unknown[] =
-    (tool === 'get_frame_png' || tool === 'get_contact_sheet') && 'png' in rec
+    (tool === 'get_frame_png' ||
+      tool === 'get_layer_png' ||
+      tool === 'get_region_png' ||
+      tool === 'compare_frames_png' ||
+      tool === 'get_contact_sheet' ||
+      tool === 'compose_level_room') &&
+    'png' in rec
       ? [rec.png]
       : tool === 'preview_animation' && Array.isArray(rec.frames)
         ? rec.frames
@@ -237,7 +243,10 @@ export class McpHost {
           'AUTO-EYES SELF-CRITIQUE: every pixel-writing tool returns a live zoomed gridded preview image plus visualCheck ' +
           '(cropped asciiGrid pixel map with exact y rows, bounds, floatingFragments, symmetryX, and warnings) and craftGate. ' +
           'Inspect both after every stage to catch crooked eyes, detached parts, stray pixels, flat shading, or bad proportions ' +
-          'and fix them immediately before continuing. You can also call get_frame_png at scale=8 with showGrid=true. ' +
+          'and fix them immediately before continuing. For surgical inspection call get_frame_png (scale=8, showGrid=true), ' +
+          'get_layer_png (isolated layer), or get_region_png (high-zoom crop of faces/weapons/hands). ' +
+          'Use copy_region, clear_rect, scale_sprite, import_and_normalize_image, import_aseprite, compose_level_room, ' +
+          'create_snapshot/restore_snapshot, select_studio_context, set_studio_view, and export_godot_tres for full studio control. ' +
           'Polish with beautify_layer (selOut=true, cleanDoubles=true, paletteLock=true). ' +
           'For animation read the animation topic, inspect preview_animation frames, and check timing and emptyFrames. ' +
           'Run validate_style for technical checks. Respect dirty_project, editor_busy, and artist_paused.',

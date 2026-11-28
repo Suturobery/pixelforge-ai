@@ -23,33 +23,47 @@
 
 import {
   analyzePixelCraft,
+  applyLayerModifiers,
+  base64Decode,
   base64Encode,
   beautifyLayer,
   buildAsepriteJson,
   buildAtlasAsepriteJson,
+  clampRect,
+  clearRegionInPlace,
   CommandError,
   buildPlaybackCycle,
   collectUniqueOpaqueColors,
   composeAtlasRgba,
   composeClipsContactSheet,
   composeFrameRgba,
+  composeLevelMockup,
   composeSheetRgba,
   computeCenterShift,
   computeTrimBounds,
   crc32,
   createProject as coreCreateProject,
+  DEFAULT_NORMALIZE2_OPTIONS,
   defaultStyleProfile,
+  extractRegion,
   extractTilesetGrid,
   generateHueShiftedRamp,
+  hasActiveLayerModifiers,
+  importAseprite,
   isSpriteTemplateId,
   listSpriteTemplates,
   measureStyleAnchor,
+  normalizeV2,
   parseStyleProfile,
+  pasteRegionInPlace,
   polishLayerPixelArt,
   getSkinPreset,
   remapBufferToPalette,
+  renderCelWithVectors,
   renderInspectionRgba,
   renderSpriteTemplate,
+  scaleRegionInPlace,
+  sheetFrameOrigin,
   slugify,
   stampTileOntoBuffer,
   styleProfilePromptTags,
@@ -64,6 +78,10 @@ import {
   validateVectorShapes,
   type AtlasLayout,
   type InspectionScale,
+  type LevelMockupCell,
+  type Normalize2Options,
+  type PaletteMode,
+  type PixelRect,
   type StyleCheck,
   type BlendMode,
   type SheetLayout,
@@ -76,9 +94,11 @@ import {
   type Project,
   type RGBA,
   type TileRotation,
+  type TileSize,
   type VectorShape,
 } from '@pixelforge/core'
-import { generateGodot4AtlasTres, type ExportScale } from './export'
+import { generateGodot4AtlasTres, generateGodot4SpriteFramesTres, type ExportScale } from './export'
+import { getBackupSnapshot, listBackupSnapshots, pushBackupSnapshot } from './backup-snapshots'
 import { reviewAssetSet } from './asset-set-review'
 import { materializeSkinVariants, type SkinVariantRequest } from './skin-variants'
 import {
@@ -93,7 +113,7 @@ import {
   recordAiActivityEntry,
 } from './ai-live-activity'
 import { buildVisualCheck, recommendedInspectionScale } from './ai-visual-check'
-import { getBus, useEditor } from './store'
+import { getBus, isUsableProject, useEditor, type RightTab } from './store'
 import { MCP_TOOLS } from './mcp-tool-catalog'
 import { hexToRgba } from './color'
 import { importLegacyProjectJson, isSerializedProject } from './project-io'
@@ -603,6 +623,15 @@ const handlers: Record<string, ToolHandler> = {
         mirrorX: state.mirrorX,
         mirrorY: state.mirrorY,
         tiledWrap: state.tiledWrap,
+        playing: state.playing,
+        onionSkin: state.onionSkin,
+        showGrid: state.showGrid,
+        grayscale: state.grayscale,
+        zoom: state.zoom,
+        rightTab: state.rightTab,
+        tileSize: state.tileSize,
+        tileSnap: state.tileSnap,
+        contactSheetOpen: state.contactSheetOpen,
         aiPaused: isAiPaused(),
       },
       history: { canUndo: bus.canUndo(), canRedo: bus.canRedo() },
@@ -2761,6 +2790,891 @@ const handlers: Record<string, ToolHandler> = {
     )
   },
 
+  // ----------------------------------------- v0.8.0 Full Studio Co-Pilot
+  async export_godot_tres(args) {
+    const project = getBus().getProject()
+    if (project.clips.length === 0) return fail('not_found', 'project has no clips')
+    const scope = args.scope === 'atlas' ? 'atlas' : 'clip'
+    const scale: ExportScale = args.scale === 2 || args.scale === 4 || args.scale === 8 ? args.scale : 1
+    const padding = optInt(args.padding, 'padding', 0, 64) ?? 0
+    const spacing = optInt(args.spacing, 'spacing', 0, 64) ?? 0
+    const includePng = args.includePng !== false
+    const customSheet = args.sheetFilename !== undefined ? asString(args.sheetFilename, 'sheetFilename', 120) : undefined
+
+    if (scope === 'atlas') {
+      const columns = optInt(args.columns, 'columns', 0, 64) ?? 0
+      const atlasOpts = { columns, padding, spacing }
+      let composed: { rgba: Uint8ClampedArray; layout: AtlasLayout }
+      try {
+        composed = composeAtlasRgba(project, atlasOpts)
+      } catch (err) {
+        return fail('validation_failed', err instanceof Error ? err.message : String(err))
+      }
+      const { rgba, layout } = composed
+      const outW = layout.width * scale
+      const outH = layout.height * scale
+      const sheetFilename = customSheet ?? `${slugify(project.name)}_atlas.png`
+      const tresFilename = `${slugify(project.name)}_atlas.tres`
+      const tres = generateGodot4AtlasTres(sheetFilename, layout, scale)
+      let png: string | undefined
+      if (includePng) {
+        const outRgba = scale > 1 ? upscaleRgbaNearest(rgba, layout.width, layout.height, scale) : rgba
+        png = await pngDataUrl(outW, outH, outRgba)
+        if (png.length > MAX_EXPORT_BYTES) {
+          return fail('response_too_large', `Encoded atlas PNG is ${(png.length / 1e6).toFixed(1)} MB — reduce scale or set includePng:false.`)
+        }
+      }
+      return withStateHash(
+        {
+          scope: 'atlas',
+          filename: tresFilename,
+          sheetFilename,
+          clipCount: layout.clips.length,
+          frameCount: layout.frames.length,
+          scale,
+          width: outW,
+          height: outH,
+          tres,
+          ...(png ? { png } : {}),
+        },
+        { summary: `Exported Godot 4 atlas SpriteFrames "${tresFilename}" (${layout.clips.length} clips, ${layout.frames.length} frames, ${scale}×)` },
+      )
+    }
+
+    const clip = resolveClipRef(project, args)
+    if (clip.frames.length === 0) return fail('not_found', `clip "${clip.name}" has no frames`)
+    const sheetOpts = { columns: 0, padding, spacing }
+    let composed: { rgba: Uint8ClampedArray; layout: SheetLayout }
+    try {
+      composed = composeSheetRgba(project, clip, sheetOpts)
+    } catch (err) {
+      return fail('validation_failed', err instanceof Error ? err.message : String(err))
+    }
+    const { rgba, layout } = composed
+    const outW = layout.width * scale
+    const outH = layout.height * scale
+    const sheetFilename = customSheet ?? `${slugify(project.name)}_${slugify(clip.name)}_sheet.png`
+    const tresFilename = `${slugify(project.name)}_${slugify(clip.name)}.tres`
+    const frames = clip.frames.map((frame, index) => {
+      const origin = sheetFrameOrigin(layout, index)
+      return {
+        index,
+        x: origin.x * scale,
+        y: origin.y * scale,
+        w: layout.frameWidth * scale,
+        h: layout.frameHeight * scale,
+        durationMs: frame.durationMs > 0 ? frame.durationMs : undefined,
+      }
+    })
+    const tres = generateGodot4SpriteFramesTres({
+      sheetFilename,
+      clipName: clip.name,
+      fps: clip.fps,
+      loop: clip.loop,
+      frames,
+      tags: clip.tags.map((t) => ({ name: t.name, from: t.from, to: t.to })),
+    })
+    let png: string | undefined
+    if (includePng) {
+      const outRgba = scale > 1 ? upscaleRgbaNearest(rgba, layout.width, layout.height, scale) : rgba
+      png = await pngDataUrl(outW, outH, outRgba)
+      if (png.length > MAX_EXPORT_BYTES) {
+        return fail('response_too_large', `Encoded sheet PNG is ${(png.length / 1e6).toFixed(1)} MB — reduce scale or set includePng:false.`)
+      }
+    }
+    return withStateHash(
+      {
+        scope: 'clip',
+        clipId: clip.id,
+        clipName: clip.name,
+        filename: tresFilename,
+        sheetFilename,
+        frameCount: clip.frames.length,
+        scale,
+        width: outW,
+        height: outH,
+        tres,
+        ...(png ? { png } : {}),
+      },
+      { summary: `Exported Godot 4 SpriteFrames "${tresFilename}" (${clip.frames.length} frames, ${scale}×)` },
+    )
+  },
+
+  async import_and_normalize_image(args, ctx) {
+    const project = getBus().getProject()
+    const clip = resolveClipRef(project, args)
+    const { frame } = resolveFrameRef(clip, args)
+    const name = args.name !== undefined ? asString(args.name, 'name', 120) : undefined
+    const raw = asString(args.pngBase64, 'pngBase64', 4_000_000)
+    const b64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw
+    let binary: Uint8Array
+    try {
+      binary = base64Decode(b64)
+    } catch {
+      return fail('validation_failed', 'pngBase64 is not valid base64')
+    }
+    let decoded
+    try {
+      decoded = await decodePng(binary)
+    } catch (err) {
+      return fail('validation_failed', `pngBase64 is not a decodable PNG (${err instanceof Error ? err.message : 'decode failed'})`)
+    }
+    if (decoded.width > 2048 || decoded.height > 2048) {
+      return fail('validation_failed', `PNG is ${decoded.width}×${decoded.height}; max supported input is 2048×2048`)
+    }
+
+    const paletteMode: PaletteMode =
+      args.paletteMode === 'auto' || args.paletteMode === 'off' || args.paletteMode === 'project'
+        ? args.paletteMode
+        : 'project'
+    const opts: Normalize2Options = {
+      ...DEFAULT_NORMALIZE2_OPTIONS,
+      targetW: project.width,
+      targetH: project.height,
+      removeBg: args.removeBg !== false,
+      bgTolerance: optInt(args.bgTolerance, 'bgTolerance', 0, 255) ?? 48,
+      paletteMode,
+      palette: [...project.palette],
+      maxColors: optInt(args.maxColors, 'maxColors', 2, 64) ?? 16,
+      outlineCleanup: args.outlineCleanup !== false,
+      fit: args.fit === 'fill' ? 'fill' : 'contain',
+      gridSnap: args.gridSnap === 'off' ? 'off' : 'auto',
+      paddingPct:
+        typeof args.paddingPct === 'number' && Number.isFinite(args.paddingPct)
+          ? Math.max(0, Math.min(0.25, args.paddingPct))
+          : 0.04,
+    }
+    const normalized = normalizeV2(decoded.rgba, decoded.width, decoded.height, opts)
+    assertTaskProject(ctx)
+    execTransaction(`Import & normalize "${name ?? 'normalized'}"`, () => {
+      getBus().execute('layer.add', { clipId: clip.id, ...(name ? { name } : { name: 'normalized' }) }, 'mcp')
+      const created = getBus().getProject().clips.find((c) => c.id === clip.id)!.layers.slice(-1)[0]!
+      getBus().execute(
+        'pixels.applyOp',
+        { clipId: clip.id, frameId: frame.id, layerId: created.id, ops: [{ op: 'setBuffer', buffer: normalized.buffer }] },
+        'mcp',
+      )
+    })
+    const after = getBus().getProject().clips.find((c) => c.id === clip.id)!
+    const created = after.layers[after.layers.length - 1]!
+    return withStateHash(
+      {
+        clipId: clip.id,
+        frameId: frame.id,
+        layerId: created.id,
+        layerName: created.name,
+        sourceSize: { width: decoded.width, height: decoded.height },
+        targetSize: { width: project.width, height: project.height },
+        stats: normalized.stats,
+      },
+      { undoable: true, summary: `Auto-normalized ${decoded.width}×${decoded.height} PNG onto layer "${created.name}" (${normalized.stats.colorsOut} colors)` },
+    )
+  },
+
+  async import_aseprite(args) {
+    if (args.confirm !== true) {
+      return fail('confirmation_required', 'import_aseprite replaces the active document — pass confirm:true.')
+    }
+    if (getBus().isDirty()) {
+      return fail('dirty_project', 'Active document has unsaved changes — save or undo before importing an Aseprite file.')
+    }
+    const raw = asString(args.asepriteBase64, 'asepriteBase64', 6_000_000)
+    const b64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw
+    let bytes: Uint8Array
+    try {
+      bytes = base64Decode(b64)
+    } catch {
+      return fail('validation_failed', 'asepriteBase64 is not valid base64')
+    }
+    const name = args.name !== undefined ? asString(args.name, 'name', 120) : undefined
+    let imported
+    try {
+      imported = await importAseprite(bytes, name ? { name } : undefined)
+    } catch (err) {
+      return fail('validation_failed', `Failed to parse Aseprite file: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (!isUsableProject(imported.project)) {
+      return fail('validation_failed', 'Imported Aseprite file produced no usable clips/frames/layers.')
+    }
+    useEditor.getState().loadProject(imported.project, { projectId: null, filePath: null })
+    return withStateHash(
+      {
+        name: imported.project.name,
+        stats: imported.stats,
+        warnings: imported.warnings,
+        clips: imported.project.clips.map(clipSummary),
+      },
+      {
+        undoable: false,
+        summary: `Imported Aseprite "${imported.project.name}" (${imported.stats.width}×${imported.stats.height}, ${imported.stats.clips} clip(s), ${imported.stats.frames} frame(s))`,
+      },
+    )
+  },
+
+  async create_snapshot(args) {
+    const project = getBus().getProject()
+    const key = useEditor.getState().projectId ?? project.id ?? 'unsaved-local'
+    const label = args.label !== undefined ? asString(args.label, 'label', 64) : undefined
+    const { width, height } = project
+    const transparent = new Uint8ClampedArray(width * height * 4)
+    const emptyPng = await pngDataUrl(width, height, transparent)
+    const { prev, next } = project.settings.onion
+    const settings =
+      prev !== 1 || next !== 0 || project.settings.styleProfile
+        ? {
+            settings: {
+              onion: { prev, next },
+              ...(project.settings.styleProfile ? { styleProfile: { ...project.settings.styleProfile } } : {}),
+            },
+          }
+        : {}
+    const serialized = {
+      version: 1,
+      name: project.name,
+      width,
+      height,
+      palette: [...project.palette],
+      clips: await Promise.all(
+        project.clips.map(async (c) => ({
+          id: c.id,
+          name: c.name,
+          fps: c.fps,
+          loop: c.loop,
+          ...(c.loopMode !== 'forward' ? { loopMode: c.loopMode } : {}),
+          ...(c.parts.length > 0
+            ? {
+                parts: c.parts.map((p) => ({
+                  name: p.name,
+                  layerId: p.layerId,
+                  ...(p.rect ? { rect: { ...p.rect } } : {}),
+                  anchorFrameId: p.anchorFrameId,
+                  z: p.z,
+                })),
+              }
+            : {}),
+          frames: await Promise.all(
+            c.frames.map(async (f) => ({
+              id: f.id,
+              ...(f.durationMs > 0 ? { durationMs: f.durationMs } : {}),
+              layers: await Promise.all(
+                c.layers.map(async (l) => {
+                  const buf = f.cels[l.id]?.buffer
+                  return {
+                    id: l.id,
+                    name: l.name,
+                    visible: l.visible,
+                    opacity: l.opacity,
+                    ...(l.locked ? { locked: true } : {}),
+                    ...(l.blend && l.blend !== 'normal' ? { blend: l.blend } : {}),
+                    png: buf ? await pngDataUrl(width, height, buf) : emptyPng,
+                  }
+                }),
+              ),
+            })),
+          ),
+        })),
+      ),
+      ...settings,
+    }
+    const saved = pushBackupSnapshot(key, project, serialized, label)
+    if (!saved) return fail('internal_error', 'Could not persist snapshot.')
+    return withStateHash(
+      {
+        projectKey: key,
+        at: saved.at,
+        name: saved.name,
+        snapshotCount: saved.count,
+      },
+      { undoable: false, summary: `Saved checkpoint snapshot "${saved.name}" (${saved.count} total)` },
+    )
+  },
+
+  async list_snapshots() {
+    const project = getBus().getProject()
+    const key = useEditor.getState().projectId ?? project.id ?? 'unsaved-local'
+    const snapshots = listBackupSnapshots(key)
+    return withStateHash(
+      { projectKey: key, count: snapshots.length, snapshots },
+      { undoable: false, summary: `Found ${snapshots.length} checkpoint snapshot(s)` },
+    )
+  },
+
+  async restore_snapshot(args) {
+    if (args.confirm !== true) {
+      return fail('confirmation_required', 'restore_snapshot replaces the active document — pass confirm:true.')
+    }
+    const at = asString(args.at, 'at', 64)
+    const st = useEditor.getState()
+    const project = getBus().getProject()
+    const key = st.projectId ?? project.id ?? 'unsaved-local'
+    const snap = getBackupSnapshot(key, at)
+    if (!snap) {
+      return fail('not_found', `Snapshot "${at}" not found for current project.`, 'Call list_snapshots to see available timestamps.')
+    }
+    const { project: restored, warnings } = await importLegacyProjectJson(snap.serialized, st.projectId)
+    if (!isUsableProject(restored)) {
+      return fail('validation_failed', 'Stored snapshot is incomplete or corrupted.')
+    }
+    useEditor.getState().loadProject(restored, { projectId: st.projectId, filePath: st.filePath })
+    return withStateHash(
+      {
+        restoredAt: snap.at,
+        name: snap.name,
+        width: restored.width,
+        height: restored.height,
+        clipCount: restored.clips.length,
+        warnings,
+      },
+      { undoable: false, summary: `Restored checkpoint snapshot "${snap.name}" (${snap.at})` },
+    )
+  },
+
+  async get_layer_png(args) {
+    const project = getBus().getProject()
+    const clip = resolveClipRef(project, args)
+    const { frame } = resolveFrameRef(clip, args)
+    const layer = resolveLayerRef(clip, args)
+    const raw = args.scale
+    const ALLOWED_SCALES: ReadonlySet<number> = new Set([0.25, 0.5, 1, 2, 4, 8])
+    const scale: InspectionScale =
+      raw === undefined
+        ? 1
+        : typeof raw === 'number' && ALLOWED_SCALES.has(raw)
+          ? (raw as InspectionScale)
+          : (() => {
+              throw new CommandError('VALIDATION_FAILED', 'scale must be one of 0.25, 0.5, 1, 2, 4, 8')
+            })()
+    const showGrid = args.showGrid === true
+    const showRulers = args.showRulers === true
+    const includeModifiers = args.includeModifiers !== false
+    const cel = frame.cels[layer.id]
+    let rgba: Uint8ClampedArray = cel
+      ? renderCelWithVectors(cel, project.width, project.height)
+      : new Uint8ClampedArray(project.width * project.height * 4)
+    if (includeModifiers && hasActiveLayerModifiers(layer.modifiers)) {
+      rgba = applyLayerModifiers(rgba, project.width, project.height, layer.modifiers)
+    }
+    const scaled = renderInspectionRgba(rgba, project.width, project.height, scale, showGrid, { showRulers })
+    const png = await pngDataUrl(scaled.w, scaled.h, scaled.rgba)
+    const visualCheck = buildVisualCheck(rgba, project.width, project.height, project.palette)
+    return withStateHash(
+      {
+        clipId: clip.id,
+        frameId: frame.id,
+        layerId: layer.id,
+        layerName: layer.name,
+        visible: layer.visible,
+        opacity: layer.opacity,
+        width: scaled.w,
+        height: scaled.h,
+        scale,
+        showGrid,
+        showRulers,
+        includeModifiers,
+        png,
+        visualCheck,
+      },
+      { summary: `Rendered isolated layer "${layer.name}" (${project.width}×${project.height} @ ${scale}×)` },
+    )
+  },
+
+  async get_region_png(args) {
+    const project = getBus().getProject()
+    const clip = resolveClipRef(project, args)
+    const { frame } = resolveFrameRef(clip, args)
+    if (!isRecord(args.rect)) throw new CommandError('VALIDATION_FAILED', 'rect must be {x, y, w, h}')
+    const reqRect: PixelRect = {
+      x: asInt(args.rect.x, 'rect.x', 0, Math.max(0, project.width - 1)),
+      y: asInt(args.rect.y, 'rect.y', 0, Math.max(0, project.height - 1)),
+      w: asInt(args.rect.w, 'rect.w', 1, 512),
+      h: asInt(args.rect.h, 'rect.h', 1, 512),
+    }
+    const clamped = clampRect(reqRect, project.width, project.height)
+    if (!clamped) {
+      return fail('validation_failed', 'rect does not intersect the canvas')
+    }
+    const raw = args.scale
+    const scale: InspectionScale =
+      raw === undefined
+        ? 8
+        : raw === 1 || raw === 2 || raw === 4 || raw === 8
+          ? raw
+          : (() => {
+              throw new CommandError('VALIDATION_FAILED', 'scale must be 1, 2, 4, or 8')
+            })()
+    const showGrid = args.showGrid !== false
+    const showRulers = args.showRulers !== false
+
+    let sourceRgba: Uint8ClampedArray
+    let layerInfo: { layerId: string; layerName: string } | null = null
+    if (typeof args.layerId === 'string' || typeof args.layerName === 'string') {
+      const layer = resolveLayerRef(clip, args)
+      const cel = frame.cels[layer.id]
+      sourceRgba = cel
+        ? renderCelWithVectors(cel, project.width, project.height)
+        : new Uint8ClampedArray(project.width * project.height * 4)
+      if (hasActiveLayerModifiers(layer.modifiers)) {
+        sourceRgba = applyLayerModifiers(sourceRgba, project.width, project.height, layer.modifiers)
+      }
+      layerInfo = { layerId: layer.id, layerName: layer.name }
+    } else {
+      sourceRgba = composeFrameRgba(project, clip, frame)
+    }
+
+    const cropped = extractRegion(sourceRgba, project.width, project.height, clamped)
+    const scaled = renderInspectionRgba(cropped, clamped.w, clamped.h, scale, showGrid, { showRulers })
+    const png = await pngDataUrl(scaled.w, scaled.h, scaled.rgba)
+    const visualCheck = buildVisualCheck(cropped, clamped.w, clamped.h, project.palette)
+    return withStateHash(
+      {
+        clipId: clip.id,
+        frameId: frame.id,
+        ...(layerInfo ?? {}),
+        rect: clamped,
+        width: scaled.w,
+        height: scaled.h,
+        scale,
+        showGrid,
+        showRulers,
+        png,
+        visualCheck,
+      },
+      { summary: `Rendered zoomed region (${clamped.x},${clamped.y} ${clamped.w}×${clamped.h}) @ ${scale}×` },
+    )
+  },
+
+  async clear_rect(args, ctx) {
+    assertTaskProject(ctx)
+    const project = getBus().getProject()
+    const clip = resolveClipRef(project, args)
+    const { frame } = resolveFrameRef(clip, args)
+    const layer = resolveLayerRef(clip, args)
+    if (layer.locked) throw new CommandError('INVALID_STATE', `layer "${layer.name}" is locked`)
+    const rect: PixelRect = args.rect !== undefined
+      ? (() => {
+          if (!isRecord(args.rect)) throw new CommandError('VALIDATION_FAILED', 'rect must be {x, y, w, h}')
+          return {
+            x: asInt(args.rect.x, 'rect.x', 0, Math.max(0, project.width - 1)),
+            y: asInt(args.rect.y, 'rect.y', 0, Math.max(0, project.height - 1)),
+            w: asInt(args.rect.w, 'rect.w', 1, project.width),
+            h: asInt(args.rect.h, 'rect.h', 1, project.height),
+          }
+        })()
+      : { x: 0, y: 0, w: project.width, h: project.height }
+    const clamped = clampRect(rect, project.width, project.height)
+    if (!clamped) return fail('validation_failed', 'rect is outside canvas')
+    const existing = frame.cels[layer.id]?.buffer
+    const working = existing ? new Uint8ClampedArray(existing) : new Uint8ClampedArray(project.width * project.height * 4)
+    clearRegionInPlace(working, project.width, project.height, clamped)
+    execCommand(
+      'pixels.applyOp',
+      { clipId: clip.id, frameId: frame.id, layerId: layer.id, ops: [{ op: 'setBuffer' as const, buffer: working }] },
+      `Clear region (${clamped.w}×${clamped.h})`,
+    )
+    return withStateHash(
+      { clipId: clip.id, frameId: frame.id, layerId: layer.id, rect: clamped },
+      { undoable: true, summary: `Cleared ${clamped.w}×${clamped.h} region at (${clamped.x},${clamped.y}) on "${layer.name}"` },
+    )
+  },
+
+  async copy_region(args, ctx) {
+    assertTaskProject(ctx)
+    const project = getBus().getProject()
+    const targetClip = resolveClipRef(project, args)
+    const { frame: targetFrame } = resolveFrameRef(targetClip, args)
+    const targetLayer = resolveLayerRef(targetClip, args)
+    if (targetLayer.locked) throw new CommandError('INVALID_STATE', `layer "${targetLayer.name}" is locked`)
+
+    const srcClip =
+      typeof args.sourceClipId === 'string' || typeof args.sourceClipName === 'string'
+        ? resolveClipRef(project, { clipId: args.sourceClipId, clipName: args.sourceClipName })
+        : targetClip
+    const { frame: srcFrame } =
+      typeof args.sourceFrameId === 'string' || args.sourceFrameIndex !== undefined
+        ? resolveFrameRef(srcClip, { frameId: args.sourceFrameId, frameIndex: args.sourceFrameIndex })
+        : { frame: srcClip.id === targetClip.id ? targetFrame : srcClip.frames[0]! }
+
+    if (!isRecord(args.rect)) throw new CommandError('VALIDATION_FAILED', 'rect must be {x, y, w, h}')
+    const reqRect: PixelRect = {
+      x: asInt(args.rect.x, 'rect.x', 0, Math.max(0, project.width - 1)),
+      y: asInt(args.rect.y, 'rect.y', 0, Math.max(0, project.height - 1)),
+      w: asInt(args.rect.w, 'rect.w', 1, project.width),
+      h: asInt(args.rect.h, 'rect.h', 1, project.height),
+    }
+    const clamped = clampRect(reqRect, project.width, project.height)
+    if (!clamped) return fail('validation_failed', 'rect does not intersect the canvas')
+
+    const destX = asInt(args.destX, 'destX', -4096, 4096)
+    const destY = asInt(args.destY, 'destY', -4096, 4096)
+    const mode = args.mode === 'replace' ? 'replace' : 'over'
+
+    let srcBuffer: Uint8ClampedArray
+    if (args.sourceComposited === true) {
+      srcBuffer = composeFrameRgba(project, srcClip, srcFrame)
+    } else {
+      const srcLayer =
+        typeof args.sourceLayerId === 'string' || typeof args.sourceLayerName === 'string'
+          ? resolveLayerRef(srcClip, { layerId: args.sourceLayerId, layerName: args.sourceLayerName })
+          : srcClip.id === targetClip.id
+            ? targetLayer
+            : srcClip.layers[srcClip.layers.length - 1]!
+      const cel = srcFrame.cels[srcLayer.id]
+      srcBuffer = cel
+        ? renderCelWithVectors(cel, project.width, project.height)
+        : new Uint8ClampedArray(project.width * project.height * 4)
+    }
+
+    const patch = extractRegion(srcBuffer, project.width, project.height, clamped)
+    const existing = targetFrame.cels[targetLayer.id]?.buffer
+    const working = existing ? new Uint8ClampedArray(existing) : new Uint8ClampedArray(project.width * project.height * 4)
+    if (mode === 'replace') {
+      pasteRegionInPlace(working, project.width, project.height, patch, clamped.w, clamped.h, destX, destY)
+    } else {
+      for (let j = 0; j < clamped.h; j++) {
+        const y = destY + j
+        if (y < 0 || y >= project.height) continue
+        for (let i = 0; i < clamped.w; i++) {
+          const x = destX + i
+          if (x < 0 || x >= project.width) continue
+          const si = (j * clamped.w + i) * 4
+          if ((patch[si + 3] ?? 0) === 0) continue
+          const di = (y * project.width + x) * 4
+          working[di] = patch[si]!
+          working[di + 1] = patch[si + 1]!
+          working[di + 2] = patch[si + 2]!
+          working[di + 3] = patch[si + 3]!
+        }
+      }
+    }
+
+    execCommand(
+      'pixels.applyOp',
+      { clipId: targetClip.id, frameId: targetFrame.id, layerId: targetLayer.id, ops: [{ op: 'setBuffer' as const, buffer: working }] },
+      `Copy region (${clamped.w}×${clamped.h})`,
+    )
+    return withStateHash(
+      {
+        clipId: targetClip.id,
+        frameId: targetFrame.id,
+        layerId: targetLayer.id,
+        sourceClipId: srcClip.id,
+        sourceFrameId: srcFrame.id,
+        rect: clamped,
+        dest: { x: destX, y: destY },
+        mode,
+      },
+      { undoable: true, summary: `Copied ${clamped.w}×${clamped.h} region to (${destX},${destY}) on "${targetLayer.name}" (${mode})` },
+    )
+  },
+
+  async scale_sprite(args, ctx) {
+    assertTaskProject(ctx)
+    const project = getBus().getProject()
+    const clip = resolveClipRef(project, args)
+    const { frame } = resolveFrameRef(clip, args)
+    const layer = resolveLayerRef(clip, args)
+    if (layer.locked) throw new CommandError('INVALID_STATE', `layer "${layer.name}" is locked`)
+    const factor = args.factor
+    if (factor !== 0.5 && factor !== 2 && factor !== 3 && factor !== 4) {
+      throw new CommandError('VALIDATION_FAILED', 'factor must be 0.5, 2, 3, or 4')
+    }
+    const rect: PixelRect = args.rect !== undefined
+      ? (() => {
+          if (!isRecord(args.rect)) throw new CommandError('VALIDATION_FAILED', 'rect must be {x, y, w, h}')
+          return {
+            x: asInt(args.rect.x, 'rect.x', 0, Math.max(0, project.width - 1)),
+            y: asInt(args.rect.y, 'rect.y', 0, Math.max(0, project.height - 1)),
+            w: asInt(args.rect.w, 'rect.w', 1, project.width),
+            h: asInt(args.rect.h, 'rect.h', 1, project.height),
+          }
+        })()
+      : { x: 0, y: 0, w: project.width, h: project.height }
+    const existing = frame.cels[layer.id]?.buffer
+    const working = existing ? new Uint8ClampedArray(existing) : new Uint8ClampedArray(project.width * project.height * 4)
+    const resultRect = scaleRegionInPlace(working, project.width, project.height, rect, factor)
+    execCommand(
+      'pixels.applyOp',
+      { clipId: clip.id, frameId: frame.id, layerId: layer.id, ops: [{ op: 'setBuffer' as const, buffer: working }] },
+      `Scale sprite ×${factor}`,
+    )
+    return withStateHash(
+      { clipId: clip.id, frameId: frame.id, layerId: layer.id, factor, resultRect },
+      { undoable: true, summary: `Scaled "${layer.name}" by ×${factor} (nearest-neighbor)` },
+    )
+  },
+
+  async select_studio_context(args) {
+    const project = getBus().getProject()
+    const st = useEditor.getState()
+    if (typeof args.clipId === 'string' || typeof args.clipName === 'string') {
+      const clip = resolveClipRef(project, args)
+      st.selectClip(clip.id)
+    }
+    const curClip =
+      project.clips.find((c) => c.id === useEditor.getState().activeClipId) ?? project.clips[0]
+    if (curClip && (typeof args.frameId === 'string' || args.frameIndex !== undefined)) {
+      const { index } = resolveFrameRef(curClip, args)
+      useEditor.getState().selectFrame(index)
+    }
+    if (curClip && (typeof args.layerId === 'string' || typeof args.layerName === 'string')) {
+      const layer = resolveLayerRef(curClip, args)
+      useEditor.getState().selectLayer(layer.id)
+    }
+    if (args.selection === null) {
+      useEditor.getState().setSelection(null)
+    } else if (isRecord(args.selection)) {
+      const sel: PixelRect = {
+        x: asInt(args.selection.x, 'selection.x', 0, Math.max(0, project.width - 1)),
+        y: asInt(args.selection.y, 'selection.y', 0, Math.max(0, project.height - 1)),
+        w: asInt(args.selection.w, 'selection.w', 1, project.width),
+        h: asInt(args.selection.h, 'selection.h', 1, project.height),
+      }
+      const clamped = clampRect(sel, project.width, project.height)
+      useEditor.getState().setSelection(clamped)
+    }
+    const VALID_TABS: ReadonlySet<RightTab> = new Set(['layers', 'tiles', 'reference', 'brain', 'motion', 'vfx', 'agent'])
+    if (typeof args.rightTab === 'string') {
+      if (!VALID_TABS.has(args.rightTab as RightTab)) {
+        throw new CommandError('VALIDATION_FAILED', 'rightTab must be layers|tiles|reference|brain|motion|vfx|agent')
+      }
+      useEditor.getState().requestRightTab(args.rightTab as RightTab)
+    }
+    if (typeof args.contactSheetOpen === 'boolean') {
+      useEditor.getState().setContactSheetOpen(args.contactSheetOpen)
+    }
+    const after = useEditor.getState()
+    return withStateHash(
+      {
+        activePointers: {
+          clipId: after.activeClipId,
+          frameIndex: after.activeFrameIndex,
+          layerId: after.activeLayerId,
+        },
+        selection: after.selection ? { ...after.selection } : null,
+        rightTab: after.rightTab,
+        contactSheetOpen: after.contactSheetOpen,
+      },
+      { undoable: false, summary: `Focused studio context (frame ${after.activeFrameIndex + 1}, tab "${after.rightTab}")` },
+    )
+  },
+
+  async set_studio_view(args) {
+    const st = useEditor.getState()
+    if (typeof args.playing === 'boolean') st.setPlaying(args.playing)
+    if (typeof args.onionSkin === 'boolean') st.setOnionSkin(args.onionSkin)
+    if (typeof args.showGrid === 'boolean') st.setShowGrid(args.showGrid)
+    if (typeof args.tiledWrap === 'boolean') st.setTiledWrap(args.tiledWrap)
+    if (typeof args.mirrorX === 'boolean') st.setMirrorX(args.mirrorX)
+    if (typeof args.mirrorY === 'boolean') st.setMirrorY(args.mirrorY)
+    if (typeof args.grayscale === 'boolean') st.setGrayscale(args.grayscale)
+    if (typeof args.zoom === 'number' && Number.isFinite(args.zoom)) {
+      st.setZoom(Math.max(0.25, Math.min(64, args.zoom)))
+    }
+    if (
+      (typeof args.panX === 'number' && Number.isFinite(args.panX)) ||
+      (typeof args.panY === 'number' && Number.isFinite(args.panY))
+    ) {
+      const cur = useEditor.getState()
+      const nx = typeof args.panX === 'number' && Number.isFinite(args.panX) ? args.panX : cur.panX
+      const ny = typeof args.panY === 'number' && Number.isFinite(args.panY) ? args.panY : cur.panY
+      st.setPan(nx, ny)
+    }
+    if (typeof args.tileSize === 'number') {
+      const ts = Math.round(args.tileSize)
+      if (ts !== 8 && ts !== 16 && ts !== 24 && ts !== 32 && ts !== 48 && ts !== 64) {
+        throw new CommandError('VALIDATION_FAILED', 'tileSize must be 8, 16, 24, 32, 48, or 64')
+      }
+      st.setTileSize(ts as TileSize)
+    }
+    if (typeof args.tileSnap === 'boolean') st.setTileSnap(args.tileSnap)
+
+    const after = useEditor.getState()
+    return withStateHash(
+      {
+        playing: after.playing,
+        onionSkin: after.onionSkin,
+        showGrid: after.showGrid,
+        tiledWrap: after.tiledWrap,
+        mirrorX: after.mirrorX,
+        mirrorY: after.mirrorY,
+        grayscale: after.grayscale,
+        zoom: after.zoom,
+        panX: after.panX,
+        panY: after.panY,
+        tileSize: after.tileSize,
+        tileSnap: after.tileSnap,
+      },
+      { undoable: false, summary: `Updated studio view (playing=${after.playing}, onionSkin=${after.onionSkin}, zoom=${after.zoom}×)` },
+    )
+  },
+
+  async compose_level_room(args, ctx) {
+    assertTaskProject(ctx)
+    const project = getBus().getProject()
+    const sourceClip =
+      typeof args.sourceClipId === 'string' || typeof args.sourceClipName === 'string'
+        ? resolveClipRef(project, { clipId: args.sourceClipId, clipName: args.sourceClipName })
+        : resolveClipRef(project, {})
+    const tileSize = typeof args.tileSize === 'number' ? Math.round(args.tileSize) : 16
+    if (tileSize !== 8 && tileSize !== 16 && tileSize !== 24 && tileSize !== 32 && tileSize !== 48 && tileSize !== 64) {
+      throw new CommandError('VALIDATION_FAILED', 'tileSize must be 8, 16, 24, 32, 48, or 64')
+    }
+    const mapCols = asInt(args.mapCols, 'mapCols', 1, 16)
+    const mapRows = asInt(args.mapRows, 'mapRows', 1, 16)
+    if (!Array.isArray(args.groundCells)) {
+      throw new CommandError('VALIDATION_FAILED', 'groundCells must be an array')
+    }
+
+    const toCellGrid = (entries: unknown[], label: string): Array<LevelMockupCell | null> => {
+      const grid: Array<LevelMockupCell | null> = new Array(mapCols * mapRows).fill(null)
+      for (let i = 0; i < entries.length; i++) {
+        const raw = entries[i]
+        if (!isRecord(raw)) throw new CommandError('VALIDATION_FAILED', `${label}[${i}] must be an object`)
+        const col = asInt(raw.col, `${label}[${i}].col`, 0, mapCols - 1)
+        const row = asInt(raw.row, `${label}[${i}].row`, 0, mapRows - 1)
+        const tileIndex = asInt(raw.tileIndex, `${label}[${i}].tileIndex`, 0, 1023)
+        const rawRot = typeof raw.rotation === 'number' ? Math.round(raw.rotation) : 0
+        const rotation: TileRotation = rawRot === 90 || rawRot === 180 || rawRot === 270 ? rawRot : 0
+        grid[row * mapCols + col] = {
+          tileIndex,
+          rotation,
+          flipH: raw.flipH === true,
+          flipV: raw.flipV === true,
+        }
+      }
+      return grid
+    }
+
+    const groundGrid = toCellGrid(args.groundCells, 'groundCells')
+    const overlayGrid = Array.isArray(args.overlayCells) ? toCellGrid(args.overlayCells, 'overlayCells') : undefined
+    const tilesetFrames = sourceClip.frames.map((f) => composeFrameRgba(project, sourceClip, f))
+    const renderedFrames = tilesetFrames.map((_, fi) =>
+      composeLevelMockup({
+        tilesetFrames,
+        srcW: project.width,
+        srcH: project.height,
+        tileSize,
+        mapCols,
+        mapRows,
+        cells: groundGrid,
+        overlayCells: overlayGrid,
+        frameIndex: fi,
+      }),
+    )
+    const first = renderedFrames[0]!
+    let bakedClipId: string | null = null
+    if (args.bakeToClip === true) {
+      const targetName = args.targetName !== undefined ? asString(args.targetName, 'targetName', 60) : 'level-room'
+      bakedClipId = useEditor.getState().bakeMockupToNewClip({
+        name: targetName,
+        frames: renderedFrames.map((r) => r.buffer),
+        width: first.width,
+        height: first.height,
+        fps: sourceClip.fps,
+        resizeToFit: args.resizeToFit !== false,
+      })
+    }
+
+    const previewScale: InspectionScale =
+      args.previewScale === 1 || args.previewScale === 2 || args.previewScale === 4 ? args.previewScale : 2
+    const scaled = renderInspectionRgba(first.buffer, first.width, first.height, previewScale, false)
+    const png = await pngDataUrl(scaled.w, scaled.h, scaled.rgba)
+    const visualCheck = buildVisualCheck(first.buffer, first.width, first.height, project.palette)
+    return withStateHash(
+      {
+        sourceClipId: sourceClip.id,
+        tileSize,
+        mapCols,
+        mapRows,
+        width: first.width,
+        height: first.height,
+        frameCount: renderedFrames.length,
+        bakedClipId,
+        png,
+        visualCheck,
+      },
+      {
+        undoable: args.bakeToClip === true,
+        summary: bakedClipId
+          ? `Composed & baked ${mapCols}×${mapRows} 2-layer level room (${first.width}×${first.height}, ${renderedFrames.length} frame(s))`
+          : `Rendered ${mapCols}×${mapRows} 2-layer level room preview (${first.width}×${first.height})`,
+      },
+    )
+  },
+
+  async compare_frames_png(args) {
+    const project = getBus().getProject()
+    const leftClip =
+      typeof args.leftClipId === 'string' || typeof args.leftClipName === 'string'
+        ? resolveClipRef(project, { clipId: args.leftClipId, clipName: args.leftClipName })
+        : resolveClipRef(project, {})
+    const leftIdx = optInt(args.leftFrameIndex, 'leftFrameIndex', 0, Math.max(0, leftClip.frames.length - 1)) ?? 0
+    const leftFrame = leftClip.frames[leftIdx]
+    if (!leftFrame) return fail('not_found', 'left frame not found')
+
+    const rightClip =
+      typeof args.rightClipId === 'string' || typeof args.rightClipName === 'string'
+        ? resolveClipRef(project, { clipId: args.rightClipId, clipName: args.rightClipName })
+        : leftClip
+    const defaultRightIdx = Math.min(
+      Math.max(0, rightClip.frames.length - 1),
+      rightClip.id === leftClip.id && rightClip.frames.length > 1
+        ? (leftIdx === 0 ? 1 : 0)
+        : 0,
+    )
+    const rightIdx = optInt(args.rightFrameIndex, 'rightFrameIndex', 0, Math.max(0, rightClip.frames.length - 1)) ?? defaultRightIdx
+    const rightFrame = rightClip.frames[rightIdx]
+    if (!rightFrame) return fail('not_found', 'right frame not found')
+
+    const scale: InspectionScale =
+      args.scale === 1 || args.scale === 2 || args.scale === 4 || args.scale === 8 ? args.scale : 4
+    const showGrid = args.showGrid !== false
+
+    const leftRgba = composeFrameRgba(project, leftClip, leftFrame)
+    const rightRgba = composeFrameRgba(project, rightClip, rightFrame)
+    const leftRendered = renderInspectionRgba(leftRgba, project.width, project.height, scale, showGrid)
+    const rightRendered = renderInspectionRgba(rightRgba, project.width, project.height, scale, showGrid)
+
+    const gap = 8
+    const outW = leftRendered.w + gap + rightRendered.w
+    const outH = Math.max(leftRendered.h, rightRendered.h)
+    const combined = new Uint8ClampedArray(outW * outH * 4)
+    // dark slate divider background
+    for (let i = 0; i < combined.length; i += 4) {
+      combined[i] = 20
+      combined[i + 1] = 24
+      combined[i + 2] = 32
+      combined[i + 3] = 255
+    }
+    pasteRegionInPlace(combined, outW, outH, leftRendered.rgba, leftRendered.w, leftRendered.h, 0, 0)
+    pasteRegionInPlace(combined, outW, outH, rightRendered.rgba, rightRendered.w, rightRendered.h, leftRendered.w + gap, 0)
+
+    const diff = diffChangedPixels(leftRgba, rightRgba, project.width, project.height)
+    const leftCheck = buildVisualCheck(leftRgba, project.width, project.height, project.palette)
+    const rightCheck = buildVisualCheck(rightRgba, project.width, project.height, project.palette)
+    const heightDelta =
+      leftCheck.bounds && rightCheck.bounds ? rightCheck.bounds.h - leftCheck.bounds.h : null
+    const groundDelta =
+      leftCheck.margins && rightCheck.margins ? rightCheck.margins.bottom - leftCheck.margins.bottom : null
+    const png = await pngDataUrl(outW, outH, combined)
+    return withStateHash(
+      {
+        left: { clipId: leftClip.id, clipName: leftClip.name, frameIndex: leftIdx, bounds: leftCheck.bounds },
+        right: { clipId: rightClip.id, clipName: rightClip.name, frameIndex: rightIdx, bounds: rightCheck.bounds },
+        changedPixels: diff.totalChanged,
+        heightDelta,
+        groundDelta,
+        scale,
+        width: outW,
+        height: outH,
+        png,
+      },
+      {
+        summary: `Compared "${leftClip.name}" F${leftIdx + 1} vs "${rightClip.name}" F${rightIdx + 1} (${diff.totalChanged} changed px, ground Δ=${groundDelta ?? 0}px)`,
+      },
+    )
+  },
+
 }
 
 /** Shared executor for flip/rotate/shift (single-cel transforms). */
@@ -2813,6 +3727,10 @@ const REVIEW_TOOLS = new Set([
   'beautify_layer',
   'resize_canvas',
   'auto_trim',
+  'clear_rect',
+  'copy_region',
+  'scale_sprite',
+  'import_and_normalize_image',
 ])
 
 function reviewFrame(project: Project, clip: Clip, frame: Frame, layerId?: string): ReviewFrame {
@@ -2898,6 +3816,11 @@ const VISUAL_DRAW_TOOLS = new Set([
   'set_vectors',
   'bake_vectors',
   'stamp_tiles',
+  'compose_level_room',
+  'import_and_normalize_image',
+  'clear_rect',
+  'copy_region',
+  'scale_sprite',
   'batch',
   'macro_run',
 ])
@@ -3138,7 +4061,13 @@ export async function executeMcpTool(tool: string, args: unknown, ctx: ToolExecC
   const beforeVisual = showLive && VISUAL_DRAW_TOOLS.has(tool) ? snapshotToolTarget(tool, safeArgs) : null
   try {
     assertTaskProject(ctx)
-    if (ctx.expectedProjectKey && (tool === 'create_project' || tool === 'open_project')) {
+    if (
+      ctx.expectedProjectKey &&
+      (tool === 'create_project' ||
+        tool === 'open_project' ||
+        tool === 'import_aseprite' ||
+        tool === 'restore_snapshot')
+    ) {
       return fail('task_project_mismatch', 'Finish or cancel the claimed task before replacing its project.')
     }
     const before = ctx.onReview && REVIEW_TOOLS.has(tool) ? captureToolReview(tool, safeArgs) : null

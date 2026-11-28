@@ -126,7 +126,7 @@ Coordinates are whole canvas pixels.
 
 ## Tool catalog
 
-93 tools: 78 are relayed to the editor and 15 are answered by the server. **Where** is *Editor*
+111 tools: 96 are relayed to the editor and 15 are answered by the server. **Where** is *Editor*
 (needs the app open) or *Server* (no editor needed).
 
 ### Reading the project
@@ -281,14 +281,35 @@ Presets: `idle`, `walk`, `run`, `attack`, `jump`, `spin`, `duck`, `hurt`, `swim`
 > **Trust note.** `macro_run` and `batch` execute their steps under your identity without a
 > per-step tier check. Only run macros and batches whose steps you have read.
 
-### Exports and history
+### Exports, checkpoints and history
 
 | Tool | Tier | Parameters | Notes |
 | --- | --- | --- | --- |
-| `export_sheet` | L2 | clip, `padding`, `spacing` (0–64) | A horizontal sheet at native size, returned as a base64 data URL. It is not written to disk |
+| `export_sheet` | L2 | clip, `scale`, `padding`, `spacing`, `jsonFormat` | Sprite sheet PNG data URL + optional Aseprite JSON. Not written to disk |
+| `export_atlas` | L2 | `scale`, `columns`, `padding`, `spacing`, `includeTres` | Multi-clip Master Atlas PNG + Aseprite JSON + optional Godot 4 `.tres` |
+| `export_godot_tres` | L2 | `scope` (`clip` \| `atlas`), clip, `scale`, `columns`, `padding`, `spacing`, `includePng`, `sheetFilename` | Native Godot 4 `SpriteFrames` (`.tres`) text + matching PNG data URL |
 | `export_gif` | L2 | clip, `scale` 1 / 2 / 4 / 8, `bg` | Animated GIF data URL; transparency is flattened on `bg` |
+| `create_snapshot` | L1 | optional `label` | Save a named rollback checkpoint snapshot of the active project |
+| `list_snapshots` | L0 | — | List saved rollback checkpoint snapshots for the active project |
+| `restore_snapshot` | L2 | `at`, `confirm: true` | Restore a saved checkpoint snapshot cleanly |
 | `undo` | L1 | — | One shared history with manual edits |
 | `redo` | L1 | — | — |
+
+### Full Studio Co-Pilot (Vision, Smart Imports, Region Ops, Level Rooms & Studio View)
+
+| Tool | Tier | Parameters | Notes |
+| --- | --- | --- | --- |
+| `get_layer_png` | L0 | clip, frame, layer, `scale`, `showGrid`, `showRulers`, `includeModifiers` | Isolated single-layer vision PNG + `visualCheck` (native MCP image block) |
+| `get_region_png` | L0 | clip, frame, optional layer, `rect`, `scale` (default 8), `showGrid`, `showRulers` | High-zoom cropped region vision PNG for eyes/faces/weapons |
+| `compare_frames_png` | L0 | `leftClip*`, `leftFrameIndex`, `rightClip*`, `rightFrameIndex`, `scale`, `showGrid` | Side-by-side zoomed comparison PNG + pixel-diff, height Δ, ground-line Δ |
+| `clear_rect` | L1 | clip, frame, layer, optional `rect` | Clear a region (or whole cel) to transparent in one undo step |
+| `copy_region` | L1 | source clip/frame/layer (`sourceComposited`), target clip/frame/layer, `rect`, `destX`, `destY`, `mode` | Copy & paste pixels across layers/frames/clips in one undo step |
+| `scale_sprite` | L1 | clip, frame, layer, `factor` (`0.5` \| `2` \| `3` \| `4`), optional `rect` | Crisp nearest-neighbor scaling in one undo step |
+| `import_and_normalize_image` | L1 | clip, frame, `pngBase64`, `name`, `removeBg`, `paletteMode`, `gridSnap`, `fit` | Import any PNG (≤2048px) with auto bg removal, pixel-grid snapping & palette lock |
+| `import_aseprite` | L2 | `asepriteBase64`, optional `name`, `confirm: true` | Import `.ase`/`.aseprite` preserving layers, blend modes, timings, tags & palette |
+| `compose_level_room` | L1 | `sourceClip*`, `tileSize`, `mapCols`, `mapRows`, `groundCells`, `overlayCells`, `bakeToClip`, `targetName` | Compose 2-layer Level Mockup room (Ground + Overlay/Props), preview PNG, optionally bake to animated clip |
+| `select_studio_context` | L0 | clip/frame/layer, `selection`, `rightTab`, `contactSheetOpen` | Focus active clip/frame/layer, set/clear marquee selection, switch panel tab |
+| `set_studio_view` | L0 | `playing`, `onionSkin`, `showGrid`, `tiledWrap`, `mirrorX`, `mirrorY`, `grayscale`, `zoom`, `panX`, `panY`, `tileSize`, `tileSnap` | Control live animation playback, viewport zoom/pan, and visual guides |
 
 ### Learning
 
