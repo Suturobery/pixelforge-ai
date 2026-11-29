@@ -178,9 +178,9 @@ function RightDock({ mobile }: { mobile: boolean }) {
         <div role="tablist" aria-label="Panel tabs" className="shrink-0 border-b border-zinc-800/80 p-2">
           <div className="space-y-1.5">
             {RIGHT_TAB_GROUPS.map((group) => (
-              <div key={group.label} className="flex min-w-0 items-center gap-2">
-                <span className="w-14 shrink-0 font-mono text-[9px] uppercase tracking-[0.1em] text-zinc-500">{group.label}</span>
-                <div className="flex min-w-0 flex-1 gap-1 rounded-md bg-zinc-800/60 p-0.5">
+              <div key={group.label} className="flex min-w-0 items-center gap-1.5">
+                <span className="w-11 shrink-0 font-mono text-[9px] uppercase tracking-[0.04em] text-zinc-500">{group.label}</span>
+                <div className="flex min-w-0 flex-1 gap-0.5 rounded-md bg-zinc-800/60 p-0.5">
                   {group.tabs.map((id) => {
                     const t = RIGHT_TABS.find((tab) => tab.id === id)!
                     return (
@@ -191,7 +191,7 @@ function RightDock({ mobile }: { mobile: boolean }) {
                         aria-selected={rightTab === t.id}
                         onClick={() => setRightTab(t.id)}
                         title={t.id === 'brain' ? 'Brain (Ctrl+Shift+B)' : t.label}
-                        className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-all ${
+                        className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded px-1.5 py-1.5 text-[11px] font-medium transition-all ${
                           rightTab === t.id
                             ? t.tone === 'frost'
                               ? 'bg-zinc-900/90 text-frost-300 shadow-sm ring-1 ring-white/10'
@@ -199,7 +199,7 @@ function RightDock({ mobile }: { mobile: boolean }) {
                             : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
-                        {t.icon}
+                        <span className="shrink-0">{t.icon}</span>
                         <span className="truncate">{t.label}</span>
                       </button>
                     )

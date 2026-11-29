@@ -220,20 +220,27 @@ export function PreviewOverlay() {
   }, [size, previewBoxWidth, previewHeight, clampXY])
 
   useEffect(() => {
+    if (!open) return
     const parent = rootRef.current?.parentElement
     if (!parent) return
-    const ro = new ResizeObserver(() => {
+    const clampNow = () => {
       setPos((p) => {
         if (!p) return p
         const root = rootRef.current
         if (!root) return p
         const r = root.getBoundingClientRect()
-        return clampXY(p.x, p.y, r.width, r.height)
+        const c = clampXY(p.x, p.y, r.width, r.height)
+        return c.x !== p.x || c.y !== p.y ? c : p
       })
-    })
+    }
+    const raf = requestAnimationFrame(clampNow)
+    const ro = new ResizeObserver(clampNow)
     ro.observe(parent)
-    return () => ro.disconnect()
-  }, [clampXY])
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+    }
+  }, [open, clampXY])
 
   // ------------------------------------------------------ drag & resize
   const startDrag = (e: React.PointerEvent, mode: 'move' | 'resize') => {

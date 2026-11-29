@@ -122,13 +122,15 @@ function RecentProjects() {
       <Button
         variant="ghost"
         size="sm"
-        className="h-7 px-2 text-xs text-zinc-300 sm:px-3"
+        aria-label="Recent projects"
+        title="Recent projects"
+        className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="menu"
       >
-        <Clock className="h-3.5 w-3.5 sm:mr-1.5" />
-        <span className="hidden sm:inline">Recents</span>
+        <Clock className="h-3.5 w-3.5 xl:mr-1.5" />
+        <span className="hidden xl:inline">Recents</span>
       </Button>
       {open &&
         createPortal(
@@ -202,7 +204,7 @@ export function Header() {
   return (
     <TooltipProvider delayDuration={200}>
       <header
-        className={`relative z-40 flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b border-zinc-800/80 bg-zinc-950/90 px-3 backdrop-blur-xl ${
+        className={`relative z-40 flex h-12 shrink-0 items-center gap-1 overflow-hidden border-b border-zinc-800/80 bg-zinc-950/90 px-2 backdrop-blur-xl sm:gap-1.5 sm:px-3 ${
           desktopChrome === 'win'
             ? 'pf-titlebar-drag pr-[144px]'
             : desktopChrome === 'mac'
@@ -211,7 +213,7 @@ export function Header() {
         }`}
       >
         {/* logo — Glow Grid mark (matches build/icon.svg): 2×2 tiles, teal glow column */}
-        <div className="flex shrink-0 items-center gap-2.5" aria-label="PixelForge AI">
+        <div className="flex shrink-0 items-center gap-2" aria-label="PixelForge AI">
           <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden className="shrink-0">
             <defs>
               <linearGradient id="pf-header-glow" x1="0" y1="0" x2="1" y2="1">
@@ -225,38 +227,38 @@ export function Header() {
             <rect x="10.5" y="2" width="7.5" height="7.5" rx="1.75" fill="#5eead4" />
             <rect x="10.5" y="10.5" width="7.5" height="7.5" rx="1.75" fill="url(#pf-header-glow)" />
           </svg>
-          <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 sm:inline">
+          <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 md:inline">
             PixelForge <span className="text-teal-400">AI</span>
           </span>
         </div>
 
-        <Separator orientation="vertical" className="mx-1 hidden h-6 shrink-0 bg-zinc-800 md:block" />
+        <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 lg:block" />
 
         <Input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="hidden h-7 w-48 shrink-0 border-zinc-800 bg-zinc-900 text-xs md:block"
+          className="hidden h-7 w-28 min-w-0 shrink border-zinc-800 bg-zinc-900 text-xs lg:block xl:w-44"
           aria-label="Project name"
         />
 
-        <Separator orientation="vertical" className="mx-1 hidden h-6 shrink-0 bg-zinc-800 md:block" />
+        <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 lg:block" />
 
-        <Button variant="ghost" size="sm" aria-label="New project" className="h-7 shrink-0 px-2 text-xs text-zinc-300 sm:px-3" onClick={() => setNewOpen(true)}>
-          <FilePlus2 className="h-3.5 w-3.5 sm:mr-1.5" /><span className="hidden sm:inline">New</span>
+        <Button variant="ghost" size="sm" aria-label="New project" title="New project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => setNewOpen(true)}>
+          <FilePlus2 className="h-3.5 w-3.5 xl:mr-1.5" /><span className="hidden xl:inline">New</span>
         </Button>
-        <Button variant="ghost" size="sm" aria-label="Open project" className="h-7 shrink-0 px-2 text-xs text-zinc-300 sm:px-3" onClick={() => setOpenOpen(true)}>
-          <FolderOpen className="h-3.5 w-3.5 sm:mr-1.5" /><span className="hidden sm:inline">Open</span>
+        <Button variant="ghost" size="sm" aria-label="Open project" title="Open project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => setOpenOpen(true)}>
+          <FolderOpen className="h-3.5 w-3.5 xl:mr-1.5" /><span className="hidden xl:inline">Open</span>
         </Button>
         <RecentProjects />
-        <Button variant="ghost" size="sm" aria-label="Save project" className="h-7 shrink-0 px-2 text-xs text-zinc-300 sm:px-3" onClick={() => save()} disabled={saving}>
-          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin sm:mr-1.5" /> : <Save className="h-3.5 w-3.5 sm:mr-1.5" />}
-          <span className="hidden sm:inline">Save</span>
+        <Button variant="ghost" size="sm" aria-label="Save project" title="Save project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => save()} disabled={saving}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin xl:mr-1.5" /> : <Save className="h-3.5 w-3.5 xl:mr-1.5" />}
+          <span className="hidden xl:inline">Save</span>
         </Button>
-        <Button variant="ghost" size="sm" aria-label="Resize canvas" className="h-7 shrink-0 px-2 text-xs text-zinc-300 sm:px-3" onClick={() => setResizeOpen(true)}>
-          <Scaling className="h-3.5 w-3.5 sm:mr-1.5" /><span className="hidden sm:inline">Resize</span>
+        <Button variant="ghost" size="sm" aria-label="Resize canvas" title="Resize canvas" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => setResizeOpen(true)}>
+          <Scaling className="h-3.5 w-3.5 xl:mr-1.5" /><span className="hidden xl:inline">Resize</span>
         </Button>
 
-        <Separator orientation="vertical" className="mx-1 h-6 shrink-0 bg-zinc-800" />
+        <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 sm:block" />
 
         <Tooltip>
           <TooltipTrigger asChild>
@@ -276,13 +278,13 @@ export function Header() {
         </Tooltip>
 
         {/* status */}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <span className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-400" aria-live="polite">
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <span className="hidden items-center gap-1.5 font-mono text-[10px] text-zinc-400 sm:flex" aria-live="polite">
             <span
               className={`inline-block h-1.5 w-1.5 rounded-full ${dirty ? 'bg-amber-400' : 'bg-emerald-500'}`}
               aria-hidden
             />
-            <span className="hidden sm:inline">{dirty ? 'unsaved changes' : 'saved'}</span>
+            <span className="hidden md:inline">{dirty ? 'unsaved changes' : 'saved'}</span>
           </span>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -304,7 +306,7 @@ export function Header() {
                 variant="ghost"
                 size="sm"
                 aria-label="Export speedpaint timelapse"
-                className="h-7 shrink-0 gap-1 px-2 text-xs text-zinc-300 hover:text-teal-200"
+                className="h-7 shrink-0 gap-1 px-1.5 text-xs text-zinc-300 hover:text-teal-200 sm:px-2"
                 onClick={() => setTimelapseOpen(true)}
               >
                 <Film className="h-3.5 w-3.5 text-teal-400" />
@@ -321,7 +323,7 @@ export function Header() {
           <Button
             size="sm"
             aria-label="Export assets"
-            className="h-7 rounded-md bg-teal-600 px-2.5 text-xs font-medium text-white shadow-sm hover:bg-teal-500 sm:px-3"
+            className="h-7 shrink-0 rounded-md bg-teal-600 px-2 text-xs font-medium text-white shadow-sm hover:bg-teal-500 sm:px-3"
             onClick={() => setExportOpen(true)}
           >
             <Download className="h-3.5 w-3.5 sm:mr-1" /> <span className="hidden sm:inline">Export</span>

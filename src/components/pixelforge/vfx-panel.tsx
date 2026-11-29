@@ -303,7 +303,7 @@ export function VfxPanel() {
       </div>
 
       {/* Scrollable body */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2.5">
+      <div className="pixelforge-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 pb-4 pt-2.5">
         {/* Live composited preview card */}
         <div className="rounded-lg border border-zinc-800/90 bg-zinc-900/70 p-2">
           <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -347,7 +347,7 @@ export function VfxPanel() {
           </div>
 
           <div
-            className="relative flex aspect-square w-full max-h-[176px] items-center justify-center overflow-hidden rounded-md border border-zinc-800"
+            className="relative flex aspect-square max-h-[144px] w-full items-center justify-center overflow-hidden rounded-md border border-zinc-800"
             style={{
               backgroundImage:
                 'linear-gradient(45deg, #1b1f27 25%, transparent 25%), linear-gradient(-45deg, #1b1f27 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1b1f27 75%), linear-gradient(-45deg, transparent 75%, #1b1f27 75%)',

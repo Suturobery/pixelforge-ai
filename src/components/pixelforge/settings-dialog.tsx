@@ -200,16 +200,16 @@ export function SettingsDialog({
               />
             </Row>
             <Row label="Floating buttons" hint="Size of the collapsed Preview / View pills">
-              <div className="flex items-center gap-1" role="group" aria-label="Floating buttons size">
+              <div className="inline-flex items-center gap-0.5 rounded-md border border-zinc-800 bg-zinc-900 p-0.5" role="group" aria-label="Floating buttons size">
                 {(['sm', 'md', 'lg'] as const).map((sz) => (
                   <Button
                     key={sz}
                     variant={s.floatBtnSize === sz ? 'secondary' : 'ghost'}
                     size="sm"
-                    className={`h-7 w-9 px-0 font-mono text-[11px] ${
+                    className={`h-6 w-9 px-0 font-mono text-[11px] ${
                       s.floatBtnSize === sz
-                        ? 'bg-teal-500/15 text-teal-300 ring-1 ring-teal-500/40'
-                        : 'text-zinc-300'
+                        ? 'bg-teal-500/20 text-teal-300 ring-1 ring-teal-500/40'
+                        : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                     onClick={() => setSetting('floatBtnSize', sz)}
                     aria-label={`Floating buttons size ${sz === 'sm' ? 'small' : sz === 'md' ? 'medium' : 'large'}`}

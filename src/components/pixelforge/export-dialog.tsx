@@ -770,37 +770,42 @@ export function ExportDialog({
             )}
           </div>
 
-          {/* run */}
-          <Button
-            className="h-9 w-full bg-teal-600 font-mono text-xs text-white hover:bg-teal-500"
-            onClick={run}
-            disabled={exportDisabled}
-          >
-            {busy ? (
-              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-            ) : (
-              <LayoutGrid className="mr-1.5 h-4 w-4" />
-            )}
-            Export {planned.ok ? `${planned.plan.artifacts.length} file${planned.plan.artifacts.length > 1 ? 's' : ''}` : 'assets'}
-          </Button>
-
-          {/* filenames + validation */}
-          {!planned.ok ? (
-            <p className="font-mono text-[10px] leading-relaxed text-red-400" role="alert">
-              {planned.message}
-            </p>
-          ) : (
-            <p
-              className="line-clamp-2 break-all font-mono text-[10px] leading-relaxed text-zinc-400"
-              title={namesPreview.join('\n')}
-            >
-              {namesPreview.length} file{namesPreview.length > 1 ? 's' : ''}: {namesPreview.join(', ')}
-            </p>
-          )}
-          <p className="flex items-center gap-1 font-mono text-[10px] text-zinc-400">
-            <FileImage className="h-3 w-3" /> Files never overwrite silently — conflicts are reported before writing.
-          </p>
           </section>
+        </div>
+
+        {/* Sticky export footer — always visible without scrolling */}
+        <div className="shrink-0 space-y-2 border-t border-zinc-800/80 bg-zinc-950/95 px-5 py-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              {!planned.ok ? (
+                <p className="font-mono text-[10px] leading-relaxed text-red-400" role="alert">
+                  {planned.message}
+                </p>
+              ) : (
+                <p
+                  className="truncate font-mono text-[10px] text-zinc-300"
+                  title={namesPreview.join('\n')}
+                >
+                  {namesPreview.length} file{namesPreview.length > 1 ? 's' : ''}: {namesPreview.join(', ')}
+                </p>
+              )}
+              <p className="flex items-center gap-1 font-mono text-[10px] text-zinc-500">
+                <FileImage className="h-3 w-3 shrink-0" /> Files never overwrite silently — conflicts are reported before writing.
+              </p>
+            </div>
+            <Button
+              className="h-9 shrink-0 bg-teal-600 px-5 font-mono text-xs text-white hover:bg-teal-500"
+              onClick={run}
+              disabled={exportDisabled}
+            >
+              {busy ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <LayoutGrid className="mr-1.5 h-4 w-4" />
+              )}
+              Export {planned.ok ? `${planned.plan.artifacts.length} file${planned.plan.artifacts.length > 1 ? 's' : ''}` : 'assets'}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

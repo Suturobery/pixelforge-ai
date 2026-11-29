@@ -208,13 +208,14 @@ export function ReferenceOverlay() {
       <>
         <Button
           variant="ghost"
-          size="icon"
-          className="absolute right-3 top-14 z-30 h-8 w-8 text-zinc-400 hover:text-zinc-100"
+          size="sm"
+          className="absolute right-3 top-3 z-30 h-8 gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900/90 px-2.5 font-mono text-[11px] text-zinc-300 shadow-lg backdrop-blur hover:border-zinc-600 hover:bg-zinc-800/90 hover:text-zinc-100"
           onClick={() => (imgSrc ? setHidden(false) : fileRef.current?.click())}
           aria-label={label}
           title={imgSrc ? 'Show the reference image' : 'Reference image — float a PNG, JPG, WebP, or GIF over the canvas'}
         >
-          {imgSrc ? <Eye className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
+          {imgSrc ? <Eye className="h-3.5 w-3.5 text-teal-400" /> : <ImageIcon className="h-3.5 w-3.5 text-teal-400" />}
+          <span className="hidden sm:inline">{imgSrc ? 'Reference' : 'Ref'}</span>
         </Button>
         <input
           ref={fileRef}

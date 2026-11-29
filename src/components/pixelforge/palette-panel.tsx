@@ -445,7 +445,7 @@ export function PalettePanel() {
           (computed height grew past 516px with 48-color palettes). */}
       <div
         className="pixelforge-scroll overflow-y-auto px-3 pb-2 pt-2.5"
-        style={{ maxHeight: 172 }}
+        style={{ maxHeight: 184 }}
       >
         <div className="grid grid-cols-4 gap-1.5" role="listbox" aria-label="Document palette">
           {palette.map((c) => (

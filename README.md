@@ -31,7 +31,7 @@ Use the AI IDE subscriptions you already pay for (**Cursor, Claude Code, Codex, 
 
 ## Inside the Desktop App
 
-Real screenshots captured directly from the PixelForge AI `v0.9.2` Desktop Studio (click any image for full resolution):
+Real screenshots captured directly from the PixelForge AI `v0.9.3` Desktop Studio (click any image for full resolution):
 
 | Desktop 1-Click IDE Setup & Token-Saver | VFX Studio (244 Built-In `pixelfx`) |
 | :---: | :---: |

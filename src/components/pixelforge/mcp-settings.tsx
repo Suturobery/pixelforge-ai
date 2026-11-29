@@ -413,32 +413,32 @@ export function McpConnections() {
           <button
             type="button"
             onClick={() => setSetting('mcpToolProfile', 'compact')}
-            className={`flex flex-col items-start rounded-md border px-2.5 py-1.5 text-left font-mono transition-colors ${
+            className={`flex flex-col items-start rounded-md border px-2.5 py-2 text-left font-mono transition-colors ${
               mcpToolProfile === 'compact'
                 ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
                 : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
             }`}
           >
-            <span className="text-[11px] font-semibold">Compact (28 tools)</span>
-            <span className="text-[9px] text-zinc-400">~65% smaller schema · fastest</span>
+            <span className="text-xs font-semibold">Compact (28 tools)</span>
+            <span className="text-[10px] text-zinc-400">~65% smaller schema · fastest</span>
           </button>
           <button
             type="button"
             onClick={() => setSetting('mcpToolProfile', 'full')}
-            className={`flex flex-col items-start rounded-md border px-2.5 py-1.5 text-left font-mono transition-colors ${
+            className={`flex flex-col items-start rounded-md border px-2.5 py-2 text-left font-mono transition-colors ${
               mcpToolProfile === 'full'
                 ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
                 : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
             }`}
           >
-            <span className="text-[11px] font-semibold">Full Studio (111 tools)</span>
-            <span className="text-[9px] text-zinc-400">~17k tokens · every studio feature</span>
+            <span className="text-xs font-semibold">Full Studio (111 tools)</span>
+            <span className="text-[10px] text-zinc-400">~17k tokens · every studio feature</span>
           </button>
         </div>
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-zinc-800/80 pt-2">
+        <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-zinc-800/80 pt-2.5">
           <div className="min-w-0">
-            <p className="font-mono text-[10px] text-zinc-200">Auto-Eyes Eco Mode</p>
-            <p className="font-mono text-[9px] text-zinc-500">
+            <p className="font-mono text-xs text-zinc-200">Auto-Eyes Eco Mode</p>
+            <p className="font-mono text-[10px] leading-snug text-zinc-400">
               Skip per-edit preview PNG &amp; ASCII grid (agents still call get_frame_png / get_region_png on demand)
             </p>
           </div>

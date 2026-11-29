@@ -4,6 +4,17 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.3] — 2026-11-30
+- **Studio UX, Layout & Responsive Polish (19 components):**
+  - **Zero Top-Center HUD Collisions:** Unified `AiLiveStatusPill`, `ToolOptionsBar`, and the empty-frame hint into a single responsive top-center stack so they never overlap each other or slide under `PalettePanel`. Replaced dead container queries with `hidden lg:inline`, enlarged Live AI action controls & Wipe Slider close button (`24×24`), and guarded `BEFORE`/`AFTER` badges on tiny zoomed-out canvases.
+  - **Responsive Header, Timeline, Tool Rail & Footer:** Compacted `StepperInput` (`w-9`) and Timeline `FPS` stepper (`w-[84px]`, down from `221px`) to prevent Timeline clipping at `1024px`, tuned header responsive labels so `Timelapse` and `Export` always stay visible, hid Tool Rail scrollbar gutter so icons stay centered on `720p` screens, fixed `1 frame` pluralization, and cleaned up footer separators.
+  - **Floating Overlays (`Palette`, `Preview`, `Reference`):** Raised Palette grid height (`184px`) so 16-color (4×4) palettes show with zero scrollbar clipping, fixed `Preview` `ResizeObserver` clamping so it never overlaps the Timeline, and aligned the collapsed Reference pill (`Ref`) level with `Palette` at `top-3 right-3`.
+  - **Right Dock & Modals:** Compacted dock tabs so `Layers`, `Tiles`, and `Reference` fit without truncation (`Refer...`), aligned `Merge down` icon cleanly, grouped Motion `Width`/`Height` into a 2-column row, added VFX Studio bottom scroll clearance, un-truncated Second Brain & Agent Panel headers, moved the primary **Export** CTA + filename preview into a sticky footer inside `ExportDialog`, and refined Settings segmented controls & Token-Saver contrast.
+- **MCP Security & Directory Compliance (M8ven Verified Publisher):**
+  - Added explicit 4-hint boolean MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint: false`) to all **111/111 tools** for OpenAI, Claude Code, Cursor, Codex, Windsurf, and Antigravity directory & auto-approve compatibility.
+  - Hardened `stdio-proxy.ts` with `resolveLoopbackMcpEndpoint()` (reconstructs literal `http://127.0.0.1:<port>/mcp` + `redirect: 'error'`) so `PF_MCP_TOKEN` can never reach any non-loopback host, and raised MCP tool test coverage to **100% (`111/111` tools)**.
+- **Visual README & Desktop App Gallery:** Added full-window Desktop UI screenshots (`Studio`, `AI Connection`, `VFX Studio`, `Timelapse Theater`, `Export Dialog`, `Tileset`), live looping animation GIF, and feature cards.
+
 ## [0.9.2] — 2026-11-29
 - **Roomier Speedpaint Timelapse Theater & UX:** Fixed Tailwind `sm:max-w-lg` specificity squeezing the Timelapse modal to 512px — upgraded to a spacious `sm:max-w-4xl` theater stage (`min-h-[440px]`) with Prev/Next frame stepping, a manual **Snap** capture button, `24×`/`32×` pixel scales (auto-clamped to `1024px`), estimated duration badge, and clear empty-state instructions.
 - **Multi-Format Reference Panel & All Canvas Sizes:** Upgraded the Reference sidebar (`ReferenceCreator` & `buildSketchPack`) to accept **PNG, JPG/JPEG, WebP, GIF, BMP, and AVIF** (lossless fast-path for PNGs, local canvas conversion for other formats), auto-fit imported references cleanly to `16×16`/`32×32`, unlock offline image cleanup & sketch-pack export for **any canvas size** (not just `16×16`/`32×32`), and fix stale preview caching when replacing files with the same filename.

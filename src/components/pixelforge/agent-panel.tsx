@@ -770,9 +770,11 @@ export function AgentPanel() {
 
 
       <div className="border-t border-zinc-800 pt-2">
-        <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-          <History className="h-3 w-3" /> Session log
-          <span className="ml-auto normal-case text-zinc-400">server-wide log: Settings → MCP</span>
+        <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+          <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            <History className="h-3 w-3 shrink-0" /> Session log
+          </span>
+          <span className="truncate text-right text-[9px] normal-case tracking-normal text-zinc-500">Settings → MCP</span>
         </div>
         {ops.length === 0 && remoteEdits.length === 0 ? (
           <p className="font-mono text-[10px] text-zinc-400">No tool runs this session.</p>

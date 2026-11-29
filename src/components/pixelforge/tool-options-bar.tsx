@@ -172,7 +172,7 @@ export function ToolOptionsBar() {
       <div
         role="toolbar"
         aria-label="Tool options"
-        className="absolute inset-x-2 top-3 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/90 px-2 py-1 shadow-xl backdrop-blur"
+        className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/92 px-2 py-1 shadow-xl backdrop-blur"
       >
         {tool === 'shade' && (
           <>
@@ -196,7 +196,7 @@ export function ToolOptionsBar() {
                 </button>
               ))}
             </div>
-            <span className="hidden px-1 font-mono text-[10px] text-zinc-400 @[560px]:inline">
+            <span className="hidden px-1 font-mono text-[10px] text-zinc-400 lg:inline">
               Left-click: {shadeMode} · Right-click / Shift: {shadeMode === 'darken' ? 'lighten' : 'darken'}
             </span>
           </>
@@ -217,7 +217,7 @@ export function ToolOptionsBar() {
             >
               Fade to alpha
             </button>
-            <span className="px-1 font-mono text-[10px] text-zinc-400">
+            <span className="hidden px-1 font-mono text-[10px] text-zinc-400 lg:inline">
               Drag Primary → {gradientToAlpha ? 'Transparent' : 'Secondary'} (4×4 Bayer{selection ? ' · clipped to selection' : ''})
             </span>
           </>
@@ -238,7 +238,7 @@ export function ToolOptionsBar() {
             >
               {wandDiagonal ? '8-way (diagonal)' : '4-way'}
             </button>
-            <span className="px-1 font-mono text-[10px] text-zinc-400">
+            <span className="hidden px-1 font-mono text-[10px] text-zinc-400 lg:inline">
               Click color island to select · Shift+click adds to selection
             </span>
           </>
@@ -420,7 +420,7 @@ export function ToolOptionsBar() {
               />
               Filled
             </button>
-            <span className="hidden px-1 font-mono text-[10px] text-zinc-400 @[560px]:inline">
+            <span className="hidden px-1 font-mono text-[10px] text-zinc-400 lg:inline">
               outline = primary · fill = secondary · Shift inverts
             </span>
           </>
@@ -431,7 +431,7 @@ export function ToolOptionsBar() {
         {(tool === 'marquee' || (tool === 'wand' && selection)) && (
           <>
             {!selection && (
-              <span className="px-1.5 font-mono text-[10px] text-zinc-400 hidden @[560px]:inline">
+              <span className="hidden px-1.5 font-mono text-[10px] text-zinc-400 lg:inline">
                 drag to select — drag inside to move
               </span>
             )}
@@ -455,7 +455,7 @@ export function ToolOptionsBar() {
                       Scale selection
                     </TooltipContent>
                   </Tooltip>
-                  <PopoverContent side="bottom" align="start" className="w-56 p-3">
+                  <PopoverContent side="bottom" align="start" className="w-64 p-3">
                     <div className="flex items-center justify-between">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                         Scale to

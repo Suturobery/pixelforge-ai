@@ -1936,28 +1936,25 @@ export function CanvasStage() {
       {/* floating view controls — draggable + hideable (persisted) */}
       <MemoViewToolbar onZoomBy={zoomBy} onFit={fitView} />
 
-      {/* contextual tool options (ellipse fill toggle, tilemap toggle, selection actions) */}
-      <MemoToolOptionsBar />
-
-      {/* live AI agent status pill while an IDE agent is inspecting or painting */}
-      <AiLiveStatusPill />
-
-      {/* empty-frame hint — makes it explicit that pixels were NOT lost when
-          the playhead sits on a blank frame (e.g. right after Add frame).
-          Positioned below top-14 so it never overlaps the top-center Live AI HUD pill. */}
-      {frameEmpty && !playing && (
-        <div
-          role="status"
-          className="pointer-events-none absolute left-1/2 top-14 z-10 -translate-x-1/2 rounded-sm border border-zinc-700 bg-zinc-950/95 px-3 py-1.5 text-center shadow-lg"
-        >
-          <p className="text-[11px] text-zinc-100">
-            Frame {Math.min(activeFrameIndex + 1, getActiveClip(useEditor.getState()).frames.length)} is empty
-          </p>
-          <p className="mt-0.5 text-[10px] text-zinc-400">
-            draw here — your other frames are safe on the timeline below
-          </p>
-        </div>
-      )}
+      {/* top-center HUD stack — AI Live pill, contextual tool options, and empty-frame hint
+          stack vertically in one flex column so they never overlap each other */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex flex-col items-center gap-1.5">
+        <AiLiveStatusPill />
+        <MemoToolOptionsBar />
+        {frameEmpty && !playing && (
+          <div
+            role="status"
+            className="pointer-events-none rounded-md border border-zinc-700 bg-zinc-950/95 px-3 py-1.5 text-center shadow-lg"
+          >
+            <p className="text-[11px] text-zinc-100">
+              Frame {Math.min(activeFrameIndex + 1, getActiveClip(useEditor.getState()).frames.length)} is empty
+            </p>
+            <p className="mt-0.5 text-[10px] text-zinc-400">
+              draw here — your other frames are safe on the timeline below
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

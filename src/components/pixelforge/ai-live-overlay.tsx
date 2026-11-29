@@ -284,20 +284,25 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
       )}
       {isWipeMode && comparePreview && (
         <>
-          <div className="absolute left-1.5 top-1.5 rounded bg-amber-500/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-zinc-950 shadow">
-            BEFORE
-          </div>
+          {cssW >= 120 && (
+            <div className="absolute left-1.5 top-1.5 rounded bg-amber-500/95 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-zinc-950 shadow">
+              BEFORE
+            </div>
+          )}
           <div className="absolute right-1.5 top-1.5 flex items-center gap-1">
-            <span className="rounded bg-teal-400/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-zinc-950 shadow">
-              AFTER
-            </span>
+            {cssW >= 120 && (
+              <span className="rounded bg-teal-400/95 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-zinc-950 shadow">
+                AFTER
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setAiComparePreview(null)}
               title="Close Before/After Wipe Slider [Esc]"
-              className="pointer-events-auto inline-flex h-4 w-4 items-center justify-center rounded bg-zinc-950/90 text-zinc-200 ring-1 ring-zinc-700 hover:bg-zinc-800"
+              aria-label="Close Before/After Wipe Slider"
+              className="pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950/90 text-zinc-200 ring-1 ring-zinc-700 hover:bg-zinc-800"
             >
-              <X className="h-2.5 w-2.5" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
           {/* Interactive draggable vertical split divider */}
@@ -485,12 +490,12 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
   return (
     <div
       ref={hudRef}
-      className="pointer-events-none absolute left-1/2 top-3 z-30 flex max-w-[94%] -translate-x-1/2 flex-col items-center gap-1.5"
+      className="pointer-events-none flex max-w-full flex-col items-center gap-1.5"
     >
       <div
         role="status"
         aria-live="polite"
-        className={`pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border bg-zinc-950/92 px-2.5 py-1 backdrop-blur-md transition-colors ${pillBorder}`}
+        className={`pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-xl border bg-zinc-950/92 px-2.5 py-1 backdrop-blur-md transition-colors ${pillBorder}`}
       >
         {/* Status dot */}
         <span className="relative flex h-2 w-2 shrink-0">
@@ -574,9 +579,9 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
               if (banner.entryId) flashAiRegion(banner.entryId)
             }}
             title={`Jump to ${banner.clipName ?? 'clip'}${banner.frameNumber ? ` F${banner.frameNumber}` : ''}`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium text-teal-200 hover:bg-teal-500/25"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-teal-500/40 bg-teal-500/15 px-2 font-mono text-[10px] font-medium text-teal-200 hover:bg-teal-500/25"
           >
-            <Navigation className="h-2.5 w-2.5" />
+            <Navigation className="h-3 w-3" />
             Jump
           </button>
         )}
@@ -592,26 +597,26 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
               onPointerCancel={stopCompare}
               onBlur={stopCompare}
               title="Hold to peek Before this AI edit"
-              className={`inline-flex shrink-0 select-none items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
+              className={`inline-flex h-6 shrink-0 select-none items-center gap-1 rounded-full border px-2 font-mono text-[10px] transition-colors ${
                 comparePreview?.entryId === featuredEntry.id && comparePreview.mode === 'hold'
                   ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
                   : 'border-zinc-700/80 bg-zinc-900/90 text-zinc-300 hover:border-teal-500/50 hover:text-teal-200'
               }`}
             >
-              <Eye className="h-2.5 w-2.5" />
+              <Eye className="h-3 w-3" />
               <span className="hidden sm:inline">Before</span>
             </button>
             <button
               type="button"
               onClick={() => toggleWipeCompare(featuredEntry)}
               title="Toggle draggable Before/After Wipe Slider on canvas"
-              className={`inline-flex shrink-0 select-none items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
+              className={`inline-flex h-6 shrink-0 select-none items-center gap-1 rounded-full border px-2 font-mono text-[10px] transition-colors ${
                 comparePreview?.entryId === featuredEntry.id && comparePreview.mode === 'wipe'
                   ? 'border-teal-400/70 bg-teal-500/25 text-teal-200'
                   : 'border-zinc-700/80 bg-zinc-900/90 text-zinc-300 hover:border-teal-500/50 hover:text-teal-200'
               }`}
             >
-              <Columns2 className="h-2.5 w-2.5" />
+              <Columns2 className="h-3 w-3" />
               <span className="hidden sm:inline">Split</span>
             </button>
           </>
@@ -627,9 +632,9 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
                 ? `Undo "${featuredEntry?.label ?? 'AI edit'}"`
                 : `Undo this AI edit and ${featuredUndoSteps - 1} newer step(s)`
             }
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-700/80 bg-zinc-900/90 px-1.5 py-0.5 font-mono text-[9px] text-zinc-200 hover:border-rose-400/50 hover:bg-rose-500/15 hover:text-rose-200"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-zinc-700/80 bg-zinc-900/90 px-2 font-mono text-[10px] text-zinc-200 hover:border-rose-400/50 hover:bg-rose-500/15 hover:text-rose-200"
           >
-            <Undo2 className="h-2.5 w-2.5" />
+            <Undo2 className="h-3 w-3" />
             <span>{featuredUndoSteps > 1 ? `Undo ${featuredUndoSteps}` : 'Undo'}</span>
           </button>
         )}
@@ -643,13 +648,13 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
               ? 'Resume live AI edits'
               : 'Pause live AI edits (holds agent writes while you paint)'
           }
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] font-medium transition-colors ${
+          className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 font-mono text-[10px] font-medium transition-colors ${
             paused
               ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
               : 'border-zinc-700/80 bg-zinc-900/80 text-zinc-400 hover:border-amber-400/50 hover:text-amber-200'
           }`}
         >
-          {paused ? <Play className="h-2.5 w-2.5" /> : <Pause className="h-2.5 w-2.5" />}
+          {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
           {paused ? <span>Resume</span> : null}
         </button>
 
@@ -660,10 +665,10 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
             onClick={() => setFeedOpen((v) => !v)}
             aria-expanded={feedOpen}
             title="Toggle Live AI Activity Feed"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 font-mono text-[9px] text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+            className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full border border-zinc-800 bg-zinc-900/80 px-2 font-mono text-[10px] text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
           >
             <span>{feed.length}</span>
-            {feedOpen ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />}
+            {feedOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           </button>
         )}
       </div>

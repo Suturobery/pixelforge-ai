@@ -495,7 +495,7 @@ export function SecondBrain() {
             <Brain className="h-4 w-4 shrink-0 text-frost-400" />
             <div className="min-w-0">
               <p className="font-mono text-xs font-semibold text-zinc-100">Second Brain</p>
-              <p className="truncate font-mono text-[10px] text-zinc-400">
+              <p className="font-mono text-[10px] leading-snug text-zinc-400">
                 Turn a rough idea into a usable pixel-art prompt.
               </p>
             </div>
@@ -770,9 +770,12 @@ export function SecondBrain() {
 
       {/* ------------------------------------------------ 1.5 Pixel Art Recipe → IDE Agent */}
       <details className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-300 [&::-webkit-details-marker]:hidden">
-          <ClipboardList className="h-3.5 w-3.5 text-teal-400" /> Pixel Art Recipe → IDE Agent
-          <span className="ml-auto normal-case tracking-normal text-zinc-500">draw, review, refine</span>
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-zinc-300 [&::-webkit-details-marker]:hidden">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <ClipboardList className="h-3.5 w-3.5 shrink-0 text-teal-400" />
+            <span className="truncate">Pixel Art Recipe → IDE Agent</span>
+          </span>
+          <span className="shrink-0 whitespace-nowrap text-right normal-case tracking-normal text-zinc-500">draw · refine</span>
         </summary>
         <p className="mb-2 font-mono text-[9px] leading-tight text-zinc-500">
           Choose a recipe, customize it, then send a staged drawing contract to your paired IDE agent.
@@ -1388,11 +1391,12 @@ export function SecondBrain() {
       {/* ------------------------------------------------ 4. Continuous Learning & IDE Agent Memory */}
       <details className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
         <summary className="flex cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">
-          <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-300">
-            <Activity className="h-3.5 w-3.5 text-amber-400" /> Learned Preferences & IDE Context
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-300">
+            <Activity className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="truncate">Learned Preferences &amp; IDE Context</span>
           </span>
-          <span className="font-mono text-[9px] text-zinc-500">
-            {memory.feedbackHistory.length} feedback signal{memory.feedbackHistory.length === 1 ? '' : 's'}
+          <span className="shrink-0 whitespace-nowrap text-right font-mono text-[9px] text-zinc-500">
+            {memory.feedbackHistory.length} signal{memory.feedbackHistory.length === 1 ? '' : 's'}
           </span>
         </summary>
 

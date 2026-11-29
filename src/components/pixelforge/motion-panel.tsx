@@ -550,7 +550,7 @@ export function MotionPanel() {
 
         {/* tag form */}
         <div className="space-y-2.5 rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-2.5">
-          <div className="grid min-w-0 grid-cols-1 gap-2 @min-[340px]:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-2 gap-2">
             <div className="min-w-0">
               <Label className="text-[11px] font-medium text-zinc-400">Part name</Label>
               <Select value={draftName} onValueChange={setDraftName}>
@@ -592,7 +592,7 @@ export function MotionPanel() {
               </div>
             </div>
           </div>
-          <div className="grid min-w-0 grid-cols-1 gap-2 @min-[340px]:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-2 gap-2">
             <div className="min-w-0">
               <Label className="text-[11px] font-medium text-zinc-400">Width</Label>
               <Input

@@ -76,6 +76,7 @@ export function StepperInput({
       </button>
       <input
         type="text"
+        size={3}
         inputMode="numeric"
         pattern="[0-9]*"
         autoComplete="off"
@@ -97,7 +98,7 @@ export function StepperInput({
         onFocus={() => setDraft('')}
         disabled={disabled}
         aria-label={ariaLabel}
-        className={`min-w-0 flex-1 bg-transparent ${h} ${text} px-1.5 text-center font-mono text-zinc-100 caret-teal-400 outline-none placeholder:text-zinc-400`}
+        className={`w-9 min-w-0 flex-1 bg-transparent ${h} ${text} px-1 text-center font-mono text-zinc-100 caret-teal-400 outline-none placeholder:text-zinc-400`}
       />
       <button
         type="button"

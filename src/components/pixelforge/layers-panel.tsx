@@ -770,7 +770,7 @@ export function LayersPanel() {
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span>
+                  <span className="inline-flex">
                     <Button
                       variant="ghost"
                       size="icon"

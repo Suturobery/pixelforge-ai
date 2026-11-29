@@ -334,7 +334,9 @@ function Scrubber({ clip, activeIndex }: { clip: Clip; activeIndex: number }) {
       </div>
       <div className="mt-0.5 flex justify-between font-mono text-[9px] text-zinc-400">
         <span>
-          {hoverMs != null ? `scrub ${formatMs(hoverMs)}` : `${clip.frames.length} frames`}
+          {hoverMs != null
+            ? `scrub ${formatMs(hoverMs)}`
+            : `${clip.frames.length} ${clip.frames.length === 1 ? 'frame' : 'frames'}`}
         </span>
         <span>{formatMs(clip.frames.reduce((s, _, i) => s + frameMs(clip, i), 0))} cycle</span>
       </div>
@@ -1077,7 +1079,7 @@ export function Timeline() {
               <TooltipContent>Bake ping-pong into explicit forward frames (for forward-only engines)</TooltipContent>
             </Tooltip>
             <OnionPopover />
-            <label className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-400">
+            <label className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-zinc-400">
               FPS
               <StepperInput
                 size="sm"
@@ -1086,6 +1088,7 @@ export function Timeline() {
                 min={1}
                 max={60}
                 ariaLabel="Frames per second"
+                className="w-[84px]"
               />
             </label>
             <Tooltip>
