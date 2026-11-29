@@ -20,7 +20,7 @@ Use the AI IDE subscriptions you already pay for (**Cursor, Claude Code, Codex, 
 ![PixelForge AI — Starter Templates & 1-Click Sprite Skins](docs/images/pixelforge-showcase.png)
 
 <p>
-  <img alt="PixelForge AI — Live Animations: 32x32 Bow + Arcane VFX, Hero Idle + Aura, and Built-in pixelfx Procedural VFX" src="docs/images/live-animations.gif">
+  <img alt="PixelForge AI — Live Animations: 32x32 Bow + Arcane VFX, Slime Bounce + Rune VFX, and Built-in pixelfx Portal VFX" src="docs/images/live-animations.gif">
 </p>
 
 </div>
