@@ -17,11 +17,13 @@ Use the AI IDE subscriptions you already pay for (**Cursor, Claude Code, Codex, 
   <a href="https://m8ven.ai/mcp/suturobery-pixelforge-ai-syctfv?s=readme"><img alt="M8ven Score" src="https://m8ven.ai/badge/mcp/suturobery-pixelforge-ai-syctfv?v=aa91b1ca710fd9a1b624c422db5a85ca"></a>
 </p>
 
-![PixelForge AI — Starter Templates & 1-Click Sprite Skins](docs/images/pixelforge-showcase.png)
+![PixelForge AI — Full Dark Studio Workspace (Canvas, Timeline, Layers, Live Preview & Built-In pixelfx VFX)](docs/images/studio-workspace.png)
 
 <p>
   <img alt="PixelForge AI — Live Animations: 32x32 Bow + Arcane VFX, Slime Bounce + Rune VFX, and Built-in pixelfx Portal VFX" src="docs/images/live-animations.gif">
 </p>
+
+![PixelForge AI — Starter Templates & 1-Click Sprite Skins](docs/images/pixelforge-showcase.png)
 
 </div>
 
@@ -99,10 +101,16 @@ Worried about AI IDE token budgets or tool-count limits? PixelForge AI includes 
 ### Pixel Art, Animation, Tilesets & VFX Studio
 
 ![Animation Timeline & 244 Built-In Procedural pixelfx VFX](docs/images/vfx-animation-gallery.png)
+
+![Tileset 2-Layer Level Mockup Theater, Non-Destructive Live FX & Pixel-Perfect Vectors](docs/images/tileset-level-mockup.png)
+
 - **Pixel-Perfect Editable Vectors (`N`) & Live FX:** Draw crisp, zero-anti-aliasing lines, quadratic/cubic Bézier curves, rects, ellipses, and polygons with live draggable handles + 1-click Bake. Stack **Non-Destructive Live FX** (1px Solid or hue-shifted **Sel-Out** outlines, drop shadows, and OKLab skin/color remaps) across every frame.
 - **Tileset Stamp Picker & 2-Layer Level Mockup Theater:** `8`–`64` px tiles, live brush sync, Rotate/Flip, 2-layer rooms (**Ground** + **Overlay/Props**), 40-step room undo, hover ghost preview, animated multi-frame tiles, Bake to Clip, and PNG export.
 - **Motion Composer & 244 Procedural VFX:** 10 deterministic body-part presets (`idle`, `walk`, `run`, `attack`, `jump`, `spin`, `duck`, `hurt`, `swim`, `death`) and seeded `pixelfx` VFX (`fire`, `lightning`, `explosion`, `portal`, `smoke`, and more).
 - **Beginner-Friendly Head Starts:** 8 hand-crafted 16-bit **Starter Sprite Templates**, **1-Click Sprite Skins** (`Fire`, `Ice`, `Poison`, `Shadow`, `Royal Gold`, `Cyber`, `Retro GB`, `Stone`), **Automatic Hue Shifter**, 2,000+ curated palettes, **Second Brain** prompt interpreter & instant actions, **Hero Style Anchor**, and **Clips Contact Sheet** theater.
+
+![Offline Multi-Format Reference Cleanup & 1-Click Speedpaint Timelapse Theater](docs/images/timelapse-reference.png)
+
 - **Reference & Offline Image Cleanup:** Import **PNG, JPG/JPEG, WebP, GIF, BMP, or AVIF** as an approved style reference or external concept sprite — PixelForge detects the pixel grid, removes backgrounds, maps to your OKLab project palette, and fits cleanly to **any** canvas size completely offline. Plus a floating **Reference Overlay** over the canvas with opacity, mirror, drag/resize, and live palette quantization.
 - **Aseprite Import & Game Engine Export:** Drag-and-drop `.ase` / `.aseprite` files with layers, timings, tags, and palettes preserved. Export PNG frames, Sprite Sheets, **Master Atlas**, lossless **GIF**, **Speedpaint Timelapse (`GIF`/`WebM`)**, **Aseprite JSON** (Unity / Phaser / PixiJS), and **Godot 4 `SpriteFrames` (`.tres`)**.
 
