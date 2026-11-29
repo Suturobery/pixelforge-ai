@@ -64,6 +64,7 @@ const bridge: PixelForgeBridge = {
   updates: {
     status: () => ipcRenderer.invoke('pf:app-update-status'),
     check: () => ipcRenderer.invoke('pf:app-update-check'),
+    download: () => ipcRenderer.invoke('pf:app-update-download'),
     install: () => ipcRenderer.invoke('pf:app-update-install'),
     onStatus: (listener) => {
       const wrapped = (_event: unknown, payload: unknown): void => listener(payload as Parameters<typeof listener>[0]);

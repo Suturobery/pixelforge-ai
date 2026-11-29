@@ -151,10 +151,11 @@ interface PixelForgeBridge {
       panels?: PfSettingsView['panels'];
     }): Promise<PfSettingsView>;
   };
-  /** Packaging milestone: guarded software updates (no-op without a feed). */
+  /** Packaging milestone: guarded software updates (manual download, no-op without a feed). */
   updates: {
     status(): Promise<PfUpdateStatus>;
     check(): Promise<PfUpdateStatus>;
+    download(): Promise<PfUpdateStatus>;
     install(): Promise<{ ok: boolean }>;
     onStatus(listener: (status: PfUpdateStatus) => void): () => void;
   };
@@ -184,6 +185,9 @@ interface PfUpdateStatus {
   info?: string;
   version?: string;
   progress?: number;
+  releaseNotes?: string;
+  releaseDate?: string;
+  releaseUrl?: string;
 }
 
 interface Window {

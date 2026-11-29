@@ -229,10 +229,11 @@ export interface PixelForgeBridge {
     /** Validated preference patch; returns the updated view. */
     update(patch: BridgeSettingsUpdate): Promise<BridgeSettingsView>;
   };
-  /** Packaging milestone: guarded software updates (no-op without a feed). */
+  /** Packaging milestone: guarded software updates (manual download, no-op without a feed). */
   updates: {
     status(): Promise<UpdateStatusView>;
     check(): Promise<UpdateStatusView>;
+    download(): Promise<UpdateStatusView>;
     install(): Promise<{ ok: boolean }>;
     onStatus(listener: (status: UpdateStatusView) => void): () => void;
   };
@@ -270,4 +271,7 @@ export interface UpdateStatusView {
   info?: string;
   version?: string;
   progress?: number;
+  releaseNotes?: string;
+  releaseDate?: string;
+  releaseUrl?: string;
 }

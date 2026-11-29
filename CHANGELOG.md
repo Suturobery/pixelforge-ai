@@ -4,6 +4,14 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.4] — 2026-11-30
+- **Manual-Download Software Updates (No Auto-Download on Startup):**
+  - Disabled `autoDownload` and `autoInstallOnAppQuit` in the Electron updater (`apps/desktop/src/update/service.ts`). Opening the app now performs a lightweight read-only check and never downloads installers in the background without user consent.
+  - Added a pulsing **Download Update icon button** in the top header whenever a new release is available, downloading, or ready to install, paired with synced pills in the **Footer** and **Settings → General → Software updates**.
+  - Added a dedicated **"What's New / Update Available" Dialog** (`update-dialog.tsx`) showing current → new version, release date, safely formatted **update description / release notes** (with automatic GitHub Releases fallback), an explicit **Download Update** button, live progress bar, **Restart & Install** (with unsaved-changes confirmation), and direct **View on GitHub** link.
+- **Direct GitHub Star Icon in Header:**
+  - Added a crisp **GitHub icon button** right in the top bar (works in both Desktop and Web) linking directly to `https://github.com/Suturobery/pixelforge-ai` so users can easily star the project.
+
 ## [0.9.3] — 2026-11-30
 - **Studio UX, Layout & Responsive Polish (19 components):**
   - **Zero Top-Center HUD Collisions:** Unified `AiLiveStatusPill`, `ToolOptionsBar`, and the empty-frame hint into a single responsive top-center stack so they never overlap each other or slide under `PalettePanel`. Replaced dead container queries with `hidden lg:inline`, enlarged Live AI action controls & Wipe Slider close button (`24×24`), and guarded `BEFORE`/`AFTER` badges on tiny zoomed-out canvases.

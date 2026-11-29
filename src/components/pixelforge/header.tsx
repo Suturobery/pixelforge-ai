@@ -23,6 +23,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import {
+  ArrowDownToLine,
   FilePlus2,
   FolderOpen,
   Save,
@@ -31,6 +32,7 @@ import {
   Redo2,
   Download,
   Loader2,
+  Rocket,
   Settings,
   Clock,
   Film,
@@ -39,6 +41,13 @@ import { NewProjectDialog, OpenProjectDialog, ResizeCanvasDialog } from './proje
 import { ExportDialog } from './export-dialog'
 import { TimelapseDialog } from './timelapse-dialog'
 import { SettingsDialog } from './settings-dialog'
+import { UpdateDialog } from './update-dialog'
+import {
+  GITHUB_REPO_URL,
+  hasPendingUpdate,
+  setUpdateDialogOpen,
+  useAppUpdates,
+} from '@/lib/pixelforge/updates'
 import {
   ensureTimelapseRecorderAttached,
   getTimelapseSnapshot,
@@ -176,6 +185,19 @@ function getDesktopChromeServerSnapshot(): 'none' | 'win' | 'mac' {
   return 'none'
 }
 
+function GitHubMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden
+      className={className}
+    >
+      <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.53.1.72-.23.72-.51 0-.25-.01-.92-.01-1.8-2.92.63-3.54-1.41-3.54-1.41-.48-1.21-1.16-1.54-1.16-1.54-.95-.65.07-.64.07-.64 1.05.07 1.6 1.08 1.6 1.08.93 1.6 2.45 1.14 3.05.87.09-.68.36-1.14.66-1.4-2.33-.26-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.27-.47-1.34.1-2.78 0 0 .88-.28 2.89 1.08a10.1 10.1 0 0 1 2.63-.35c.89 0 1.79.12 2.63.35 2.01-1.36 2.89-1.08 2.89-1.08.57 1.44.21 2.51.1 2.78.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.32.71.96.71 1.94 0 1.4-.01 2.53-.01 2.87 0 .28.19.61.73.51A10.51 10.51 0 0 0 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z" />
+    </svg>
+  )
+}
+
 export function Header() {
   const name = useEditor((s) => s.project.name)
   const setName = useEditor((s) => s.setName)
@@ -191,6 +213,8 @@ export function Header() {
   const [exportOpen, setExportOpen] = useState(false)
   const [timelapseOpen, setTimelapseOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const { status: updateStatus } = useAppUpdates()
+  const showUpdateButton = hasPendingUpdate(updateStatus)
   const timelapse = useSyncExternalStore(subscribeTimelapse, getTimelapseSnapshot, getTimelapseSnapshot)
   useEffect(() => {
     ensureTimelapseRecorderAttached()
@@ -286,6 +310,64 @@ export function Header() {
             />
             <span className="hidden md:inline">{dirty ? 'unsaved changes' : 'saved'}</span>
           </span>
+          {showUpdateButton && updateStatus && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="relative h-7 w-7 shrink-0 border border-teal-500/35 bg-teal-500/10 text-teal-300 hover:bg-teal-500/20 hover:text-teal-200"
+                  onClick={() => setUpdateDialogOpen(true)}
+                  aria-label={
+                    updateStatus.state === 'downloaded'
+                      ? `Update ${updateStatus.version ? `v${updateStatus.version} ` : ''}ready to install`
+                      : updateStatus.state === 'downloading'
+                        ? `Downloading update ${updateStatus.progress ?? 0}%`
+                        : `New update ${updateStatus.version ? `v${updateStatus.version} ` : ''}available`
+                  }
+                >
+                  {updateStatus.state === 'downloading' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : updateStatus.state === 'downloaded' ? (
+                    <Rocket className="h-3.5 w-3.5" />
+                  ) : (
+                    <ArrowDownToLine className="h-3.5 w-3.5" />
+                  )}
+                  <span
+                    aria-hidden
+                    className={`absolute -right-0.5 -top-0.5 flex h-2 w-2 items-center justify-center rounded-full ${
+                      updateStatus.state === 'downloaded' ? 'bg-emerald-400' : 'bg-teal-400'
+                    }`}
+                  >
+                    {updateStatus.state === 'available' && (
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-teal-400 opacity-75" />
+                    )}
+                  </span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {updateStatus.state === 'downloaded'
+                  ? `Update ${updateStatus.version ? `v${updateStatus.version} ` : ''}ready — click to restart & install`
+                  : updateStatus.state === 'downloading'
+                    ? `Downloading ${updateStatus.version ? `v${updateStatus.version} ` : ''}(${updateStatus.progress ?? 0}%) — click for details`
+                    : `New update ${updateStatus.version ? `v${updateStatus.version} ` : ''}available — click to view details & download`}
+              </TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Star PixelForge AI on GitHub"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800/80 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-teal-500"
+              >
+                <GitHubMark className="h-4 w-4" />
+              </a>
+            </TooltipTrigger>
+            <TooltipContent>Star PixelForge AI on GitHub</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -337,6 +419,7 @@ export function Header() {
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} />
       <TimelapseDialog open={timelapseOpen} onOpenChange={setTimelapseOpen} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <UpdateDialog />
     </TooltipProvider>
   )
 }
