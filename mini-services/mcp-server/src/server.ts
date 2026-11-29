@@ -283,6 +283,7 @@ export class McpHost {
           title: def.title,
           description: def.description,
           inputSchema: def.inputSchema,
+          annotations: def.annotations,
         },
         async (args: Record<string, unknown>, ctx) => {
           const started = Date.now();

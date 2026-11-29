@@ -13,23 +13,53 @@
  * received from the server are printed to stderr for observability.
  */
 
-const URL_ = process.env.PF_MCP_URL ?? 'http://127.0.0.1:3030/mcp';
-const TOKEN = process.env.PF_MCP_TOKEN;
-
-// the proxy exists to reach the loopback editor server — refuse anything else
-// so a tampered PF_MCP_URL cannot turn this into an SSRF launchpad
-{
-  const u = new URL(URL_);
-  const loopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]' || u.hostname === '::1';
-  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !loopback) {
-    console.error(`[pf-mcp-proxy] PF_MCP_URL must be a loopback http(s) URL, got: ${URL_}`);
-    process.exit(2);
+/**
+ * Parse and strictly constrain the local MCP endpoint to loopback `127.0.0.1`
+ * on an explicit numeric port and `/mcp` path. Reconstructing the URL from a
+ * hardcoded loopback host ensures `PF_MCP_TOKEN` can never be sent to any
+ * non-loopback or third-party host even if `PF_MCP_URL` is misconfigured.
+ */
+export function resolveLoopbackMcpEndpoint(rawUrl?: string): string {
+  const candidate = rawUrl?.trim() || 'http://127.0.0.1:3030/mcp';
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error(`[pf-mcp-proxy] Invalid PF_MCP_URL: ${candidate}`);
   }
+  const isLoopback =
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === 'localhost' ||
+    parsed.hostname === '[::1]' ||
+    parsed.hostname === '::1';
+  if (parsed.protocol !== 'http:' || !isLoopback) {
+    throw new Error(`[pf-mcp-proxy] PF_MCP_URL must use http:// on loopback (127.0.0.1/localhost), got: ${candidate}`);
+  }
+  const port = parsed.port ? Number(parsed.port) : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`[pf-mcp-proxy] Invalid port in PF_MCP_URL: ${candidate}`);
+  }
+  if (parsed.pathname !== '/mcp') {
+    throw new Error(`[pf-mcp-proxy] PF_MCP_URL path must be /mcp, got: ${parsed.pathname}`);
+  }
+  return `http://127.0.0.1:${port}/mcp`;
 }
 
-if (!TOKEN) {
-  console.error('[pf-mcp-proxy] PF_MCP_TOKEN is required (the paired client token)');
-  process.exit(2);
+let SAFE_ENDPOINT = 'http://127.0.0.1:3030/mcp';
+const TOKEN = process.env.PF_MCP_TOKEN;
+
+if (import.meta.main) {
+  try {
+    SAFE_ENDPOINT = resolveLoopbackMcpEndpoint(process.env.PF_MCP_URL);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(2);
+  }
+
+  if (!TOKEN) {
+    console.error('[pf-mcp-proxy] PF_MCP_TOKEN is required (the paired client token)');
+    process.exit(2);
+  }
 }
 
 let sessionId: string | null = null;
@@ -42,7 +72,7 @@ async function post(body: string): Promise<Response> {
     authorization: `Bearer ${TOKEN}`,
   };
   if (sessionId) headers['mcp-session-id'] = sessionId;
-  const res = await fetch(URL_, { method: 'POST', headers, body });
+  const res = await fetch(SAFE_ENDPOINT, { method: 'POST', headers, body, redirect: 'error' });
   const sid = res.headers.get('mcp-session-id');
   if (sid) sessionId = sid;
   return res;
@@ -133,24 +163,26 @@ async function handleLine(line: string): Promise<void> {
   }
 }
 
-const decoder = new TextDecoder();
-let pending = '';
-process.stdin.on('data', (chunk: Uint8Array) => {
-  pending += decoder.decode(chunk, { stream: true });
-  let idx: number;
-  while ((idx = pending.indexOf('\n')) >= 0) {
-    const line = pending.slice(0, idx);
-    pending = pending.slice(idx + 1);
-    void handleLine(line);
-  }
-});
-process.stdin.on('end', () => {
-  if (pending.trim()) void handleLine(pending);
-});
-process.stdin.on('error', (err) => {
-  console.error('[pf-mcp-proxy] stdin error:', err);
-  process.exit(1);
-});
+if (import.meta.main) {
+  const decoder = new TextDecoder();
+  let pending = '';
+  process.stdin.on('data', (chunk: Uint8Array) => {
+    pending += decoder.decode(chunk, { stream: true });
+    let idx: number;
+    while ((idx = pending.indexOf('\n')) >= 0) {
+      const line = pending.slice(0, idx);
+      pending = pending.slice(idx + 1);
+      void handleLine(line);
+    }
+  });
+  process.stdin.on('end', () => {
+    if (pending.trim()) void handleLine(pending);
+  });
+  process.stdin.on('error', (err) => {
+    console.error('[pf-mcp-proxy] stdin error:', err);
+    process.exit(1);
+  });
 
-process.on('SIGINT', () => process.exit(0));
-process.on('SIGTERM', () => process.exit(0));
+  process.on('SIGINT', () => process.exit(0));
+  process.on('SIGTERM', () => process.exit(0));
+}

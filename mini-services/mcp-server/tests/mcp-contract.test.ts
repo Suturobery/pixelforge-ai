@@ -1291,4 +1291,73 @@ describe('v0.8.0 Full Studio Co-Pilot tools (tier gating, vision blocks, relay)'
       await client.close();
     }
   });
+
+  test('all 111 MCP tools declare explicit 4-hint boolean annotations and match catalog coverage', async () => {
+    const expectedAllTools = [
+      'get_project_state', 'list_projects', 'get_clip', 'get_frame_png', 'get_palette',
+      'validate_style', 'analyze_pixel_craft', 'validate_asset_set', 'list_templates', 'generate_template',
+      'pin_style_anchor', 'list_vfx', 'generate_vfx', 'preview_animation', 'subscribe_events',
+      'get_operation_log', 'get_quota', 'create_project', 'open_project', 'add_frame',
+      'rename_project', 'duplicate_frame', 'reorder_frames', 'reverse_clip', 'bake_pingpong',
+      'delete_frame', 'set_frame_duration', 'restore_from_trash', 'purge_trash', 'resize_canvas',
+      'export_sheet', 'export_atlas', 'export_gif', 'set_pixels', 'fill_rect',
+      'draw_line', 'draw_ellipse', 'draw_polygon', 'set_vectors', 'bake_vectors',
+      'flood_fill', 'replace_color', 'flip_frame', 'rotate_frame', 'shift_frame',
+      'center_content', 'remap_palette', 'create_skin_variants', 'auto_trim', 'add_clip',
+      'set_clip_props', 'delete_clip', 'set_clip_tags', 'add_layer', 'duplicate_layer',
+      'delete_layer', 'set_layer_props', 'set_layer_linked', 'reorder_layers', 'merge_down',
+      'add_palette_color', 'set_palette', 'remove_palette_color', 'generate_hue_ramp', 'get_contact_sheet',
+      'stamp_tiles', 'brain_interpret_prompt', 'brain_get_tasks', 'brain_get_task', 'brain_get_status',
+      'brain_get_capabilities', 'brain_claim_task', 'brain_complete_task', 'brain_fail_task', 'brain_update_task_progress',
+      'brain_cancel_task', 'apply_library_palette', 'set_style_profile', 'import_image_as_layer', 'import_frame_strip',
+      'beautify_layer', 'harvest_palette', 'macro_save', 'macro_list', 'macro_run',
+      'macro_delete', 'batch', 'suggest_motion_preset', 'set_parts', 'apply_motion_preset',
+      'undo', 'redo', 'pair_client', 'get_knowledge', 'study_reference',
+      'save_project', 'export_godot_tres', 'import_and_normalize_image', 'import_aseprite', 'create_snapshot',
+      'list_snapshots', 'restore_snapshot', 'get_layer_png', 'get_region_png', 'clear_rect',
+      'copy_region', 'scale_sprite', 'select_studio_context', 'set_studio_view', 'compose_level_room',
+      'compare_frames_png',
+    ] as const;
+
+    const client = await pairedClient('L2', 'annotations-audit');
+    try {
+      const { tools } = await client.listTools();
+      const byName = new Map(tools.map((t) => [t.name, t]));
+      expect(tools.length).toBe(expectedAllTools.length);
+
+      for (const name of expectedAllTools) {
+        const tool = byName.get(name);
+        expect(tool, `missing tool ${name}`).toBeTruthy();
+        const ann = tool?.annotations;
+        expect(ann, `missing annotations on ${name}`).toBeTruthy();
+        expect(typeof ann?.readOnlyHint, `${name}.readOnlyHint`).toBe('boolean');
+        expect(typeof ann?.destructiveHint, `${name}.destructiveHint`).toBe('boolean');
+        expect(typeof ann?.idempotentHint, `${name}.idempotentHint`).toBe('boolean');
+        expect(ann?.openWorldHint, `${name}.openWorldHint must be false (local-only)`).toBe(false);
+        if (ann?.readOnlyHint) {
+          expect(ann.destructiveHint, `${name} cannot be both readOnly and destructive`).toBe(false);
+        }
+      }
+
+      // Spot-check key semantic categories
+      expect(byName.get('get_project_state')?.annotations?.readOnlyHint).toBe(true);
+      expect(byName.get('export_godot_tres')?.annotations?.readOnlyHint).toBe(true);
+      expect(byName.get('delete_frame')?.annotations?.destructiveHint).toBe(true);
+      expect(byName.get('purge_trash')?.annotations?.destructiveHint).toBe(true);
+      expect(byName.get('restore_snapshot')?.annotations?.destructiveHint).toBe(true);
+      expect(byName.get('set_pixels')?.annotations?.destructiveHint).toBe(false);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test('stdio-proxy strictly locks PF_MCP_URL to loopback http://127.0.0.1:<port>/mcp', async () => {
+    const { resolveLoopbackMcpEndpoint } = await import('../src/stdio-proxy');
+    expect(resolveLoopbackMcpEndpoint(undefined)).toBe('http://127.0.0.1:3030/mcp');
+    expect(resolveLoopbackMcpEndpoint('http://localhost:4123/mcp')).toBe('http://127.0.0.1:4123/mcp');
+    expect(resolveLoopbackMcpEndpoint('http://127.0.0.1:3030/mcp')).toBe('http://127.0.0.1:3030/mcp');
+    expect(() => resolveLoopbackMcpEndpoint('https://evil.example/mcp')).toThrow(/loopback/);
+    expect(() => resolveLoopbackMcpEndpoint('http://192.168.1.5:3030/mcp')).toThrow(/loopback/);
+    expect(() => resolveLoopbackMcpEndpoint('http://127.0.0.1:3030/other')).toThrow(/\/mcp/);
+  });
 });

@@ -75,6 +75,13 @@ const styleProfileSchema = z.object({
   }).strict().optional(),
 }).strict();
 
+export interface ToolAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
+
 export interface ToolDef {
   name: string;
   title: string;
@@ -84,6 +91,7 @@ export interface ToolDef {
   relay: boolean;
   /** Task 11 §5.2: spends provider money — requires a human approval click. */
   paid?: boolean;
+  annotations: ToolAnnotations;
   inputSchema: Record<string, z.ZodType>;
 }
 
@@ -98,6 +106,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'feed every other tool.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -107,6 +116,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'List projects persisted by the app (id, name, size, timestamps). Use open_project to switch to one of them.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -117,6 +127,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'duration override and which layers have pixels on it, plus tags and loop settings.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: { ...clipRef },
   },
   {
@@ -127,6 +138,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Supports nearest-neighbor scale 0.25/0.5/1/2/4/8 (use scale=8 with showGrid=true to visually inspect pixel craft, proportions, and alignment).',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -146,6 +158,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Read the project palette (ordered hex colors) and the palette-enforcement setting.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -158,6 +171,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'or vision-model critique. Run this BEFORE presenting work for review.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -175,6 +189,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'plus a 0–100 craft score and bounding-box coverage metrics. Run alongside get_frame_png(scale=8, showGrid=true) to refine artwork.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -186,6 +201,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Check each clip representative frame for project-palette colors. Pass actor clip ids to compare their height, ground line, and outline with the pinned Hero Style Anchor. Advisory: props and VFX should not be treated as actors.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       actorClipIds: z.array(z.string().min(1).max(120)).max(64).optional().describe('Clip ids for characters and enemies; omitted clips receive palette checks only.'),
     },
@@ -199,6 +215,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'to the project palette, and character/creature bases include Motion body-part definitions. Free (L0).',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -210,6 +227,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'tagged parts count, and automatic craftGate score. Free (L1).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       template: z
         .enum([
@@ -242,6 +260,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'connected AI IDE matches exact proportions and style across the whole asset pack. Pass clear:true to unpin. Undoable (L1).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -259,6 +278,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Free — no cost, no document access.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       category: z.string().min(1).max(40).optional().describe('Filter by category prefix, e.g. "fire".'),
     },
@@ -273,6 +293,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'looping effects, one undo transaction. Always prefer this over drawing manual sparkles/auras on sprites.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       effect: z.string().min(1).max(80).describe('Effect id from list_vfx, e.g. "arcane/rune-circle" or "fire/campfire".'),
       target: z.enum(['new_clip', 'current_clip']).optional().describe("'new_clip' creates a standalone clip (default); 'current_clip' overlays VFX layers directly onto the active/specified sprite clip."),
@@ -302,6 +323,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       '(loop mode, per-frame durations, cycle length). Frames are capped by maxFrames to bound the response.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       maxFrames: z.number().int().min(1).max(64).optional().describe('Maximum frames to render. Default 32.'),
@@ -321,6 +343,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'document changes instead of blind re-polling.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -331,6 +354,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'the result code and duration. Newest first.',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       limit: z.number().int().min(1).max(200).optional().describe('Maximum entries. Default 20.'),
     },
@@ -343,6 +367,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Call it before long batch jobs and pace yourself instead of hitting rate_limited.',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
     // ---------------------------------------------------------- L1 safe writes
@@ -354,6 +379,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'while the current project has unsaved changes — ask the user to save (Ctrl+S) first; work is never discarded.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(120).describe('Project name.'),
       width: z.number().int().min(16).max(256).describe('Canvas width in pixels (16–256).'),
@@ -372,6 +398,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'while the current project has unsaved changes — the user saves manually; nothing is discarded.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       projectId: z.string().min(1).describe('Project row id from list_projects.'),
       ...staleGuard,
@@ -385,6 +412,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'pixels of the frame at afterIndex (the previous frame when omitted).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       afterIndex: z.number().int().min(-1).max(4095).optional().describe('Insert after this frame index. Default: append at the end.'),
@@ -398,6 +426,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Change the active project name. This changes document metadata only and is fully undoable.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(120).describe('New project name.'),
       ...staleGuard,
@@ -409,6 +438,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Insert an exact copy of a frame right after it (undoable, trash-free).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       frameIndex: z.number().int().min(0).max(4095).optional().describe('Frame to duplicate. Default: the active frame.'),
@@ -421,6 +451,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Move a frame from index `from` to index `to` within a clip.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       from: z.number().int().min(0).max(4095).describe('Current frame index.'),
@@ -434,6 +465,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Invert the frame order of a clip (preserving layers, linked cels, and per-frame durations) in one undoable transaction.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...staleGuard,
@@ -447,6 +479,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'for forward-only game engines. One undoable transaction.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...staleGuard,
@@ -460,6 +493,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'restore_from_trash; undo also works). A clip always keeps at least one frame.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       frameIndex: z.number().int().min(0).max(4095).optional().describe('Frame to delete. Default: the active frame.'),
@@ -472,6 +506,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Set one frame duration in milliseconds. Use 0 to inherit the clip FPS. Fully undoable.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -485,6 +520,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Restore a previously deleted frame/layer/clip from the project trash (see trash entries in get_project_state).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       entryId: z.string().min(1).describe('Trash entry id.'),
       ...staleGuard,
@@ -499,6 +535,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'transaction until the user closes history.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       entryId: z.string().min(1).optional().describe('Purge only this entry. Default: empty the whole trash.'),
       ...staleGuard,
@@ -513,6 +550,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'bounds are cropped away. One undoable step.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       width: z.number().int().min(16).max(256).describe('New canvas width in pixels.'),
       height: z.number().int().min(16).max(256).describe('New canvas height in pixels.'),
@@ -529,6 +567,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'plus optional Aseprite-compatible JSON metadata (for Unity, Phaser, PixiJS, and Godot).',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       padding: z.number().int().min(0).max(64).optional().describe('Outer margin around the sheet, px. Default 0.'),
@@ -547,6 +586,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Supports nearest-neighbor scale 1/2/4/8.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       columns: z.number().int().min(0).max(64).optional().describe('0 (default) = one horizontal row per clip; >0 wraps long clips at N columns.'),
       padding: z.number().int().min(0).max(64).optional().describe('Outer margin around the atlas, px. Default 0.'),
@@ -564,6 +604,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Per-frame durations come from the clip; loops infinitely.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       scale: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional().describe('Nearest-neighbor upscale. Default 1 (native).'),
@@ -579,6 +620,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'the top-level color is the fallback. Coordinates outside the canvas are rejected per-pixel.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -598,6 +640,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Draw a filled (default) or outlined rectangle between two corner points, in one undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -615,6 +658,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Draw a crisp Bresenham pixel line between two points, in one undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -633,6 +677,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Draw a filled (default) or outlined pixel-art ellipse/circle inside a bounding box, in one undoable step. Prefer this over fill_rect for heads, shields, potions, curves, and organic silhouettes.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -652,6 +697,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Draw a filled (default) or outlined polygon from 2–64 vertices, in one undoable step. Ideal for capes, tapered swords, triangular silhouettes, roofs, and dynamic limbs.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -675,6 +721,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'on a cel. Renders crisp zero-AA pixels before Live FX modifiers so shapes remain flexible and animatable per frame.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -706,6 +753,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Rasterize all non-destructive vector shapes on the target cel into permanent crisp pixels in one undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -719,6 +767,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Scanline flood-fill a contiguous region starting at (x, y) with color, in one undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -737,6 +786,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Replace every pixel of one color on the target cel with another color (exact match on RGBA). Undoable.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -752,6 +802,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Mirror the target cel horizontally or vertically (optionally within a rect). Undoable.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -769,6 +820,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Rotate the target cel 90° clockwise or counter-clockwise (optionally within a square rect). Undoable.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -786,6 +838,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Move the target cel content by dx/dy pixels (wraps nothing: vacated pixels become transparent). Undoable.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -802,6 +855,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Compute the opaque bounding box of the target layer (or all visible unlocked layers on the frame when allLayers:true) and shift artwork cleanly to the exact canvas center in one undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -819,6 +873,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'mode "nearest" quantizes to the closest OKLab palette colors. Omit palette to remap onto the active project palette.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -838,6 +893,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'in one undoable transaction without modifying the original clip. Ready for batch spritesheet / Master Atlas export.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       presets: z
@@ -868,6 +924,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Crop excess transparent borders around the combined opaque bounding box across all clips and frames, with optional uniform padding (0–16px, clamped to 16–256px). One undoable step.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       padding: z.number().int().min(0).max(16).optional().describe('Transparent border padding in pixels around the tight bounding box. Default 1.'),
       ...staleGuard,
@@ -879,6 +936,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Create a new animation clip with 1..64 empty frames and its own layer stack.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(60).describe('Clip name (must be unique).'),
       fps: z.number().int().min(1).max(60).optional().describe('Clip fps. Default 8.'),
@@ -892,6 +950,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Rename a clip or change its playback: fps (1–60), loop on/off, loop mode (forward/reverse/pingpong).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       name: z.string().trim().min(1).max(120).optional(),
@@ -907,6 +966,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Remove a clip. TRASH-BACKED (restore_from_trash / undo recover it). A project keeps at least one clip.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...staleGuard,
@@ -918,6 +978,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Replace the named frame ranges for a clip (for example idle, walk, attack). Frame indexes are zero-based and inclusive.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       tags: z.array(z.object({
@@ -934,6 +995,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Append an empty layer to the top of a clip\'s stack.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       name: z.string().trim().min(1).max(120).optional().describe('Layer name. Default: "layer N".'),
@@ -946,6 +1008,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Copy a layer (including all its cels) and insert the copy directly above it.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...layerRef,
@@ -958,6 +1021,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Remove a layer and its cels. TRASH-BACKED (restore_from_trash / undo recover it). A clip keeps at least one layer.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...layerRef,
@@ -972,6 +1036,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       '(outline/sel-out, drop shadow, color/skin remap) that render live across every frame without flattening raw pixels.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...layerRef,
@@ -1020,6 +1085,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Link a layer so all frames share one cel, or unlink it into independent cels. Fully undoable.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...layerRef,
@@ -1033,6 +1099,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Move a layer one position up (towards top) or down (towards bottom) in the stack.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...layerRef,
@@ -1046,6 +1113,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Composite a layer onto the one below it and remove the top layer. Undoable (snapshot history).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...layerRef,
@@ -1058,6 +1126,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Append a hex color to the project palette (no-op when already present).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       hex: hexColor.describe('Color to add.'),
       ...staleGuard,
@@ -1069,6 +1138,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Replace the whole project palette in one undoable step (1–256 colors).',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       colors: z.array(hexColor).min(1).max(256).describe('The new palette, bottom → top order.'),
       ...staleGuard,
@@ -1080,6 +1150,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Remove one existing color from the project palette. It does not recolor pixels; use replace_color first when needed.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       hex: hexColor.describe('Existing palette color to remove.'),
       ...staleGuard,
@@ -1093,6 +1164,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'with cool-shifted shadows and warm-shifted highlights. Optionally merges new swatches into the project palette in one undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       baseColor: hexColor.describe('Base #rrggbb color to build the shading ramp around.'),
       steps: z.number().int().min(3).max(9).optional().describe('Number of ramp swatches (3–9, default 5).'),
@@ -1113,6 +1185,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'with shared ground-line baseline, trimmed sprite bounds, height/ground metrics, and palette compliance checks so you can visually compare proportions and colors across the whole asset set.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       scale: z.number().int().min(1).max(8).optional().describe('Nearest-neighbor pixel scale per clip (1–8, default auto).'),
       columns: z.number().int().min(1).max(8).optional().describe('Grid columns (1–8, default auto up to 4).'),
@@ -1129,6 +1202,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       '(with 0/90/180/270 rotation and H/V flip) onto the target clip/frame/layer grid in one atomic undoable transaction.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1162,6 +1236,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Returns the typo-corrected prompt, fully enhanced pixel-art/animation prompt, detected intent, target clip/layer ids, and recommended tool sequence.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       prompt: z.string().min(1).max(2000).describe('Raw user or agent prompt to interpret, correct, and enhance.'),
     },
@@ -1175,6 +1250,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'brain_complete_task / brain_fail_task. Free (L0).',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -1183,6 +1259,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Read the full record of a single task board item (status, progress, claim owner, result). Free (L0).',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       id: z.string().min(1).max(80).describe('Task id from brain_get_tasks.'),
     },
@@ -1195,6 +1272,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'The reasoning provider itself resolves editor-side per call (keys never leave the editor/vault). Free (L0).',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -1205,6 +1283,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'plus board counts. Plans must only reference capabilities listed here. Free (L0).',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
       {
@@ -1213,6 +1292,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Claim a pending board task for THIS agent. Only pending tasks can be claimed; the claim is exclusive.',
     tier: 'L1',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       id: z.string().min(1).max(80).describe('Task id from brain_get_tasks.'),
     },
@@ -1223,6 +1303,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Mark a task you claimed as DONE with a short result summary. Run validate_style first — a failed validation belongs in brain_fail_task.',
     tier: 'L1',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       id: z.string().min(1).max(80),
       result: z.string().min(1).max(2000).describe('What was done, validated.'),
@@ -1234,6 +1315,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Mark a claimed task FAILED with the reason (validation failed, blocked, ambiguous). The planner or the artist will re-plan.',
     tier: 'L1',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       id: z.string().min(1).max(80),
       reason: z.string().min(1).max(2000),
@@ -1247,6 +1329,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Call periodically on long work so the lease does not expire and the task is not requeued.',
     tier: 'L1',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       id: z.string().min(1).max(80).describe('Task id from brain_get_tasks.'),
       progress: z.string().min(1).max(200).describe('Short bounded progress note, e.g. "outline pass 2/3".'),
@@ -1260,6 +1343,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Cancelled work is removed from your responsibility; the artist can re-queue it.',
     tier: 'L1',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       id: z.string().min(1).max(80).describe('Task id you claimed.'),
     },
@@ -1274,6 +1358,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'One call replaces search → copy → set_palette.',
     tier: 'L2',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       id: z.string().min(1).max(80).describe('Library palette id from the palette_library knowledge topic.'),
     },
@@ -1287,6 +1372,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'This is an undoable project change. It does not expose credentials or bypass the paid-generation approval gate.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       profile: styleProfileSchema.describe('Complete project Style Lock profile.'),
       ...staleGuard,
@@ -1301,6 +1387,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'replaces existing layers.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1318,6 +1405,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       '(canvasWidth × columns) × (canvasHeight × rows). Max 64 frames.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(120).describe('Name for the new clip.'),
       columns: z.number().int().min(1).max(32).describe('Sheet columns (frames per row).'),
@@ -1336,6 +1424,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'clunky outer L-corner outline doubles (cleanDoubles=true). One undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1355,6 +1444,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Extract the best colors from any base64 PNG via median cut (dark → light). Apply with set_palette.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       pngBase64: z.string().min(8).max(2_800_000).describe('Base64-encoded PNG (raw base64 or a data URL).'),
       maxColors: z.number().int().min(2).max(32).optional().describe('How many colors. Default 16.'),
@@ -1367,6 +1457,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Save a named sequence of tool calls (1–50 steps) for replay. Stored per browser.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(60).describe('Macro name.'),
       steps: z.array(z.object({ tool: z.string().min(1), args: z.record(z.string(), z.unknown()).optional() })).min(1).max(50).describe('Ordered tool calls.'),
@@ -1379,6 +1470,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'List saved macros.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: { ...staleGuard },
   },
   {
@@ -1387,6 +1479,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Replay a saved macro step-by-step. NOTE: steps run under the caller identity without per-step tier re-checks — only run macros you trust.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(60).describe('Macro name.'),
       stopOnError: z.boolean().optional().describe('Default true — stop at the first failed step.'),
@@ -1399,6 +1492,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Delete a saved macro.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(60).describe('Macro name.'),
       ...staleGuard,
@@ -1414,6 +1508,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'NOTE: steps execute under the caller identity without per-step tier re-checks — only batch steps you trust.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       steps: z
         .array(z.object({ tool: z.string().min(1), args: z.record(z.string(), z.unknown()).optional() }))
@@ -1433,6 +1528,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Pure deterministic keyword helper — no model call, no cost, no document access (v3.1 §5.3 helper, L0).',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       prompt: z.string().min(1).max(500).describe('What the animation should do, e.g. "make the hero attack with a sword".'),
     },
@@ -1447,6 +1543,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'whole parts array in ONE undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       parts: z
         .array(
@@ -1485,6 +1582,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'in the report (C27). Returns the apply report, QA issues and a frame-1 preview PNG. $0 — no AI involved.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       preset: z.enum(['idle', 'walk', 'run', 'attack', 'jump', 'spin', 'duck', 'hurt', 'swim', 'death']).describe('Motion preset id.'),
       sourceClipId: z.string().min(1).optional().describe('Clip providing parts + anchor frame (default: active clip).'),
@@ -1507,6 +1605,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Undo the most recent document change (manual or agent-made — one shared history).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -1515,6 +1614,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'Redo the most recently undone change.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {},
   },
 
@@ -1528,6 +1628,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'STORE the returned token safely — it is shown once and grants your tier until revoked.',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       name: z.string().trim().min(1).max(60).describe('Display name for this client (shown to the user).'),
     },
@@ -1544,6 +1645,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'no editor needed. Consult it BEFORE drawing.',
     tier: 'L0',
     relay: false,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       topic: z
         .enum(['methodology', 'patterns', 'palettes', 'animation', 'techniques', 'cleanup', 'sharp_edges', 'validations', 'export', 'lpc', 'shade', 'rig', 'tileset', 'concept', 'fix', 'palette_library', 'learned', 'agent', 'vfx', 'grids', 'characters'])
@@ -1561,6 +1663,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'enters the canvas.',
     tier: 'L1',
     relay: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       pngBase64: z.string().min(8).max(2_800_000).describe('Base64 PNG (raw or data URL) of the reference sprite, 1–512 px per side.'),
       styleName: z.string().trim().min(1).max(60).optional().describe('Short style name, e.g. "chibi-jrpg".'),
@@ -1575,6 +1678,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'no file yet, the app shows the native Save As dialog — the human picks the destination. Returns the saved path.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
 
@@ -1588,6 +1692,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'so IDE agents can write both files straight into a Godot 4 project.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       scope: z.enum(['clip', 'atlas']).optional().describe('"clip" = one clip sheet (default); "atlas" = all clips in one Master Atlas.'),
       ...clipRef,
@@ -1608,6 +1713,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'OKLab palette locking — then place the clean result onto a new layer in one undoable transaction.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1633,6 +1739,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'refuses with dirty_project while unsaved edits exist.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       asepriteBase64: z.string().min(16).max(6_000_000).describe('Base64-encoded .ase or .aseprite file bytes.'),
       name: z.string().trim().min(1).max(120).optional().describe('Optional project name override.'),
@@ -1647,6 +1754,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Use list_snapshots and restore_snapshot to roll back anytime.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       label: z.string().trim().min(1).max(64).optional().describe('Short label for this checkpoint (e.g. "before-boss-redesign").'),
     },
@@ -1657,6 +1765,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     description: 'List saved rollback checkpoint snapshots for the active project (newest first).',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {},
   },
   {
@@ -1667,6 +1776,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'Requires confirm:true; replaces the active document cleanly.',
     tier: 'L2',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       at: z.string().trim().min(1).max(64).describe('Exact `at` timestamp from list_snapshots.'),
       confirm: z.literal(true).describe('Required: confirms restoring this snapshot over the current state.'),
@@ -1680,6 +1790,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'plus visualCheck — lets vision agents inspect a single layer without occlusion from other layers.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1699,6 +1810,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       '(eyes, faces, hands, weapons).',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1723,6 +1835,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'target layer/frame in one undoable step.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1745,6 +1858,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'heads, weapons, or props across animation frames.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1776,6 +1890,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'in one undoable step (crisp pixel scaling, zero interpolation blur).',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1798,6 +1913,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'set or clear the marquee selection, focus a right-dock panel tab, or open/close the Clips Contact Sheet.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       ...clipRef,
       ...frameRef,
@@ -1820,6 +1936,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       '3×3 tiled wrap, mirror X/Y guides, grayscale value check, zoom, pan, and tile snap/size.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       playing: z.boolean().optional().describe('Start or stop live animation playback.'),
       onionSkin: z.boolean().optional().describe('Toggle onion-skin ghost frames.'),
@@ -1844,6 +1961,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'frame into a brand-new clip.',
     tier: 'L1',
     relay: true,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       sourceClipId: z.string().min(1).optional().describe('Tileset clip id (defaults to active clip).'),
       sourceClipName: z.string().min(1).max(60).optional().describe('Tileset clip name.'),
@@ -1882,6 +2000,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       'agents immediately spot proportion drift or jitter.',
     tier: 'L0',
     relay: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       leftClipId: z.string().min(1).optional().describe('Left clip id (default: active clip).'),
       leftClipName: z.string().min(1).max(60).optional().describe('Left clip name.'),
