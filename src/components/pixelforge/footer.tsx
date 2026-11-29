@@ -13,7 +13,7 @@ import type { ToolId } from '@/lib/pixelforge/types'
 
 // Browser fallback. Electron replaces this with app.getVersion(), so the
 // installed app always identifies its actual packaged version.
-const RELEASE_VERSION = '0.7.2'
+const RELEASE_VERSION = '0.9.2'
 
 interface UpdateState {
   state: 'no-feed' | 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
@@ -133,7 +133,6 @@ export function Footer() {
       <span className="min-w-0 truncate">
         clip: {clip.name} · frame {frameIndex + 1}/{clip.frames.length} · {clip.fps}fps
       </span>
-      <span aria-hidden className="shrink-0 text-zinc-700">|</span>
       <span className="ml-auto shrink-0">
         {dirty ? '● unsaved' : savedAt ? `✓ saved ${new Date(savedAt).toLocaleTimeString()}` : '· new project'}
       </span>

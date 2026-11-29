@@ -29,6 +29,26 @@ Use the AI IDE subscriptions you already pay for (**Cursor, Claude Code, Codex, 
 
 ---
 
+## Inside the Desktop App
+
+Real screenshots captured directly from the PixelForge AI `v0.9.2` Desktop Studio (click any image for full resolution):
+
+| Desktop 1-Click IDE Setup & Token-Saver | VFX Studio (244 Built-In `pixelfx`) |
+| :---: | :---: |
+| ![Settings — AI Connection, Token-Saver & 1-Click IDE Setup](docs/images/app-ai-settings.png) | ![VFX Studio — 244 Procedural pixelfx Effects & Back+Front Layers](docs/images/app-vfx-studio.png) |
+| **Speedpaint Timelapse Theater (`GIF` & `WebM`)** | **Game Engine Export (`Godot 4 .tres`, `Master Atlas`, `Aseprite JSON`)** |
+| ![Speedpaint Timelapse Export Theater](docs/images/app-timelapse-dialog.png) | ![Export Assets — Sprite Sheet, Master Atlas, GIF & Godot 4 .tres](docs/images/app-export-dialog.png) |
+
+<details>
+<summary><strong>🧱 Click to view Tileset Stamp Picker & 2-Layer Level Mockup UI screenshot</strong></summary>
+<br />
+
+![Tileset Picker & 2-Layer Level Mockup Room UI](docs/images/app-tiles-studio.png)
+
+</details>
+
+---
+
 ## Download
 
 Get the latest desktop installer for **Windows** (`.exe`), **macOS** (`arm64.dmg` / `.zip`), or **Linux** (`.AppImage`) from **[GitHub Releases](https://github.com/Suturobery/pixelforge-ai/releases/latest)**.
