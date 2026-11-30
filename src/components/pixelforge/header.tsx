@@ -133,13 +133,13 @@ function RecentProjects() {
         size="sm"
         aria-label="Recent projects"
         title="Recent projects"
-        className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5"
+        className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 2xl:px-2.5"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="menu"
       >
-        <Clock className="h-3.5 w-3.5 xl:mr-1.5" />
-        <span className="hidden xl:inline">Recents</span>
+        <Clock className="h-3.5 w-3.5 2xl:mr-1.5" />
+        <span className="hidden 2xl:inline">Recents</span>
       </Button>
       {open &&
         createPortal(
@@ -229,12 +229,15 @@ export function Header() {
     <TooltipProvider delayDuration={200}>
       <header
         className={`relative z-40 flex h-12 shrink-0 items-center gap-1 overflow-hidden border-b border-zinc-800/80 bg-zinc-950/90 px-2 backdrop-blur-xl sm:gap-1.5 sm:px-3 ${
-          desktopChrome === 'win'
-            ? 'pf-titlebar-drag pr-[144px]'
-            : desktopChrome === 'mac'
-              ? 'pf-titlebar-drag pl-[78px]'
-              : ''
+          desktopChrome !== 'none' ? 'pf-titlebar-drag' : ''
         }`}
+        style={
+          desktopChrome === 'win'
+            ? { paddingRight: 148 }
+            : desktopChrome === 'mac'
+              ? { paddingLeft: 78 }
+              : undefined
+        }
       >
         {/* logo — Glow Grid mark (matches build/icon.svg): 2×2 tiles, teal glow column */}
         <div className="flex shrink-0 items-center gap-2" aria-label="PixelForge AI">
@@ -261,25 +264,25 @@ export function Header() {
         <Input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="hidden h-7 w-28 min-w-0 shrink border-zinc-800 bg-zinc-900 text-xs lg:block xl:w-44"
+          className="hidden h-7 w-24 min-w-0 shrink border-zinc-800 bg-zinc-900 text-xs lg:block xl:w-36 2xl:w-44"
           aria-label="Project name"
         />
 
         <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 lg:block" />
 
-        <Button variant="ghost" size="sm" aria-label="New project" title="New project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => setNewOpen(true)}>
-          <FilePlus2 className="h-3.5 w-3.5 xl:mr-1.5" /><span className="hidden xl:inline">New</span>
+        <Button variant="ghost" size="sm" aria-label="New project" title="New project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 2xl:px-2.5" onClick={() => setNewOpen(true)}>
+          <FilePlus2 className="h-3.5 w-3.5 2xl:mr-1.5" /><span className="hidden 2xl:inline">New</span>
         </Button>
-        <Button variant="ghost" size="sm" aria-label="Open project" title="Open project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => setOpenOpen(true)}>
-          <FolderOpen className="h-3.5 w-3.5 xl:mr-1.5" /><span className="hidden xl:inline">Open</span>
+        <Button variant="ghost" size="sm" aria-label="Open project" title="Open project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 2xl:px-2.5" onClick={() => setOpenOpen(true)}>
+          <FolderOpen className="h-3.5 w-3.5 2xl:mr-1.5" /><span className="hidden 2xl:inline">Open</span>
         </Button>
         <RecentProjects />
-        <Button variant="ghost" size="sm" aria-label="Save project" title="Save project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => save()} disabled={saving}>
-          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin xl:mr-1.5" /> : <Save className="h-3.5 w-3.5 xl:mr-1.5" />}
-          <span className="hidden xl:inline">Save</span>
+        <Button variant="ghost" size="sm" aria-label="Save project" title="Save project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 2xl:px-2.5" onClick={() => save()} disabled={saving}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin 2xl:mr-1.5" /> : <Save className="h-3.5 w-3.5 2xl:mr-1.5" />}
+          <span className="hidden 2xl:inline">Save</span>
         </Button>
-        <Button variant="ghost" size="sm" aria-label="Resize canvas" title="Resize canvas" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 xl:px-2.5" onClick={() => setResizeOpen(true)}>
-          <Scaling className="h-3.5 w-3.5 xl:mr-1.5" /><span className="hidden xl:inline">Resize</span>
+        <Button variant="ghost" size="sm" aria-label="Resize canvas" title="Resize canvas" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 2xl:px-2.5" onClick={() => setResizeOpen(true)}>
+          <Scaling className="h-3.5 w-3.5 2xl:mr-1.5" /><span className="hidden 2xl:inline">Resize</span>
         </Button>
 
         <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 sm:block" />
@@ -308,7 +311,7 @@ export function Header() {
               className={`inline-block h-1.5 w-1.5 rounded-full ${dirty ? 'bg-amber-400' : 'bg-emerald-500'}`}
               aria-hidden
             />
-            <span className="hidden md:inline">{dirty ? 'unsaved changes' : 'saved'}</span>
+            <span className="hidden xl:inline">{dirty ? 'unsaved changes' : 'saved'}</span>
           </span>
           {showUpdateButton && updateStatus && (
             <Tooltip>
@@ -392,7 +395,7 @@ export function Header() {
                 onClick={() => setTimelapseOpen(true)}
               >
                 <Film className="h-3.5 w-3.5 text-teal-400" />
-                <span className="hidden lg:inline">Timelapse</span>
+                <span className="hidden xl:inline">Timelapse</span>
                 {timelapse.frames.length > 1 && (
                   <span className="rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9px] text-teal-300">
                     {timelapse.frames.length}

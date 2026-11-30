@@ -4,6 +4,20 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.5] — 2026-11-30
+- **Working Canvas & Startup Settings End-to-End:**
+  - Wired **Default clip FPS** into `NewProjectDialog` (with an editable Clip FPS picker) and fresh studio startup so new projects and untouched starter canvases always honor your Canvas defaults (`defaultSize`, `defaultClipFps`, `defaultPaletteId`).
+  - Wired **Show grid on load** and **Onion skin on load** (`showGridDefault`, `onionSkinDefault`) on studio startup and `newProject`.
+  - Added a 1-click **Apply now** action in **Settings → Canvas** to apply your chosen size, clip FPS, and palette immediately to the active canvas (undoable via `Ctrl+Z`).
+- **Desktop Header & Windows Titlebar Overlay Fix:**
+  - Fixed Tailwind `sm:px-3` overriding the Windows titlebar padding (`pr-[144px]`), which previously clipped `Timelapse` and `Export` behind the native `— □ ×` window buttons. Applied OS titlebar insets cleanly via inline style and refined header responsive breakpoints so **GitHub, Settings, Timelapse, and Export** stay fully visible on Windows and macOS.
+- **Top HUD Clearance (`ToolOptionsBar` vs `Palette` & `Ref`):**
+  - Added horizontal corner clearance (`md:left-[194px] md:right-[104px]`) to the top-center HUD stack, hid redundant Magic Wand hint text when a selection is active, and compacted selection/cel transform buttons (`h-6 w-6`) so the toolbar never covers `PalettePanel` or `Ref`.
+- **`View` Button Right-Side Placement & Clamping:**
+  - Anchored both the collapsed **`View`** pill and expanded View toolbar cleanly to the bottom-right (`bottom-3 right-3`), clear of `Ref` (`top-3 right-3`).
+  - Fixed missing `hidden` dependencies and added synchronous clamping when expanding `View` so the toolbar never overflows or hides off the right edge.
+  - Preserved fractional `pillPos` coordinates in the Desktop `settings.json` schema (`apps/desktop/src/settings/schema.ts`) instead of rounding them to `1` (which pushed right-side pills off-screen) and added render-time clamping in `FloatPill`.
+
 ## [0.9.4] — 2026-11-30
 - **Manual-Download Software Updates (No Auto-Download on Startup):**
   - Disabled `autoDownload` and `autoInstallOnAppQuit` in the Electron updater (`apps/desktop/src/update/service.ts`). Opening the app now performs a lightweight read-only check and never downloads installers in the background without user consent.

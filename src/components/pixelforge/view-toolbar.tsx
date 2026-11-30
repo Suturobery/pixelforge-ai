@@ -5,7 +5,7 @@
 
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useEditor, MIN_ZOOM, MAX_ZOOM } from '@/lib/pixelforge/store'
 import { useAppSettings } from '@/lib/pixelforge/settings'
 import { savePanelRaw, onPanelsHydrated } from '@/lib/pixelforge/panel-storage'
@@ -101,11 +101,12 @@ export function ViewToolbar({
     savePanelRaw(STORE_KEY, { pos, hidden, pillPos })
   }, [pos, hidden, pillPos])
 
-  // keep the pill inside the stage when the container resizes — and because
-  // its home is the TOP-RIGHT corner, keep its distance from the RIGHT edge
-  // constant as the window width changes (the user expectation: a toolbar
-  // parked at the right edge stays at the right edge after a resize)
+  // keep the toolbar inside the stage when the container resizes OR when
+  // un-hiding from the collapsed "View" pill — and keep its distance from
+  // the RIGHT edge constant as the window width changes so a right-parked
+  // toolbar never overflows off the right edge.
   useEffect(() => {
+    if (hidden) return
     const parent = rootRef.current?.offsetParent as HTMLElement | null
     if (!parent) return
     let lastW: number | null = null
@@ -133,7 +134,7 @@ export function ViewToolbar({
     })
     ro.observe(parent)
     return () => ro.disconnect()
-  }, [])
+  }, [hidden])
 
   const clamp = useCallback((x: number, y: number): Pos => {
     const el = rootRef.current
@@ -144,23 +145,27 @@ export function ViewToolbar({
     return { x: Math.min(Math.max(MARGIN, x), maxX), y: Math.min(Math.max(MARGIN, y), maxY) }
   }, [])
 
-  // re-clamp on every position change — covers a position saved on a big
-  // desktop screen being restored on a phone (the ResizeObserver above only
-  // fires on parent resizes, not on hydration). Deferred to rAF so the
-  // state update never cascades synchronously inside the effect.
-  useEffect(() => {
-    if (!pos) return
+  // re-clamp synchronously whenever the toolbar becomes visible or its saved
+  // position changes — guarantees clicking the collapsed "View" button never
+  // opens the expanded toolbar off the right edge of the stage.
+  useLayoutEffect(() => {
+    if (hidden || !pos) return
     const el = rootRef.current
     if (!el) return
-    const raf = requestAnimationFrame(() => {
-      setPos((cur) => {
-        if (!cur) return cur
-        const c = clamp(cur.x, cur.y)
-        return c.x !== cur.x || c.y !== cur.y ? c : cur
+    const c = clamp(pos.x, pos.y)
+    if (c.x !== pos.x || c.y !== pos.y) {
+      el.style.left = `${c.x}px`
+      el.style.top = `${c.y}px`
+      const raf = requestAnimationFrame(() => {
+        setPos((cur) => {
+          if (!cur) return cur
+          const next = clamp(cur.x, cur.y)
+          return next.x !== cur.x || next.y !== cur.y ? next : cur
+        })
       })
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [pos, clamp])
+      return () => cancelAnimationFrame(raf)
+    }
+  }, [hidden, pos, clamp])
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // buttons stay clickable — only the pill chrome drags
@@ -192,8 +197,8 @@ export function ViewToolbar({
 
   const anchorClass = pos ? '' : 'bottom-3 right-3'
 
-  // hidden state: a labeled restore pill in the same spot — draggable like the
-  // panels (a plain click restores; dragging just moves the pill)
+  // hidden state: a labeled restore pill in the bottom-right corner — matches
+  // the expanded toolbar's right-side home and stays clear of "Ref" (top-right)
   if (hidden) {
     return (
       <FloatPill
@@ -202,7 +207,7 @@ export function ViewToolbar({
         icon={<SlidersHorizontal className={`text-teal-400 ${floatBtnSize === 'lg' ? 'h-4 w-4' : 'h-3.5 w-3.5'}`} aria-hidden />}
         size={floatBtnSize}
         pos={pillPos}
-        defaultAnchorClass="top-3 right-3"
+        defaultAnchorClass="bottom-3 right-3"
         onActivate={() => setHidden(false)}
         onMoved={setPillPos}
         onReset={() => setPillPos(null)}
@@ -217,7 +222,7 @@ export function ViewToolbar({
       ref={rootRef}
       role="toolbar"
       aria-label="View controls — drag to move, click the eye to hide"
-      className={`absolute z-30 flex touch-none select-none items-center gap-0.5 rounded-lg border border-zinc-700/80 bg-zinc-900/90 p-1 shadow-lg backdrop-blur ${
+      className={`absolute z-30 flex max-w-[calc(100%-20px)] touch-none select-none items-center gap-0.5 rounded-lg border border-zinc-700/80 bg-zinc-900/90 p-1 shadow-lg backdrop-blur ${
         dragging ? 'cursor-grabbing shadow-xl' : 'cursor-grab'
       } ${anchorClass}`}
       style={pos ? { left: pos.x, top: pos.y } : undefined}

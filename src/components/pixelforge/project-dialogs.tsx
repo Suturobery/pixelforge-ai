@@ -41,6 +41,7 @@ import { confirmDialog } from '@/components/ui/confirm-dialog'
 import { Loader2, Trash2, FolderOpen, Upload, X } from 'lucide-react'
 
 const SIZE_PRESETS = [16, 24, 32, 48, 64, 96, 128]
+const FPS_PRESETS = [4, 6, 8, 12, 24]
 
 export function NewProjectDialog({
   open,
@@ -55,14 +56,17 @@ export function NewProjectDialog({
   // preselects fall back to the saved settings; user choices override them
   // until the dialog closes again (no effect needed → lint-safe)
   const [sizeOverride, setSizeOverride] = useState<string | null>(null)
+  const [fpsOverride, setFpsOverride] = useState<string | null>(null)
   const [paletteOverride, setPaletteOverride] = useState<string | null>(null)
   const [custom, setCustom] = useState<{ w: number; h: number } | null>(null)
   const [name, setName] = useState('untitled')
   const size = sizeOverride ?? String(settings.defaultSize)
   const customW = custom?.w ?? settings.defaultSize
   const customH = custom?.h ?? settings.defaultSize
+  const fpsStr = fpsOverride ?? String(settings.defaultClipFps)
   const paletteId = paletteOverride ?? settings.defaultPaletteId
   const setSize = setSizeOverride
+  const setFpsStr = setFpsOverride
   const setPaletteId = setPaletteOverride
 
   const create = async () => {
@@ -79,21 +83,24 @@ export function NewProjectDialog({
       return
     const w = size === 'custom' ? customW : parseInt(size, 10)
     const h = size === 'custom' ? customH : parseInt(size, 10)
+    const fps = Math.max(1, Math.min(60, parseInt(fpsStr, 10) || settings.defaultClipFps))
     const palette = PALETTES.find((p) => p.id === paletteId)?.colors
     const project = createProject({
       name: name.trim() || 'untitled',
       width: Math.max(16, Math.min(256, w)),
       height: Math.max(16, Math.min(256, h)),
       palette,
+      fps,
     })
     useEditor.getState().newProject(project)
     onOpenChange(false)
     setSizeOverride(null)
+    setFpsOverride(null)
     setPaletteOverride(null)
     setCustom(null)
     toast({
       title: 'New project created',
-      description: `${project.width}×${project.height} · clip "idle"`,
+      description: `${project.width}×${project.height} · ${fps} fps · clip "idle"`,
     })
   }
 
@@ -135,6 +142,23 @@ export function NewProjectDialog({
                 <StepperInput value={customH} onChange={(h) => setCustom({ w: customW, h })} min={16} max={256} ariaLabel="Height" className="flex-1 justify-between" />
               </div>
             )}
+          </div>
+          <div className="space-y-1">
+            <Label className="font-mono text-xs text-zinc-400">Clip FPS</Label>
+            <Select value={fpsStr} onValueChange={setFpsStr}>
+              <SelectTrigger className="h-8 border-zinc-800 bg-zinc-900 font-mono text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Array.from(new Set([...FPS_PRESETS, settings.defaultClipFps]))
+                  .sort((a, b) => a - b)
+                  .map((n) => (
+                    <SelectItem key={n} value={String(n)} className="font-mono text-xs">
+                      {n} fps
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1">
             <Label className="font-mono text-xs text-zinc-400">Palette</Label>

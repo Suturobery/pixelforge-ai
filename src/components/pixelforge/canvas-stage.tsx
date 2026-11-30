@@ -1937,8 +1937,8 @@ export function CanvasStage() {
       <MemoViewToolbar onZoomBy={zoomBy} onFit={fitView} />
 
       {/* top-center HUD stack — AI Live pill, contextual tool options, and empty-frame hint
-          stack vertically in one flex column so they never overlap each other */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex flex-col items-center gap-1.5">
+          stack vertically in one flex column with corner clearance for Palette (left) and Ref (right) */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex flex-col items-center gap-1.5 md:left-[194px] md:right-[104px]">
         <AiLiveStatusPill />
         <MemoToolOptionsBar />
         {frameEmpty && !playing && (

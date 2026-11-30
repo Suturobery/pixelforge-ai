@@ -50,7 +50,7 @@ function OptButton({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7 text-zinc-300 hover:text-zinc-100 disabled:opacity-40"
+          className="h-6 w-6 text-zinc-300 hover:text-zinc-100 disabled:opacity-40"
           onClick={onClick}
           disabled={disabled}
           aria-label={label}
@@ -172,7 +172,7 @@ export function ToolOptionsBar() {
       <div
         role="toolbar"
         aria-label="Tool options"
-        className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950/92 px-2 py-1 shadow-xl backdrop-blur"
+        className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-0.5 rounded-lg border border-zinc-800 bg-zinc-950/92 px-1.5 py-1 shadow-xl backdrop-blur"
       >
         {tool === 'shade' && (
           <>
@@ -230,17 +230,19 @@ export function ToolOptionsBar() {
               role="switch"
               aria-checked={wandDiagonal}
               onClick={() => setWandDiagonal(!wandDiagonal)}
-              className={`rounded-md px-2 py-1 font-mono text-[10px] transition-colors ${
+              className={`rounded-md px-2 py-0.5 font-mono text-[10px] transition-colors ${
                 wandDiagonal
                   ? 'bg-teal-500/15 text-teal-300 ring-1 ring-teal-500/40'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              {wandDiagonal ? '8-way (diagonal)' : '4-way'}
+              {wandDiagonal ? '8-way' : '4-way'}
             </button>
-            <span className="hidden px-1 font-mono text-[10px] text-zinc-400 lg:inline">
-              Click color island to select · Shift+click adds to selection
-            </span>
+            {!selection && (
+              <span className="hidden px-1 font-mono text-[10px] text-zinc-400 lg:inline">
+                Click color island · Shift+click adds
+              </span>
+            )}
           </>
         )}
 

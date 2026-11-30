@@ -8,8 +8,9 @@
 
 import { useEffect, useState } from 'react'
 import { useAppSettings } from '@/lib/pixelforge/settings'
-import { useEditor } from '@/lib/pixelforge/store'
+import { useEditor, getActiveClip } from '@/lib/pixelforge/store'
 import { PALETTES } from '@/lib/pixelforge/palettes'
+import { useToast } from '@/hooks/use-toast'
 import { McpConnections } from '@/components/pixelforge/mcp-settings'
 import {
   Dialog,
@@ -83,7 +84,30 @@ export function SettingsDialog({
   const resetSettings = useAppSettings((st) => st.resetSettings)
   const autosave = useEditor((st) => st.autosave)
   const setAutosave = useEditor((st) => st.setAutosave)
+  const { toast } = useToast()
   const [appVersion, setAppVersion] = useState<string | null>(null)
+
+  const applyCanvasDefaultsNow = () => {
+    const ed = useEditor.getState()
+    const targetSize = Math.max(16, Math.min(256, s.defaultSize))
+    const targetFps = Math.max(1, Math.min(60, s.defaultClipFps))
+    const preset = PALETTES.find((p) => p.id === s.defaultPaletteId)
+    const activeClip = getActiveClip(ed)
+
+    if (ed.project.width !== targetSize || ed.project.height !== targetSize) {
+      ed.resizeCanvas(targetSize, targetSize)
+    }
+    if (activeClip && activeClip.fps !== targetFps) {
+      ed.setClipProp(activeClip.id, { fps: targetFps })
+    }
+    if (preset) {
+      ed.setPalette(preset.colors, preset.name)
+    }
+    toast({
+      title: 'Canvas defaults applied',
+      description: `${targetSize}×${targetSize} · ${targetFps} fps · ${preset?.name ?? 'current palette'} (Ctrl+Z to undo)`,
+    })
+  }
 
   useEffect(() => {
     if (!open || !isDesktop()) return
@@ -222,11 +246,9 @@ export function SettingsDialog({
             </Row>
           </TabsContent>
 
-          {/* ----------------------------------------------------- canvas */}
-          
           {/* ---------------------------------------------------- canvas */}
 <TabsContent value="canvas" className="pixelforge-scroll min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden pr-1 pt-3">
-            <Row label="Default canvas size" hint="Preselected in the New project dialog">
+            <Row label="Default canvas size" hint="Used for fresh sessions and preselected in New project">
               <Select
                 value={String(s.defaultSize)}
                 onValueChange={(v) => setSetting('defaultSize', parseInt(v, 10))}
@@ -243,7 +265,7 @@ export function SettingsDialog({
                 </SelectContent>
               </Select>
             </Row>
-            <Row label="Default clip FPS" hint="Playback speed for new clips">
+            <Row label="Default clip FPS" hint="Applied to new projects, new clips, and fresh sessions">
               <Select
                 value={String(s.defaultClipFps)}
                 onValueChange={(v) => setSetting('defaultClipFps', parseInt(v, 10))}
@@ -260,7 +282,7 @@ export function SettingsDialog({
                 </SelectContent>
               </Select>
             </Row>
-            <Row label="Default palette" hint="Preselected for new projects">
+            <Row label="Default palette" hint="Used for fresh sessions and preselected in New project">
               <Select
                 value={s.defaultPaletteId}
                 onValueChange={(v) => setSetting('defaultPaletteId', v)}
@@ -277,6 +299,24 @@ export function SettingsDialog({
                 </SelectContent>
               </Select>
             </Row>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
+              <div className="min-w-0">
+                <p className="font-mono text-xs text-zinc-200">Apply to current canvas</p>
+                <p className="font-mono text-[10px] leading-tight text-zinc-400">
+                  Update the open project right now to {s.defaultSize}×{s.defaultSize}, {s.defaultClipFps} fps, and{' '}
+                  {PALETTES.find((p) => p.id === s.defaultPaletteId)?.name ?? s.defaultPaletteId} (undoable)
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 shrink-0 border-teal-500/40 bg-teal-500/10 px-2.5 font-mono text-[10px] text-teal-200 hover:bg-teal-500/20"
+                onClick={applyCanvasDefaultsNow}
+              >
+                Apply now
+              </Button>
+            </div>
           </TabsContent>
 
           

@@ -61,8 +61,9 @@ export function FloatPill({
   const drag = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null)
   const suppressClick = useRef(false)
   const [dragging, setDragging] = useState(false)
-  // parent (stage) size — fractions convert through this
+  // parent (stage) size + pill box size — fractions convert & clamp through this
   const [parentSize, setParentSize] = useState<{ w: number; h: number } | null>(null)
+  const [selfSize, setSelfSize] = useState<{ w: number; h: number }>({ w: 88, h: 36 })
   // latest pos/callback mirrors (kept in effects — refs must not be written
   // during render) so the observers below don't need to re-subscribe
   const posRef = useRef(pos)
@@ -129,11 +130,15 @@ export function FloatPill({
 
   const s = PILL_SIZE[size]
 
-  // measure the parent (stage) so fractions render correctly
+  // measure the parent (stage) and pill box so fractions render & clamp accurately
   useLayoutEffect(() => {
     const measure = () => {
-      const parent = ref.current?.offsetParent as HTMLElement | null
+      const el = ref.current
+      const parent = el?.offsetParent as HTMLElement | null
       if (parent) setParentSize({ w: parent.clientWidth, h: parent.clientHeight })
+      if (el && el.offsetWidth > 0 && el.offsetHeight > 0) {
+        setSelfSize({ w: el.offsetWidth, h: el.offsetHeight })
+      }
     }
     measure()
     const parent = ref.current?.offsetParent as HTMLElement | null
@@ -143,7 +148,7 @@ export function FloatPill({
       ro.observe(parent)
     }
     return () => ro?.disconnect()
-  }, [])
+  }, [size])
 
   // self-heal + MIGRATE: clamp any stored position into the current stage.
   // Legacy absolute positions (>1) convert to fractions on first measurement,
@@ -170,8 +175,17 @@ export function FloatPill({
     return () => cancelAnimationFrame(raf)
   }, [pos, parentSize])
 
-  // rendered position: stored → absolute px (fractions scale with the stage)
-  const renderedAbs = pos && parentSize ? toAbs(pos, parentSize.w, parentSize.h) : null
+  // rendered position: stored → clamped absolute px (never overflows stage edges)
+  const renderedAbs = (() => {
+    if (!pos || !parentSize) return null
+    const raw = toAbs(pos, parentSize.w, parentSize.h)
+    const maxX = Math.max(8, parentSize.w - selfSize.w - 8)
+    const maxY = Math.max(8, parentSize.h - selfSize.h - 8)
+    return {
+      x: Math.min(Math.max(8, raw.x), maxX),
+      y: Math.min(Math.max(8, raw.y), maxY),
+    }
+  })()
 
   return (
     <button

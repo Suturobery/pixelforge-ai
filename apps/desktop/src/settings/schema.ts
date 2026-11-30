@@ -148,15 +148,18 @@ function pickEnum<T extends string>(v: unknown, allowed: readonly T[], fallback:
   return typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
 }
 
-function pickPoint(v: unknown): { x: number; y: number } | undefined {
+function pickPoint(v: unknown, allowFractions = false): { x: number; y: number } | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const r = v as Record<string, unknown>;
-  const x = typeof r['x'] === 'number' && Number.isFinite(r['x']) ? Math.round(r['x'] as number) : NaN;
-  const y = typeof r['y'] === 'number' && Number.isFinite(r['y']) ? Math.round(r['y'] as number) : NaN;
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
+  const rawX = typeof r['x'] === 'number' && Number.isFinite(r['x']) ? (r['x'] as number) : NaN;
+  const rawY = typeof r['y'] === 'number' && Number.isFinite(r['y']) ? (r['y'] as number) : NaN;
+  if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return undefined;
   // sane screen-space bounds (multi-monitor layouts can go somewhat negative)
-  if (x < -10000 || x > 20000 || y < -10000 || y > 20000) return undefined;
-  return { x, y };
+  if (rawX < -10000 || rawX > 20000 || rawY < -10000 || rawY > 20000) return undefined;
+  if (allowFractions && rawX >= 0 && rawX <= 1 && rawY >= 0 && rawY <= 1) {
+    return { x: Math.round(rawX * 10000) / 10000, y: Math.round(rawY * 10000) / 10000 };
+  }
+  return { x: Math.round(rawX), y: Math.round(rawY) };
 }
 
 function validateApp(raw: unknown): AppPreferences {
@@ -204,7 +207,7 @@ function validatePanels(raw: unknown): Record<string, PanelLayout> {
     const panel: PanelLayout = {};
     const pos = pickPoint(v['pos']);
     if (pos) panel.pos = pos;
-    const pillPos = pickPoint(v['pillPos']);
+    const pillPos = pickPoint(v['pillPos'], true);
     if (pillPos) panel.pillPos = pillPos;
     if (typeof v['open'] === 'boolean') panel.open = v['open'];
     if (typeof v['hidden'] === 'boolean') panel.hidden = v['hidden'];

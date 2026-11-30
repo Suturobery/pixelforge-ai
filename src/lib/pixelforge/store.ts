@@ -365,7 +365,7 @@ export interface EditorState {
   savingFile: boolean
 
   // --- document actions ---
-  newProject: (p: Project) => void
+  newProject: (p: Project, opts?: { dirty?: boolean }) => void
   loadProject: (p: Project, opts?: { projectId?: string | null; filePath?: string | null }) => void
   setName: (name: string) => void
   resizeCanvas: (w: number, h: number) => void
@@ -699,12 +699,13 @@ export const useEditor = create<EditorState>()((set, get) => ({
   filePath: null,
   savingFile: false,
 
-  newProject: (p) => {
+  newProject: (p, opts) => {
     if (!isUsableProject(p)) {
       toast({ title: 'Invalid project', description: 'The document has no usable clips, frames or layers.', variant: 'destructive' })
       return
     }
-    bus.setProject(p, { dirty: true })
+    const appSettings = useAppSettings.getState()
+    bus.setProject(p, { dirty: opts?.dirty ?? true })
     loadEpochCounter += 1
     set({
       projectId: null,
@@ -717,6 +718,8 @@ export const useEditor = create<EditorState>()((set, get) => ({
       zoom: 12,
       panX: 0,
       panY: 0,
+      showGrid: appSettings.showGridDefault,
+      onionSkin: appSettings.onionSkinDefault,
       selection: null,
       loadEpoch: loadEpochCounter,
     })

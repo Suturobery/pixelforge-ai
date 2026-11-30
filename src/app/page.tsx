@@ -29,6 +29,8 @@ import {
   startDesktopSettingsSync,
   useAppSettings,
 } from '@/lib/pixelforge/settings'
+import { createProject } from '@/lib/pixelforge/factory'
+import { PALETTES } from '@/lib/pixelforge/palettes'
 import { initMcpBridge } from '@/lib/pixelforge/mcp-bridge'
 import { restoreLastProject } from '@/lib/pixelforge/last-session'
 import { autosaveProjectFile } from '@/lib/pixelforge/project-files'
@@ -295,19 +297,65 @@ export default function Home() {
   // environment, and the bridge guards itself against double-init.
   useEffect(() => {
     initMcpBridge()
-    void hydrateDesktopSettings()
     return startDesktopSettingsSync()
   }, [])
 
-  // refresh = new in-memory document — reopen the last saved project so a
-  // reload continues where the artist left off (no-op when nothing saved yet)
+  // Hydrate desktop settings, apply startup view defaults (showGridDefault,
+  // onionSkinDefault), restore the last saved project, or initialize the fresh
+  // empty canvas with the user's Canvas defaults (size, clip FPS, palette).
   const { toast } = useToast()
   const [aseDragOver, setAseDragOver] = useState(false)
   useEffect(() => {
     if (!mounted) return
-    void restoreLastProject().then((name) => {
-      if (name) toast({ title: 'Last project restored', description: name })
-    })
+    let alive = true
+    void (async () => {
+      await hydrateDesktopSettings()
+      if (!alive) return
+      const s = useAppSettings.getState()
+      const ed = useEditor.getState()
+      ed.setShowGrid(s.showGridDefault)
+      ed.setOnionSkin(s.onionSkinDefault)
+
+      const restoredName = await restoreLastProject()
+      if (!alive) return
+      if (restoredName) {
+        toast({ title: 'Last project restored', description: restoredName })
+        return
+      }
+      // Fresh session (no saved project restored): apply Canvas defaults if
+      // the user has not edited the starter canvas yet.
+      const cur = useEditor.getState()
+      if (!cur.dirty && !cur.canUndo && !cur.savedAt && !cur.filePath && !cur.projectId) {
+        const targetSize = Math.max(16, Math.min(256, s.defaultSize))
+        const targetFps = Math.max(1, Math.min(60, s.defaultClipFps))
+        const targetPalette = PALETTES.find((p) => p.id === s.defaultPaletteId)?.colors
+        const activeClip = cur.project.clips[0]
+        const paletteMatches =
+          !targetPalette ||
+          (cur.project.palette.length === targetPalette.length &&
+            cur.project.palette.every((c, idx) => c.toLowerCase() === targetPalette[idx]?.toLowerCase()))
+        if (
+          cur.project.width !== targetSize ||
+          cur.project.height !== targetSize ||
+          (activeClip && activeClip.fps !== targetFps) ||
+          !paletteMatches
+        ) {
+          cur.newProject(
+            createProject({
+              name: 'untitled',
+              width: targetSize,
+              height: targetSize,
+              fps: targetFps,
+              palette: targetPalette,
+            }),
+            { dirty: false },
+          )
+        }
+      }
+    })()
+    return () => {
+      alive = false
+    }
   }, [mounted, toast])
 
   const handleStudioDrop = useCallback(

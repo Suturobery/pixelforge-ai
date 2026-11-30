@@ -232,12 +232,16 @@ describe('settings store — other sections', () => {
     expect(store2.getPublic().mcp.bridgeAutoConnect).toBe(true);
   });
 
-  test('panels replace + reload', () => {
+  test('panels replace + reload preserves pixel pos and fractional pillPos', () => {
     const { store, fs } = makeStore();
     store.load();
-    store.replacePanels({ 'palette-panel': { pos: { x: 10, y: 20 }, open: true } });
+    store.replacePanels({
+      'palette-panel': { pos: { x: 10, y: 20 }, open: true },
+      'pixelforge-viewbar-v1': { hidden: true, pillPos: { x: 0.875, y: 0.9125 } },
+    });
     const { store: store2 } = makeStore({ fs });
     store2.load();
     expect(store2.getPublic().panels['palette-panel']?.pos).toEqual({ x: 10, y: 20 });
+    expect(store2.getPublic().panels['pixelforge-viewbar-v1']?.pillPos).toEqual({ x: 0.875, y: 0.9125 });
   });
 });
