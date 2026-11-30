@@ -90,7 +90,7 @@ export function ToolRail() {
     <TooltipProvider delayDuration={200}>
       <aside
         aria-label="Tools"
-        className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-zinc-800/80 bg-zinc-950/50 py-1.5 backdrop-blur-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:gap-1 xl:py-2"
+        className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-zinc-800/80 bg-zinc-950/95 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:gap-1 xl:py-2"
       >
         {TOOLS.map((t) => (
           <Tooltip key={t.id}>

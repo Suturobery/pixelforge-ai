@@ -188,11 +188,12 @@ export function VfxPanel() {
     project.palette,
   ])
 
-  // Playback tick for the live VFX preview canvas
+  // Playback tick for the live VFX preview canvas (paused while window is hidden)
   useEffect(() => {
     if (rightTab !== 'vfx' || !playing || !sequence || sequence.combinedFrames.length <= 1) return
     const ms = Math.max(33, Math.round(1000 / Math.max(1, sequence.fps)))
     const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
       setFrameIdx((i) => (i + 1) % sequence.combinedFrames.length)
     }, ms)
     return () => clearInterval(t)

@@ -285,7 +285,10 @@ export function SecondBrain() {
 
   useEffect(() => {
     void pollBoard()
-    const timer = setInterval(() => void pollBoard(), 8000)
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void pollBoard()
+    }, 8000)
     return () => clearInterval(timer)
   }, [pollBoard])
 

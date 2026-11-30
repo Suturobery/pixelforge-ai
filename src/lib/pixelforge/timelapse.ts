@@ -41,6 +41,8 @@ export interface TimelapseExportOptions {
 }
 
 const MAX_KEYFRAMES = 180
+/** Hard RGBA memory cap (24 MB) so large 256×256 sessions stay lean in RAM. */
+const MAX_RGBA_BYTES = 24 * 1024 * 1024
 const MAX_EXPORT_DIM = 1024
 
 let recording = true
@@ -87,15 +89,22 @@ export function clearTimelapseFrames(): void {
   notify()
 }
 
-/** Smartly thin older middle frames when cap is reached while preserving start & latest 60 steps. */
+/** Smartly thin older middle frames when count or RAM budget cap is reached while preserving start & latest steps. */
 function thinKeyframesIfNeeded(): void {
-  if (keyframes.length <= MAX_KEYFRAMES) return
-  const head = keyframes[0]!
-  const tailKeep = 60
-  const middle = keyframes.slice(1, keyframes.length - tailKeep)
-  const tail = keyframes.slice(keyframes.length - tailKeep)
-  const thinnedMiddle = middle.filter((_, idx) => idx % 2 === 0)
-  keyframes = [head, ...thinnedMiddle, ...tail]
+  const totalBytes = () => keyframes.reduce((acc, f) => acc + f.rgba.byteLength, 0)
+  while (keyframes.length > 8 && (keyframes.length > MAX_KEYFRAMES || totalBytes() > MAX_RGBA_BYTES)) {
+    const head = keyframes[0]!
+    const tailKeep = Math.min(60, Math.floor(keyframes.length / 2))
+    const middle = keyframes.slice(1, keyframes.length - tailKeep)
+    const tail = keyframes.slice(keyframes.length - tailKeep)
+    if (middle.length <= 1) {
+      // Drop the second-oldest frame so start + newest frames remain intact
+      keyframes = [head, ...keyframes.slice(2)]
+    } else {
+      const thinnedMiddle = middle.filter((_, idx) => idx % 2 === 0)
+      keyframes = [head, ...thinnedMiddle, ...tail]
+    }
+  }
 }
 
 /** Capture one composited keyframe from the live project if it changed since the last recorded frame. */
@@ -135,7 +144,8 @@ export function captureTimelapseKeyframe(
     frameIndex,
     width: project.width,
     height: project.height,
-    rgba: new Uint8ClampedArray(rgba),
+    // composeFrameRgba already allocates a fresh Uint8ClampedArray per call
+    rgba,
     crc: hash,
     label,
     origin,
@@ -155,7 +165,8 @@ export function ensureTimelapseRecorderAttached(): void {
 
   bus.onChange((ev) => {
     if (ev.reason === 'document-replaced') {
-      lastLoadEpoch = useEditor.getState().loadEpoch
+      // Reset keyframes once; avoid duplicate capture when store.newProject /
+      // loadProject also increments loadEpoch right after bus.setProject().
       keyframes = []
       captureTimelapseKeyframe('Start', 'init', true)
       return
@@ -175,8 +186,11 @@ export function ensureTimelapseRecorderAttached(): void {
   useEditor.subscribe((state) => {
     if (state.loadEpoch !== lastLoadEpoch) {
       lastLoadEpoch = state.loadEpoch
-      keyframes = []
-      captureTimelapseKeyframe('Start', 'init', true)
+      // Only reset if bus.onChange('document-replaced') didn't just capture Start
+      if (keyframes.length !== 1 || keyframes[0]?.origin !== 'init') {
+        keyframes = []
+        captureTimelapseKeyframe('Start', 'init', true)
+      }
     }
   })
 }

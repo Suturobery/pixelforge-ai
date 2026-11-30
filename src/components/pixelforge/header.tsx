@@ -228,7 +228,7 @@ export function Header() {
   return (
     <TooltipProvider delayDuration={200}>
       <header
-        className={`relative z-40 flex h-12 shrink-0 items-center gap-1 overflow-hidden border-b border-zinc-800/80 bg-zinc-950/90 px-2 backdrop-blur-xl sm:gap-1.5 sm:px-3 ${
+        className={`relative z-40 flex h-12 shrink-0 items-center gap-1 overflow-hidden border-b border-zinc-800/80 bg-zinc-950 px-2 sm:gap-1.5 sm:px-3 ${
           desktopChrome !== 'none' ? 'pf-titlebar-drag' : ''
         }`}
         style={
@@ -254,21 +254,21 @@ export function Header() {
             <rect x="10.5" y="2" width="7.5" height="7.5" rx="1.75" fill="#5eead4" />
             <rect x="10.5" y="10.5" width="7.5" height="7.5" rx="1.75" fill="url(#pf-header-glow)" />
           </svg>
-          <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 md:inline">
+          <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 lg:inline">
             PixelForge <span className="text-teal-400">AI</span>
           </span>
         </div>
 
-        <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 lg:block" />
+        <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 xl:block" />
 
         <Input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="hidden h-7 w-24 min-w-0 shrink border-zinc-800 bg-zinc-900 text-xs lg:block xl:w-36 2xl:w-44"
+          className="hidden h-7 w-28 min-w-0 shrink border-zinc-800 bg-zinc-900 text-xs xl:block 2xl:w-44"
           aria-label="Project name"
         />
 
-        <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 lg:block" />
+        <Separator orientation="vertical" className="mx-0.5 hidden h-6 shrink-0 bg-zinc-800 xl:block" />
 
         <Button variant="ghost" size="sm" aria-label="New project" title="New project" className="h-7 shrink-0 px-1.5 text-xs text-zinc-300 2xl:px-2.5" onClick={() => setNewOpen(true)}>
           <FilePlus2 className="h-3.5 w-3.5 2xl:mr-1.5" /><span className="hidden 2xl:inline">New</span>
@@ -391,11 +391,11 @@ export function Header() {
                 variant="ghost"
                 size="sm"
                 aria-label="Export speedpaint timelapse"
-                className="h-7 shrink-0 gap-1 px-1.5 text-xs text-zinc-300 hover:text-teal-200 sm:px-2"
+                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2 text-xs text-zinc-300 hover:text-teal-200"
                 onClick={() => setTimelapseOpen(true)}
               >
-                <Film className="h-3.5 w-3.5 text-teal-400" />
-                <span className="hidden xl:inline">Timelapse</span>
+                <Film className="h-3.5 w-3.5 shrink-0 text-teal-400" />
+                <span className="hidden md:inline">Timelapse</span>
                 {timelapse.frames.length > 1 && (
                   <span className="rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9px] text-teal-300">
                     {timelapse.frames.length}

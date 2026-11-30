@@ -371,7 +371,7 @@ export function PalettePanel() {
       ref={rootRef}
       data-testid="palette-panel"
       aria-label="Palette panel — drag the header to move, click the eye to hide"
-      className={`absolute left-3 top-3 z-30 w-[216px] touch-none select-none overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/90 shadow-xl backdrop-blur-xl ${
+      className={`absolute left-3 top-3 z-30 w-[216px] touch-none select-none overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/95 shadow-xl backdrop-blur-sm ${
         dragging ? 'cursor-grabbing' : ''
       }`}
       style={pos ? { left: pos.x, top: pos.y } : undefined}

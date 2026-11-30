@@ -136,8 +136,8 @@ function RightDock({ mobile }: { mobile: boolean }) {
         aria-label="Panels"
           className={
             mobile
-              ? '@container absolute inset-y-0 right-0 z-40 flex w-[min(85vw,320px)] flex-col border-l border-zinc-800/80 bg-zinc-950/90 shadow-2xl backdrop-blur-xl'
-              : '@container relative flex min-w-0 shrink-0 flex-col border-l border-zinc-800/80 bg-zinc-950/50 backdrop-blur-xl'
+              ? '@container absolute inset-y-0 right-0 z-40 flex w-[min(85vw,320px)] flex-col border-l border-zinc-800/80 bg-zinc-950/95 shadow-2xl'
+              : '@container relative flex min-w-0 shrink-0 flex-col border-l border-zinc-800/80 bg-zinc-950/95'
           }
         style={mobile ? undefined : { width: rightWidth }}
       >

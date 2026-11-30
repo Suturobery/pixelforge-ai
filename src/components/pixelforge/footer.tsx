@@ -83,7 +83,7 @@ export function Footer() {
   const frameIndex = Math.min(activeFrameIndex, clip.frames.length - 1)
 
   return (
-    <footer className="mt-auto flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-zinc-800/80 bg-zinc-950/70 px-3 font-mono text-[10px] text-zinc-400 backdrop-blur-xl">
+    <footer className="mt-auto flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-zinc-800/80 bg-zinc-950 px-3 font-mono text-[10px] text-zinc-400">
       <span className="shrink-0 text-teal-400/90">PixelForge AI</span>
       <span aria-hidden className="shrink-0 text-zinc-700">|</span>
       <span className="shrink-0">

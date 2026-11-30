@@ -324,10 +324,13 @@ export function CanvasStage() {
     setFrameEmpty((cur) => (cur === hasPixel ? cur : !hasPixel))
   }, [project, activeClipId, activeFrameIndex, activeLayerId, vectorDraft, renderTick, onionSkin, onionOpacity, onionPrevTint, onionNextTint, W, H])
 
-  // marching ants: step the dash offset while a selection is visible
+  // marching ants: step the dash offset while a selection is visible (paused when window is hidden)
   useEffect(() => {
     if (!selection || playing) return
-    const t = setInterval(() => setAntsTick((v) => v + 1), 120)
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      setAntsTick((v) => v + 1)
+    }, 120)
     return () => clearInterval(t)
   }, [selection, playing])
 
@@ -1938,7 +1941,7 @@ export function CanvasStage() {
 
       {/* top-center HUD stack — AI Live pill, contextual tool options, and empty-frame hint
           stack vertically in one flex column with corner clearance for Palette (left) and Ref (right) */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex flex-col items-center gap-1.5 md:left-[194px] md:right-[104px]">
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-30 flex flex-col items-center gap-1.5 md:left-[236px] md:right-[104px]">
         <AiLiveStatusPill />
         <MemoToolOptionsBar />
         {frameEmpty && !playing && (

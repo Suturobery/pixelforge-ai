@@ -244,20 +244,22 @@ export function MotionPanel() {
 
   // playback timer (clip fps; play-once presets stop on the last frame)
   useEffect(() => {
-    if (!playing || !plan) return
+    if (!playing || !plan || plan.frames.length <= 1) return
     const ms = Math.max(30, Math.round((1000 / clip.fps) / speed))
+    let curIdx = previewIdx
     const t = setInterval(() => {
-      setPreviewIdx((i) => {
-        const next = i + 1
-        if (next >= plan.frames.length) {
-          if (preset.playOnceSuggested) {
-            setPlaying(false)
-            return i
-          }
-          return 0
+      if (typeof document !== 'undefined' && document.hidden) return
+      const next = curIdx + 1
+      if (next >= plan.frames.length) {
+        if (preset.playOnceSuggested) {
+          setPlaying(false)
+          return
         }
-        return next
-      })
+        curIdx = 0
+      } else {
+        curIdx = next
+      }
+      setPreviewIdx(curIdx)
     }, ms)
     return () => clearInterval(t)
   }, [playing, plan, clip.fps, preset, speed])

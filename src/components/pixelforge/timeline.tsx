@@ -11,7 +11,7 @@
 
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor, getActiveClip } from '@/lib/pixelforge/store'
 import { useAppSettings } from '@/lib/pixelforge/settings'
 import { editorPlayback } from '@/lib/pixelforge/playback-controller'
@@ -78,7 +78,7 @@ function formatMs(ms: number): string {
 
 // ------------------------------------------------------------- FrameThumb
 
-function FrameThumb({
+const FrameThumb = memo(function FrameThumb({
   clip,
   frame,
   index,
@@ -257,7 +257,7 @@ function FrameThumb({
       </Popover>
     </div>
   )
-}
+})
 
 // ---------------------------------------------------------------- Scrubber
 
@@ -662,6 +662,7 @@ function OnionPopover() {
 
 export function Timeline() {
   const project = useEditor((s) => s.project)
+  const docVersion = useEditor((s) => s.docVersion)
   const activeClipId = useEditor((s) => s.activeClipId)
   const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
   const renderTick = useEditor((s) => s.renderTick)
@@ -804,7 +805,7 @@ export function Timeline() {
 
   return (
     <TooltipProvider delayDuration={200}>
-      <section aria-label="Animation timeline" className="shrink-0 border-t border-zinc-800/80 bg-zinc-950/60 backdrop-blur-xl">
+      <section aria-label="Animation timeline" className="shrink-0 border-t border-zinc-800/80 bg-zinc-950/95">
         {/* clips + transport row — few clips show as tabs; once they would
             overflow, the tabs collapse into a Select (like the playback-mode
             picker) and the transport stays pinned right, never scrolled away */}
@@ -1255,35 +1256,38 @@ export function Timeline() {
               </div>
             )}
             <div ref={stripRef} className="pixelforge-scroll flex items-center gap-2 overflow-x-auto px-2 py-2">
-              {clip.frames.map((f, i) => (
-                <div key={f.id} data-frame-index={i} className="shrink-0">
-                  <FrameThumb
-                    clip={clip}
-                    frame={f}
-                    index={i}
-                    active={i === frameIndex}
-                    dropBefore={dropTarget === i && dragFromRef.current !== i}
-                    qaNotes={qaByFrame.get(i)}
-                    w={project.width}
-                    h={project.height}
-                    tick={renderTick}
-                    playing={playing}
-                    onSelect={() => selectFrame(i)}
-                    onDragStart={() => {
-                      dragFromRef.current = i
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault()
-                      if (dragFromRef.current != null && dropTarget !== i) setDropTarget(i)
-                    }}
-                    onDrop={() => commitDrop(i)}
-                    onDragEnd={() => {
-                      dragFromRef.current = null
-                      setDropTarget(null)
-                    }}
-                  />
-                </div>
-              ))}
+              {(() => {
+                const hasLinkedLayer = clip.layers.some((l) => l.linked)
+                return clip.frames.map((f, i) => (
+                  <div key={f.id} data-frame-index={i} className="shrink-0">
+                    <FrameThumb
+                      clip={clip}
+                      frame={f}
+                      index={i}
+                      active={i === frameIndex}
+                      dropBefore={dropTarget === i && dragFromRef.current !== i}
+                      qaNotes={qaByFrame.get(i)}
+                      w={project.width}
+                      h={project.height}
+                      tick={i === frameIndex || hasLinkedLayer ? renderTick : docVersion}
+                      playing={playing}
+                      onSelect={() => selectFrame(i)}
+                      onDragStart={() => {
+                        dragFromRef.current = i
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault()
+                        if (dragFromRef.current != null && dropTarget !== i) setDropTarget(i)
+                      }}
+                      onDrop={() => commitDrop(i)}
+                      onDragEnd={() => {
+                        dragFromRef.current = null
+                        setDropTarget(null)
+                      }}
+                    />
+                  </div>
+                ))
+              })()}
             </div>
           </>
         )}

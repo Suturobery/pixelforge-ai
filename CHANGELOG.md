@@ -4,6 +4,18 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.6] — 2026-11-30
+- **Header `Timelapse` Label & Palette Clearance Polish:**
+  - Kept the full **Timelapse** label visible from `md:` (`768px`+) upward with balanced left-header breakpoints so **GitHub, Settings, Timelapse, and Export** stay fully visible and unclipped on Windows/macOS desktop windows (`960px`+).
+  - Widened top-center HUD left clearance to `md:left-[236px]` to match the full `216px` width of `PalettePanel`.
+- **Performance & Lightness Optimizations (Lower CPU, GPU & RAM):**
+  - **Zero Idle rAF on 1-Frame Sprites:** Stopped `PreviewOverlay`'s 60fps `requestAnimationFrame` loop on single-frame clips and auto-paused animation/polling timers (`PreviewOverlay`, marching ants, `SecondBrain`, `McpSettings`, `VfxPanel`, `TilesPanel`, `MotionPanel`) whenever the window is hidden/minimized.
+  - **Active-Only Thumbnail Redraws During Painting:** Memoized `FrameThumb`, `FrameChip`, and `LayerThumb` so live pencil strokes only redraw the active frame/layer (`renderTick`), while inactive thumbnails refresh on committed document changes (`docVersion`), cutting live painting canvas redraws by 10×–30× on multi-frame animations.
+  - **Lighter GPU Compositing:** Removed redundant full-panel `backdrop-blur-xl` GPU blur passes from static dark shell panels (`Header`, `ToolRail`, `Timeline`, `RightDock`, `Footer`) and switched floating overlays (`PalettePanel`, `FloatPill`) to lightweight `backdrop-blur-sm`.
+  - **Leaner Timelapse Memory:** Removed double `Uint8ClampedArray` copies per captured keyframe, fixed duplicate `'Start'` captures on project load, and added a 24 MB RGBA RAM cap for marathon `256×256` sessions.
+- **State & Undo Bug Fixes:**
+  - Fixed React 19 state-setter side-effect hazards in `MotionPanel` playback end-stop and `TilesPanel` room undo/redo handlers.
+
 ## [0.9.5] — 2026-11-30
 - **Working Canvas & Startup Settings End-to-End:**
   - Wired **Default clip FPS** into `NewProjectDialog` (with an editable Clip FPS picker) and fresh studio startup so new projects and untouched starter canvases always honor your Canvas defaults (`defaultSize`, `defaultClipFps`, `defaultPaletteId`).

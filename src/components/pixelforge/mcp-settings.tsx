@@ -145,7 +145,10 @@ export function McpConnections() {
   useEffect(() => {
     void refresh()
     void refreshIdes()
-    const t = setInterval(() => void refresh(), 8000)
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void refresh()
+    }, 8000)
     return () => clearInterval(t)
   }, [refresh, refreshIdes])
 

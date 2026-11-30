@@ -193,7 +193,7 @@ export function FloatPill({
       type="button"
       aria-label={ariaLabel}
       title={`${label} — drag to move · right-click to reset${pos ? '' : ' (home)'}`}
-      className={`absolute z-30 flex touch-none select-none items-center border border-zinc-700/80 bg-zinc-900/80 text-xs font-medium text-zinc-300 shadow-lg backdrop-blur-xl transition-colors hover:border-zinc-500/60 hover:text-zinc-100 ${
+      className={`absolute z-30 flex touch-none select-none items-center border border-zinc-700/80 bg-zinc-900/92 text-xs font-medium text-zinc-300 shadow-lg backdrop-blur-sm transition-colors hover:border-zinc-500/60 hover:text-zinc-100 ${
         dragging ? 'cursor-grabbing shadow-xl' : 'cursor-grab'
       } ${s.box} ${renderedAbs ? '' : defaultAnchorClass}`}
       style={renderedAbs ? { left: renderedAbs.x, top: renderedAbs.y } : undefined}

@@ -310,11 +310,12 @@ export function TilesPanel() {
     setTileBrush({ ...tileBrush, rawData, data })
   }, [sliced, tileBrush, sourceClip.id, tileSize, setTileBrush])
 
-  // Keep animated tile mockup ticking when source clip has > 1 frame
+  // Keep animated tile mockup ticking when source clip has > 1 frame (paused while window is hidden)
   useEffect(() => {
     if (!animPlaying || tilesetFrames.length <= 1) return
     const ms = Math.max(50, Math.round(1000 / Math.max(1, sourceClip.fps || 8)))
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
       setAnimFrame((f) => (f + 1) % tilesetFrames.length)
     }, ms)
     return () => window.clearInterval(id)
@@ -326,24 +327,20 @@ export function TilesPanel() {
   }, [])
 
   const handleRoomUndo = useCallback(() => {
-    setRoomUndo((prev) => {
-      if (prev.length === 0) return prev
-      const previous = prev[prev.length - 1]!
-      setRoomRedo((r) => [...r.slice(-(ROOM_UNDO_CAP - 1)), cloneSnapshot(room)])
-      setRoom(cloneSnapshot(previous))
-      return prev.slice(0, -1)
-    })
-  }, [room])
+    if (roomUndo.length === 0) return
+    const previous = roomUndo[roomUndo.length - 1]!
+    setRoomUndo((prev) => prev.slice(0, -1))
+    setRoomRedo((r) => [...r.slice(-(ROOM_UNDO_CAP - 1)), cloneSnapshot(room)])
+    setRoom(cloneSnapshot(previous))
+  }, [room, roomUndo])
 
   const handleRoomRedo = useCallback(() => {
-    setRoomRedo((prev) => {
-      if (prev.length === 0) return prev
-      const next = prev[prev.length - 1]!
-      setRoomUndo((u) => [...u.slice(-(ROOM_UNDO_CAP - 1)), cloneSnapshot(room)])
-      setRoom(cloneSnapshot(next))
-      return prev.slice(0, -1)
-    })
-  }, [room])
+    if (roomRedo.length === 0) return
+    const next = roomRedo[roomRedo.length - 1]!
+    setRoomRedo((prev) => prev.slice(0, -1))
+    setRoomUndo((u) => [...u.slice(-(ROOM_UNDO_CAP - 1)), cloneSnapshot(room)])
+    setRoom(cloneSnapshot(next))
+  }, [room, roomRedo])
 
   // Resize room cell arrays cleanly when switching room grid preset
   const selectRoomPreset = useCallback((idx: number) => {

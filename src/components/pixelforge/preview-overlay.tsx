@@ -115,9 +115,10 @@ export function PreviewOverlay() {
     }
     // Paused editor: standalone looping mini-preview driven by the SAME
     // PlaybackClock implementation the timeline uses (own instance; always
-    // loops so the "finished animation" view never freezes).
+    // loops so the "finished animation" view never freezes). Skip the 60fps
+    // rAF loop completely on 1-frame clips and pause while the tab/window is hidden.
     const cycle = buildPlaybackCycle({ ...clip, loop: true })
-    if (cycle.totalMs <= 0 || cycle.entries.length === 0) {
+    if (cycle.totalMs <= 0 || cycle.entries.length <= 1) {
       drawAt(activeFrameIndex)
       return
     }
@@ -126,14 +127,37 @@ export function PreviewOverlay() {
     let last = performance.now()
     drawAt(clock.currentFrame())
     const tick = (now: number) => {
+      if (document.hidden) {
+        raf = 0
+        return
+      }
       const delta = Math.min(now - last, 1000)
       last = now
       const t = clock.tick(delta)
       if (t.changed) drawAt(t.frame)
       raf = requestAnimationFrame(tick)
     }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
+    const startLoop = () => {
+      if (raf || document.hidden) return
+      last = performance.now()
+      raf = requestAnimationFrame(tick)
+    }
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf)
+          raf = 0
+        }
+      } else {
+        startLoop()
+      }
+    }
+    startLoop()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (raf) cancelAnimationFrame(raf)
+    }
   }, [open, loopOn, editorPlaying, project, activeClipId, activeFrameIndex, renderTick, clip])
 
   // ------------------------------------------------------ position helpers

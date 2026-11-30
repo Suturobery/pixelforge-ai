@@ -2,7 +2,7 @@
 
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   SPRITE_TEMPLATES,
   analyzePixelCraft,
@@ -86,7 +86,7 @@ function TemplatePreviewThumb({ templateId, palette }: { templateId: SpriteTempl
   )
 }
 
-function LayerThumb({
+const LayerThumb = memo(function LayerThumb({
   layer,
   cel,
   w,
@@ -114,9 +114,9 @@ function LayerThumb({
       aria-hidden
     />
   )
-}
+})
 
-function FrameChip({
+const FrameChip = memo(function FrameChip({
   clip,
   frame,
   index,
@@ -191,10 +191,11 @@ function FrameChip({
       <TooltipContent side="bottom">Frame {index + 1} — drag to reorder or copy to another clip</TooltipContent>
     </Tooltip>
   )
-}
+})
 
 export function LayersPanel() {
   const project = useEditor((s) => s.project)
+  const docVersion = useEditor((s) => s.docVersion)
   const activeClipId = useEditor((s) => s.activeClipId)
   const renderTick = useEditor((s) => s.renderTick)
   const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
@@ -503,32 +504,36 @@ export function LayersPanel() {
             </Button>
           </div>
           <div className="flex flex-wrap gap-1">
-            {clip.frames.map((f, i) => (
-              <FrameChip
-                key={f.id}
-                clip={clip}
-                frame={f}
-                index={i}
-                active={i === Math.min(activeFrameIndex, clip.frames.length - 1)}
-                w={project.width}
-                h={project.height}
-                tick={renderTick}
-                onClick={() => selectFrame(i)}
-                onDragStartFrame={(clipId, idx) => setDragSrc({ clipId, index: idx })}
-                onDropFrame={(targetClipId, targetIndex) => {
-                  if (dragSrc) {
-                    dragFrame(dragSrc.clipId, dragSrc.index, targetClipId, targetIndex)
-                    toast({
-                      title: dragSrc.clipId === targetClipId ? 'Frame moved' : 'Frame copied to clip',
-                      description: dragSrc.clipId === targetClipId ? `Frame ${dragSrc.index + 1} → position ${targetIndex + 1}.` : `Frame ${dragSrc.index + 1} inserted at position ${targetIndex + 1}.`,
-                    })
-                  }
-                  setDragSrc(null)
-                  setDropIdx(null)
-                }}
-                dropBefore={dropIdx === i && !!dragSrc}
-              />
-            ))}
+            {(() => {
+              const clampedFrameIdx = Math.min(activeFrameIndex, clip.frames.length - 1)
+              const hasLinkedLayer = clip.layers.some((l) => l.linked)
+              return clip.frames.map((f, i) => (
+                <FrameChip
+                  key={f.id}
+                  clip={clip}
+                  frame={f}
+                  index={i}
+                  active={i === clampedFrameIdx}
+                  w={project.width}
+                  h={project.height}
+                  tick={i === clampedFrameIdx || hasLinkedLayer ? renderTick : docVersion}
+                  onClick={() => selectFrame(i)}
+                  onDragStartFrame={(clipId, idx) => setDragSrc({ clipId, index: idx })}
+                  onDropFrame={(targetClipId, targetIndex) => {
+                    if (dragSrc) {
+                      dragFrame(dragSrc.clipId, dragSrc.index, targetClipId, targetIndex)
+                      toast({
+                        title: dragSrc.clipId === targetClipId ? 'Frame moved' : 'Frame copied to clip',
+                        description: dragSrc.clipId === targetClipId ? `Frame ${dragSrc.index + 1} → position ${targetIndex + 1}.` : `Frame ${dragSrc.index + 1} inserted at position ${targetIndex + 1}.`,
+                      })
+                    }
+                    setDragSrc(null)
+                    setDropIdx(null)
+                  }}
+                  dropBefore={dropIdx === i && !!dragSrc}
+                />
+              ))
+            })()}
           </div>
         </div>
 
@@ -579,7 +584,7 @@ export function LayersPanel() {
                 >
                   {layer.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 text-zinc-400" />}
                 </button>
-                <LayerThumb layer={layer} cel={frame.cels[layer.id]} w={project.width} h={project.height} tick={renderTick} />
+                <LayerThumb layer={layer} cel={frame.cels[layer.id]} w={project.width} h={project.height} tick={isActive ? renderTick : docVersion} />
                 {renaming === layer.id ? (
                   <Input
                     autoFocus
