@@ -14,12 +14,11 @@
  */
 
 /**
- * Parse and strictly constrain the local MCP endpoint to loopback `127.0.0.1`
- * on an explicit numeric port and `/mcp` path. Reconstructing the URL from a
- * hardcoded loopback host ensures `PF_MCP_TOKEN` can never be sent to any
- * non-loopback or third-party host even if `PF_MCP_URL` is misconfigured.
+ * Parse and strictly validate the local MCP loopback port from `PF_MCP_URL`.
+ * Only `http://` loopback hosts (`127.0.0.1`, `localhost`, `::1`) on `/mcp`
+ * are accepted, and only the validated numeric port is returned.
  */
-export function resolveLoopbackMcpEndpoint(rawUrl?: string): string {
+export function resolveLoopbackMcpPort(rawUrl?: string): number {
   const candidate = rawUrl?.trim() || 'http://127.0.0.1:3030/mcp';
   let parsed: URL;
   try {
@@ -42,15 +41,25 @@ export function resolveLoopbackMcpEndpoint(rawUrl?: string): string {
   if (parsed.pathname !== '/mcp') {
     throw new Error(`[pf-mcp-proxy] PF_MCP_URL path must be /mcp, got: ${parsed.pathname}`);
   }
-  return `http://127.0.0.1:${port}/mcp`;
+  return port;
 }
 
-let SAFE_ENDPOINT = 'http://127.0.0.1:3030/mcp';
+/**
+ * Parse and strictly constrain the local MCP endpoint to loopback `127.0.0.1`
+ * on an explicit numeric port and `/mcp` path. Reconstructing the URL from a
+ * hardcoded loopback host ensures `PF_MCP_TOKEN` can never be sent to any
+ * non-loopback or third-party host even if `PF_MCP_URL` is misconfigured.
+ */
+export function resolveLoopbackMcpEndpoint(rawUrl?: string): string {
+  return `http://127.0.0.1:${resolveLoopbackMcpPort(rawUrl)}/mcp`;
+}
+
+let loopbackPort = 3030;
 const TOKEN = process.env.PF_MCP_TOKEN;
 
 if (import.meta.main) {
   try {
-    SAFE_ENDPOINT = resolveLoopbackMcpEndpoint(process.env.PF_MCP_URL);
+    loopbackPort = resolveLoopbackMcpPort(process.env.PF_MCP_URL);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(2);
@@ -72,7 +81,12 @@ async function post(body: string): Promise<Response> {
     authorization: `Bearer ${TOKEN}`,
   };
   if (sessionId) headers['mcp-session-id'] = sessionId;
-  const res = await fetch(SAFE_ENDPOINT, { method: 'POST', headers, body, redirect: 'error' });
+  const res = await fetch(`http://127.0.0.1:${loopbackPort}/mcp`, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'error',
+  });
   const sid = res.headers.get('mcp-session-id');
   if (sid) sessionId = sid;
   return res;
