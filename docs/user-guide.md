@@ -294,18 +294,20 @@ so what you see is what you get.
 
 | Option | Values |
 | --- | --- |
-| Scope | Current frame, current clip, or all clips |
-| Format | PNG frames · Sprite sheet · Master Atlas (all clips) · GIF (clip) |
+| Scope | Single frame, single clip, or all/selected clips |
+| Clip & frame picker | Switch clips (and frames in Single frame / Godot TileSet mode) directly inside Export, or use the searchable multi-clip checklist (**All / Current / None** + per-clip live preview) for All clips & Master Atlas |
+| Format | PNG frames · Sprite sheet · Master Atlas (selected clips) · GIF (clip) · **Godot TileSet** (`.tres` for Godot 4.x `format=3` & Godot 3.x `format=2` with autotile presets, optional solid collision boxes & `res://` path) |
 | Layout | Grid or horizontal strip (sprite sheet / Master Atlas) |
 | Columns | Frames per row in grid layout |
 | Padding, spacing | Outer margin and gap between frames, in pixels |
-| Scale | `1×` (native), `2×`, `4×`, `8×`, `16×`, nearest-neighbour |
+| Scale | `1×` (native), `2×`, `4×`, `8×`, `16×`, nearest-neighbour (honors layer blend modes) |
 | Metadata JSON | PixelForge v2 JSON or **Aseprite JSON** (Unity / Phaser / PixiJS) |
 | Godot 4 `.tres` | Optional native Godot 4 `SpriteFrames` resource alongside the sheet or Master Atlas |
 | GIF background | Transparent (dithered), dark, black, white |
 | Overwrite existing | Toggle silent overwrite vs conflict confirmation on desktop |
 | File name base | Defaults to a slug of the project name |
 | Frame number digits | Zero-padding of frame indices |
+| Preview zoom | Auto-**Fit** (keeps large sheets/atlases inside the box), **1×** native, or manual zoom slider (`1×`–`32×`) |
 
 **Outputs.** A sprite sheet `{base}_{clip}_sheet.png`, one PNG per frame
 `{base}_{clip}_frame{NN}.png`, and one JSON file `{base}_{clip}.json` describing each sheet's
@@ -330,43 +332,42 @@ tiles and effects are not forced to match the hero's proportions. Warnings are a
 | --- | --- |
 | General | Autosave delay, undo history limit, **Show grid on load**, **Onion skin on load**, floating button size, UI text scale, software updates (desktop) |
 | Canvas | Defaults for new projects: canvas size, frame rate, default palette, plus **Apply now** to update the current canvas (onion opacity & tints live in the Timeline onion-skin popover) |
-| AI connection | **1-Click IDE Auto-Setup** (Cursor, Claude Code, Codex, Windsurf, Antigravity), **Token-Saver Profile** (`Compact 28` vs `Full Studio 111`), **Auto-Eyes Eco Mode**, MCP server master switch, manual 6-word pairing, connection check, connected clients and audit log |
-| Keys | The shortcut reference |
+| AI connection | Local MCP server switch, **1-Click IDE Setup** (Cursor, Claude Code, Codex, Windsurf, Antigravity), plus compact collapsible sections for **Tool profile & token saver**, **Manual pairing code & permission tier**, **Connected clients**, **Connection check & recent calls**, and **Troubleshooting** |
+| Keys | Complete up-to-date keyboard & mouse shortcut reference |
+| Guide | Searchable offline studio handbook covering all tools, panels, VFX, tiles, MCP, and exports |
 
 Settings are remembered per browser. On desktop the settings file is the source of truth and
 follows your OS user profile.
 
 ### Settings → AI connection
 
-- **Enable MCP server** is the master switch. When off, every tool except pairing returns
-  `mcp_disabled`.
-- **1-Click IDE Setup** auto-detects installed IDEs on desktop, backs up existing config files to
-  `.pixelforge.bak`, and installs or uninstalls PixelForge's loopback MCP entry cleanly.
-- **Tool Profile (`Compact` vs `Full Studio`)** switches live sessions between 28 core tools (~65%
-  smaller schema) and all 111 studio tools via `notifications/tools/list_changed`.
-- **Auto-Eyes (`Full` vs `Eco`)** toggles whether write tools attach zoomed preview PNGs + ASCII
-  maps automatically or return compact spatial metrics only.
-- **Connect AI Assistant** generates a manual 6-word pairing code for a tier you choose.
-- **Connected clients** lists paired assistants. Revoke one to cut its access immediately.
-- **Recent MCP operations** shows the audit trail.
-- **Take over the bridge** claims the editor slot from another PixelForge window that holds it.
+- **Local MCP server** is the master switch (`127.0.0.1` loopback only). When off, every tool except pairing returns `mcp_disabled`.
+- **1-Click IDE Setup** auto-detects installed IDEs on desktop, backs up existing config files to `.pixelforge.bak`, and installs or removes PixelForge's loopback MCP entry cleanly.
+- **Tool profile & token saver** switches live sessions between **Compact (28 tools)** (~65% fewer tokens) and **Full Studio (111 tools)**, and toggles **Auto-Eyes Eco Mode**.
+- **Manual pairing code & permission tier** generates a 15-minute one-time 6-word pairing code and selects the default tier (`L0`, `L1`, `L2`).
+- **Connected clients** lists paired assistants and lets you revoke or remove entries immediately.
+- **Connection check & recent calls** verifies live IDE connectivity and shows recent MCP tool calls.
+- **Troubleshooting** lists the 5 essential quick fixes for common connection/editing states.
+- **Take over bridge** appears if another PixelForge tab or window currently holds the editor slot.
 
 ## Help, feedback and updates
 
-- **Help and feedback** (tool rail) builds a bug report, idea or question, optionally with
-  diagnostics and the tail of the app log, copies a Discord-formatted report, and opens the
-  PixelForge AI **Discord** community.
+- **Help and feedback** (bottom of the tool rail) builds a bug report, idea, or question with
+  optional diagnostics, desktop log tail, and a collapsible **Preview report** — then lets you
+  open **Discord** (report copied for `#bug-reports` / `#feature-ideas` / `#help-and-mcp`), open a
+  pre-filled **GitHub Issue**, or **Copy** offline. Press `Esc` to close.
 - **Software updates** (Settings → General, desktop) checks GitHub Releases automatically on
   startup and every 4 hours, displays release notes in the Update Dialog, and downloads & installs
   only when you click **Download** and **Restart & install**.
 
 ## Shortcuts
 
-Canvas shortcuts do not fire while you are typing in a field.
+Canvas shortcuts do not fire while typing in a field or while a modal dialog is open.
 
 | Keys | Action |
 | --- | --- |
 | B, E, F, H, V, L, R, C, N, S, U, I, M | Pencil, eraser, fill, shade brush, Bayer gradient, line, rectangle, ellipse, pixel-perfect vector, marquee, magic wand, eyedropper, move |
+| Shift+drag (Rect / Ellipse) | Toggle filled vs outline shape |
 | 1–8, `[` `]` | Brush size |
 | X | Swap primary and secondary colours |
 | Y / Shift+Y | Mirror X / mirror Y |
@@ -378,8 +379,9 @@ Canvas shortcuts do not fire while you are typing in a field.
 | G | Toggle the pixel grid |
 | O | Toggle onion skin |
 | T | Toggle the timeline |
-| `+` / `-` | Zoom in / zoom out (anchored at safe-area center) |
+| `+` / `-` / mouse wheel | Zoom in / zoom out |
 | `0` or `Ctrl+0` | Fit & center canvas in safe area |
+| Middle drag | Pan canvas |
 | Ctrl+S | Save |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste the selection |
@@ -387,7 +389,8 @@ Canvas shortcuts do not fire while you are typing in a field.
 | Shift+C | Toggle Clips Contact Sheet |
 | Delete, Backspace | Delete the selection contents or selected vector shape |
 | Arrow keys | Nudge the selection (Shift for 4 px) |
-| Esc | Cancel the stroke; deselect |
+| `←` / `→` / `Esc` (AI Wipe) | Adjust or close AI Before/After wipe split |
+| Esc | Cancel active stroke, deselect, or close modal |
 | Space | Play / pause |
 | `,` / `.` | Previous / next frame |
 | Alt+N | New empty frame |

@@ -246,7 +246,7 @@ For the complete release history through `v0.9.11`, see [`CHANGELOG.md`](../CHAN
 | `0.1.x`–`0.2.x` | Embedded knowledge skill system, palette library, MCP SDK v2 migration, removal of legacy in-app AI providers, task-board project gating |
 | `0.3.x`–`0.5.x` | Starter Sprite Templates, 1-Click Sprite Skins, Hero Style Anchor, Pixel-Perfect Editable Vectors, Non-Destructive Live FX, Tileset Picker & Level Mockup, Clips Contact Sheet, Aseprite import, Godot 4 `.tres` & Master Atlas export |
 | `0.6.x`–`0.8.x` | Live AI Co-Pilot brush cursor & progressive reveal, Before/After Wipe Slider, Auto-Eyes & Surgical Vision, 1-Click IDE Auto-Setup, Full Studio 111-tool MCP catalog |
-| `0.9.x` | Universal Token-Saver Compact Mode (28 vs 111 tools), Auto-Eyes Eco Mode, Speedpaint Timelapse (`GIF`/`WebM`), multi-OS GitHub Releases, CPU/GPU/RAM & single-canvas tile optimizations, pixel-conversion & dynamic safe-area viewport auto-centering |
+| `0.9.x` | Universal Token-Saver Compact Mode (28 vs 111 tools), Auto-Eyes Eco Mode, Speedpaint Timelapse (`GIF`/`WebM`), multi-OS GitHub Releases, built-in searchable Guide, Godot 3.x/4.x TileSet (`.tres`) export with autotile & physics collisions, virtualized Tileset Picker & Theater, in-dialog Export clip picker, Timeline many-frames jump/scroll UX, and full 53-item performance/stability audit |
 
 ## Status and known notes
 

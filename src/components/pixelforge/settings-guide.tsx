@@ -176,8 +176,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
     keywords: ['animation', 'frame', 'clip', 'fps', 'duration', 'onion', 'loop', 'ping-pong', 'preview', 'contact', 'sheet', 'baseline'],
     bullets: [
       {
-        label: 'Clips & Per-Frame Timing',
-        detail: 'Organize Idle, Walk, Run, Attack, and VFX as separate clips in one project, each with its own FPS, loop mode (Forward, Reverse, Ping-Pong), and optional per-frame ms overrides.',
+        label: 'Clips, Per-Frame Timing & Large Animations',
+        detail: 'Organize Idle, Walk, Run, Attack, and VFX as separate clips in one project, each with its own FPS, loop mode (Forward, Reverse, Ping-Pong), and optional per-frame ms overrides. Long animations automatically gain a Frame Jump selector, ‹/› scroll arrows, and mouse-wheel horizontal scrolling.',
         keys: ['Space', ',', '.', 'Alt+N'],
       },
       {
@@ -339,8 +339,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
     keywords: ['export', 'png', 'spritesheet', 'atlas', 'json', 'phaser', 'godot', 'tileset', 'autotile', 'tres', 'unity', 'gif', 'aseprite', 'pixelforgeproj', 'timelapse', 'webm', 'save'],
     bullets: [
       {
-        label: 'Pixel-True Exports & Godot 3 / 4',
-        detail: 'Export single PNGs, Spritesheets + JSON metadata (Phaser, Godot, Unity, Aseprite), Master Atlases, Animated GIFs, native .aseprite files, Godot 4 SpriteFrames (.tres), and Godot 4.x / 3.x TileSets (.tres) with autotile rules (Atlas, 3×3 9-tile, 4-Bit 16-tile, 47-tile Blob), optional solid collision boxes, and custom res:// folder paths.',
+        label: 'Pixel-True Exports, Clip Picker & Godot 3 / 4',
+        detail: 'Pick clips and frames directly inside Export (dropdown or searchable multi-clip checklist with auto-Fit preview). Export single PNGs, Spritesheets + JSON metadata (Phaser, Godot, Unity, Aseprite), Master Atlases, Animated GIFs, Godot 4 SpriteFrames (.tres), and Godot 4.x / 3.x TileSets (.tres) with autotile rules (Atlas, 3×3 9-tile, 4-Bit 16-tile, 47-tile Blob), optional solid collision boxes, and custom res:// folder paths—honoring all layer blend modes up to 16× scale.',
       },
       {
         label: '1-Click Speedpaint Timelapse',
