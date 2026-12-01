@@ -67,8 +67,8 @@ to the Streamable HTTP endpoint.
 
 ### Verify a pairing
 
-`mini-services/mcp-server/zcode-live-verify.mjs` pairs a client named `ZCode` with a code and
-runs a short sequence of checks: `bun zcode-live-verify.mjs <code>`.
+`mini-services/mcp-server/tests/manual/zcode-live-verify.mjs` pairs a client named `ZCode` with a code and
+runs a short sequence of checks: `bun mini-services/mcp-server/tests/manual/zcode-live-verify.mjs <code>`.
 
 ## Permission tiers
 
@@ -548,12 +548,12 @@ These run as real external MCP clients against a running app. Each needs a pairi
 
 | Script | What it does |
 | --- | --- |
-| `mini-services/mcp-server/e2e-client.mjs` | Pairs, then inspect → palette → clip → duplicate frame → paint → verify PNG → undo → structured errors |
-| `mini-services/mcp-server/live-client-test.ts` | Pairs and runs the Brain tool sequence |
-| `mini-services/mcp-server/zcode-live-verify.mjs` | Pairs as client `ZCode` and runs checks |
-| `mini-services/mcp-server/verify-tiers.mjs` | Checks the tier contract of an installed build |
-| `mini-services/mcp-server/fire-task.ts` | Builds a four-frame fire clip with `generate_vfx` |
-| `mini-services/mcp-server/slime-fire-task.ts`, `repaint.ts`, `repaint-clean.ts` | Draw a slime fire attack with local tools in one batch |
+| `mini-services/mcp-server/tests/manual/e2e-client.mjs` | Pairs, then inspect → palette → clip → duplicate frame → paint → verify PNG → undo → structured errors |
+| `mini-services/mcp-server/tests/manual/live-client-test.ts` | Pairs and runs the Brain tool sequence |
+| `mini-services/mcp-server/tests/manual/zcode-live-verify.mjs` | Pairs as client `ZCode` and runs checks |
+| `mini-services/mcp-server/tests/manual/verify-tiers.mjs` | Checks the tier contract of an installed build |
+| `mini-services/mcp-server/tests/manual/fire-task.ts` | Builds a four-frame fire clip with `generate_vfx` |
+| `mini-services/mcp-server/tests/manual/slime-fire-task.ts`, `repaint.ts`, `repaint-clean.ts` | Draw a slime fire attack with local tools in one batch |
 
 `benchmark/run-benchmark.mjs` is stale: its live mode calls `generate_sprite`, which no longer
 exists.

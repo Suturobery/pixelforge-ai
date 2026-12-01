@@ -123,11 +123,11 @@ Update policy:
 
 ## 7. MCP E2E (live)
 
-`mini-services/mcp-server/e2e-client.mjs` drives the real editor over real MCP:
+`mini-services/mcp-server/tests/manual/e2e-client.mjs` drives the real editor over real MCP:
 
 ```bash
-bun mini-services/mcp-server/e2e-client.mjs "<6-word pairing code>"
-# or: PF_E2E_PAIRING_CODE="<code>" bun mini-services/mcp-server/e2e-client.mjs
+bun mini-services/mcp-server/tests/manual/e2e-client.mjs "<6-word pairing code>"
+# or: PF_E2E_PAIRING_CODE="<code>" bun mini-services/mcp-server/tests/manual/e2e-client.mjs
 ```
 
 Requires: dev server on :3000, MCP server on :3030, the editor page open with

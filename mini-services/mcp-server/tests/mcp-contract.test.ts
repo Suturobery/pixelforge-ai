@@ -1360,4 +1360,76 @@ describe('v0.8.0 Full Studio Co-Pilot tools (tier gating, vision blocks, relay)'
     expect(() => resolveLoopbackMcpEndpoint('http://192.168.1.5:3030/mcp')).toThrow(/loopback/);
     expect(() => resolveLoopbackMcpEndpoint('http://127.0.0.1:3030/other')).toThrow(/\/mcp/);
   });
+
+  test('stdio-proxy forwards JSON and SSE responses over literal loopback 127.0.0.1 with Bearer + Mcp-Session-Id', async () => {
+    const http = await import('node:http');
+    const path = await import('node:path');
+    const seenHeaders: Array<{ auth?: string; sid?: string }> = [];
+
+    const mockServer = http.createServer((req, res) => {
+      seenHeaders.push({
+        auth: req.headers.authorization,
+        sid: req.headers['mcp-session-id'] as string | undefined,
+      });
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        const msg = JSON.parse(body);
+        if (msg.id === 1) {
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sess-loopback-1' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }));
+        } else {
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sse: true } })}\n\n`);
+          res.end();
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => mockServer.listen(0, '127.0.0.1', () => resolve()));
+    const addr = mockServer.address() as { port: number };
+    try {
+      const proxyPath = path.resolve(import.meta.dir, '../src/stdio-proxy.ts');
+      const proc = Bun.spawn(['bun', proxyPath], {
+        env: {
+          ...process.env,
+          PF_MCP_URL: `http://127.0.0.1:${addr.port}/mcp`,
+          PF_MCP_TOKEN: 'pfm_test_loopback_token_123456',
+        },
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+
+      proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }) + '\n');
+      const reader = proc.stdout.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      const readLine = async () => {
+        while (!buf.includes('\n')) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+        }
+        const idx = buf.indexOf('\n');
+        const line = idx >= 0 ? buf.slice(0, idx) : buf;
+        buf = idx >= 0 ? buf.slice(idx + 1) : '';
+        return line;
+      };
+
+      const line1 = JSON.parse(await readLine());
+      expect(line1).toEqual({ jsonrpc: '2.0', id: 1, result: { ok: true } });
+
+      proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }) + '\n');
+      const line2 = JSON.parse(await readLine());
+      expect(line2).toEqual({ jsonrpc: '2.0', id: 2, result: { sse: true } });
+
+      proc.stdin.end();
+      await proc.exited;
+      expect(seenHeaders[0]?.auth).toBe('Bearer pfm_test_loopback_token_123456');
+      expect(seenHeaders[1]?.sid).toBe('sess-loopback-1');
+    } finally {
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
+    }
+  });
 });

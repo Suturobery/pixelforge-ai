@@ -223,12 +223,13 @@ export async function runSmokeTest(win: BrowserWindow, logger: Logger): Promise<
       }
 
       const repoRoot = path.resolve(process.cwd(), '..', '..');
-      const e2eScript = path.join(repoRoot, 'mini-services', 'mcp-server', 'e2e-client.mjs');
+      const mcpDir = path.join(repoRoot, 'mini-services', 'mcp-server');
+      const e2eScript = path.join(mcpDir, 'tests', 'manual', 'e2e-client.mjs');
       const bunBin = process.env.PF_BUN_BIN ?? 'bun';
       let e2eStdout: string;
       try {
         const res = await run(bunBin, [e2eScript], {
-          cwd: path.dirname(e2eScript),
+          cwd: mcpDir,
           timeout: 180_000,
           encoding: 'utf8',
           env: { ...process.env, PF_E2E_PAIRING_CODE: pairing.token },
