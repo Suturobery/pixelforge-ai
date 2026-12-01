@@ -188,4 +188,11 @@ Full guides live in [`docs/`](docs/README.md):
 - **Community & Support:** Join the **[PixelForge AI Discord](https://discord.gg/2f5MvmAqF)** or use **Help & feedback (?)** inside the app.
 - **Contributing:** PRs and bug reports are welcome! Read [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md).
 - **Changelog:** See [`CHANGELOG.md`](CHANGELOG.md) or [GitHub Releases](https://github.com/Suturobery/pixelforge-ai/releases).
-- **License:** Source code is licensed under the **[GNU AGPL-3.0 License](LICENSE)**. Brand marks and promotional assets are covered by [`LICENSE-ASSETS`](LICENSE-ASSETS); artwork you create in PixelForge AI belongs **100% to you**.
+
+### License & Commercial Use
+
+> [!IMPORTANT]
+> - **Source Code — [GNU AGPL-3.0](LICENSE):** Free to use, study, and modify. Any distributed build or publicly hosted/networked fork **must** stay open-source under AGPL-3.0, keep copyright and license notices intact, and provide its full modified source code to users. Closed-source or proprietary re-packaging is **not permitted**.
+> - **Brand & Assets — [All Rights Reserved](LICENSE-ASSETS):** The **PixelForge AI** name, logos, desktop icons (`apps/desktop/build/`), and showcase images (`docs/images/`) are reserved. Forks must rebrand and may not present themselves as official releases.
+> - **Your Artwork — 100% Yours:** AGPL-3.0 applies only to the app's source code—never to the sprites, animations, tilesets, palettes, or VFX you create with it. Use them freely in personal or commercial games.
+> - **Commercial / Dual Licensing:** Need a closed-source commercial license? Contact the author via [GitHub](https://github.com/Suturobery) or [Discord](https://discord.gg/2f5MvmAqF).
