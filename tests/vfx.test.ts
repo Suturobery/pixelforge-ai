@@ -177,10 +177,124 @@ describe('VFX Studio engine (pixelfx)', () => {
     expect(bus.getProject().clips.length).toBe(2)
   })
 
-  test('alphaOverRgba composites opaque top over bottom cleanly', () => {
+  test('alphaOverRgba composites opaque top over bottom cleanly and supports blend + opacity', () => {
     const bottom = new Uint8ClampedArray([10, 20, 30, 255, 0, 0, 0, 0])
-    const top = new Uint8ClampedArray([200, 100, 50, 255, 0, 0, 0, 0])
+    const top = new Uint8ClampedArray([200, 100, 50, 255, 100, 150, 200, 255])
     const out = alphaOverRgba(bottom, top)
-    expect(Array.from(out)).toEqual([200, 100, 50, 255, 0, 0, 0, 0])
+    expect(Array.from(out)).toEqual([200, 100, 50, 255, 100, 150, 200, 255])
+
+    // Screen blend over non-transparent pixel brightens; over transparent pixel preserves source RGB
+    const screened = alphaOverRgba(bottom, top, { blend: 'screen', opacity: 1 })
+    expect(screened[0]!).toBeGreaterThan(200)
+    expect(screened[4]).toBe(100)
+    expect(screened[5]).toBe(150)
+    expect(screened[6]).toBe(200)
+    expect(screened[7]).toBe(255)
+
+    // Opacity scales alpha cleanly
+    const half = alphaOverRgba(new Uint8ClampedArray([0, 0, 0, 0]), new Uint8ClampedArray([200, 100, 50, 255]), { opacity: 0.5 })
+    expect(half[3]).toBe(128)
+  })
+
+  test('previewVfxFrames scales proportionally when canvas size increases (no zoom-out or top-left drift)', async () => {
+    const measureCoverage = (buf: Uint8ClampedArray, w: number, h: number) => {
+      let minX = w
+      let maxX = -1
+      let minY = h
+      let maxY = -1
+      let sumX = 0
+      let sumY = 0
+      let count = 0
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (buf[(y * w + x) * 4 + 3]! > 0) {
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+            sumX += x
+            sumY += y
+            count++
+          }
+        }
+      }
+      return {
+        count,
+        widthFrac: count > 0 ? (maxX - minX + 1) / w : 0,
+        cxFrac: count > 0 ? sumX / count / w : 0,
+        cyFrac: count > 0 ? sumY / count / h : 0,
+      }
+    }
+
+    const seq64 = await previewVfxFrames(
+      { effect: 'arcane/rune-circle', seed: 7, frames: 2, fps: 12, fit: 'fit', crispPixelArt: true },
+      64,
+      64,
+      PALETTE,
+      true,
+    )
+    const seq256 = await previewVfxFrames(
+      { effect: 'arcane/rune-circle', seed: 7, frames: 2, fps: 12, fit: 'fit', crispPixelArt: true },
+      256,
+      256,
+      PALETTE,
+      true,
+    )
+
+    expect(seq64.hasBackPass).toBe(true)
+    expect(seq64.hasFrontPass).toBe(true)
+    const m64 = measureCoverage(seq64.combinedFrames[0]!, 64, 64)
+    const m256 = measureCoverage(seq256.combinedFrames[0]!, 256, 256)
+
+    // Relative width and centroid must stay consistent across 64x64 and 256x256 (not 4x smaller in top-left!)
+    expect(m256.widthFrac).toBeGreaterThan(m64.widthFrac * 0.85)
+    expect(Math.abs(m256.cxFrac - m64.cxFrac)).toBeLessThan(0.08)
+    expect(Math.abs(m256.cyFrac - m64.cyFrac)).toBeLessThan(0.08)
+  })
+
+  test('generateVfx anchor=active_layer wraps only the target layer and applies blend + opacity in 1 undoable step', async () => {
+    resetDoc(32, 32, false)
+    const bus = getBus()
+    const clipId = bus.getProject().clips[0]!.id
+    bus.execute('layer.setProps', { clipId, layerId: bus.getProject().clips[0]!.layers[0]!.id, patch: { name: 'Background' } }, 'ui')
+    bus.execute('layer.add', { clipId, name: 'Hero' }, 'ui')
+    bus.execute('layer.add', { clipId, name: 'Foreground' }, 'ui')
+
+    const beforeLayers = bus.getProject().clips[0]!.layers
+    const heroId = beforeLayers[1]!.id
+    expect(beforeLayers.map((l) => l.name)).toEqual(['Background', 'Hero', 'Foreground'])
+
+    const res = await generateVfx({
+      effect: 'arcane/rune-circle',
+      target: 'current_clip',
+      depth: 'split',
+      anchor: 'active_layer',
+      anchorLayerId: heroId,
+      blend: 'screen',
+      opacity: 0.8,
+      frames: 4,
+      seed: 7,
+      origin: 'ui',
+    })
+
+    expect(res.ok).toBe(true)
+    expect(res.createdLayerIds!.length).toBe(2)
+
+    const afterLayers = bus.getProject().clips[0]!.layers
+    const names = afterLayers.map((l) => l.name)
+    // Background stays at index 0; Back VFX sits directly below Hero; Front VFX directly above Hero; Foreground stays on top!
+    expect(names[0]).toBe('Background')
+    expect(names[1]).toContain('(Back)')
+    expect(names[2]).toBe('Hero')
+    expect(names[3]).toContain('(Front)')
+    expect(names[4]).toBe('Foreground')
+
+    expect(afterLayers[1]!.blend).toBe('screen')
+    expect(afterLayers[1]!.opacity).toBeCloseTo(0.8, 3)
+    expect(afterLayers[3]!.blend).toBe('screen')
+    expect(afterLayers[3]!.opacity).toBeCloseTo(0.8, 3)
+
+    bus.undo()
+    expect(bus.getProject().clips[0]!.layers.map((l) => l.name)).toEqual(['Background', 'Hero', 'Foreground'])
   })
 })

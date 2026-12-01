@@ -36,6 +36,7 @@ import {
   Settings,
   Clock,
   Film,
+  Star,
 } from 'lucide-react'
 import { NewProjectDialog, OpenProjectDialog, ResizeCanvasDialog } from './project-dialogs'
 import { ExportDialog } from './export-dialog'
@@ -369,7 +370,12 @@ export function Header() {
                 <GitHubMark className="h-4 w-4" />
               </a>
             </TooltipTrigger>
-            <TooltipContent>Star PixelForge AI on GitHub</TooltipContent>
+            <TooltipContent>
+              <span className="inline-flex items-center gap-1">
+                <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" aria-hidden />
+                <span>PixelForge AI on GitHub</span>
+              </span>
+            </TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>

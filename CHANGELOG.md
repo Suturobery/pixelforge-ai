@@ -4,6 +4,17 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.8] — 2026-12-01
+- **VFX Studio Scaling & Complete Depth Layering:**
+  - **Consistent Canvas-Size VFX Scaling (No Zoom-Out or Top-Left Drift):** Fixed `previewVfxFrames` so `Auto Fit` always renders effects at their authored `meta.size` and cleanly resamples (upscale or downscale, aspect-preserving and centered) onto any canvas size (`16×16` through `256×256+`). Centered `1:1 Crop` mode, added an **Effect Scale** slider (`50%–200%`), and expanded the live preview card (`max-h-[224px]`) with a live resolution badge.
+  - **Complete Depth Layering Controls:** Exposed all 4 depth modes (**Split B+F**, **In Front**, **Behind**, **Combined**), added **Wrap Anchor** (`Whole Clip` vs `Layer: <Active Layer>` so VFX wraps your character without dropping behind background layers), added **Blend Mode** (`Normal`, `Screen`, `Lighten`, `Overlay`, `Multiply`, `Darken`) + **Layer Opacity** (`10%–100%`) reflected identically in live preview and 1-step undoable commits, and added a live `Back + Front` / `Front only` / `Back only` pass indicator.
+- **Responsive Tiles Panel & Expanded Level Mockup Room:**
+  - Upgraded `TilesetSheetCanvas` with a live `ResizeObserver` so tiles fill 100% of the Tiles panel width as you resize/expand the right dock.
+  - Expanded Level Mockup Room presets to `6×4`, `8×6`, `12×8`, `16×12`, `24×16`, and `32×24` plus custom `1–32 × 1–32` width/height inputs and Theater zoom controls (`Fit`, `1×`, `2×`, `3×`).
+- **Workspace Labeling & Header Polish:**
+  - Disambiguated the two reference features by renaming the floating canvas overlay to **Trace / Trace Overlay** and the right-dock tab to **Style** (`Style Lock & Image Import`).
+  - Replaced the `"Star"` text in the header GitHub link tooltip with a crisp filled amber Lucide `<Star />` icon.
+
 ## [0.9.7] — 2026-12-01
 - **Accurate Pixel Conversion & Auto-Centering (External AI Agents, IDEs & Imports):**
   - **Transparent PNG Outline Preservation:** Added `detectOpaqueBorderColor()` in `normalizeV2` so already-transparent PNGs never fall back to `[0, 0, 0]` black and erase dark 1px pixel-art outlines; threaded `alphaThreshold` and true pre-removal `borderColor` end-to-end.

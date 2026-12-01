@@ -63,7 +63,7 @@ const RIGHT_TABS: { id: RightTab; label: string; icon: React.ReactNode; tone: 'e
   { id: 'brain', label: 'Brain', tone: 'frost', icon: <Brain className="h-3.5 w-3.5" aria-hidden /> },
   { id: 'motion', label: 'Motion', tone: 'frost', icon: <PersonStanding className="h-3.5 w-3.5" aria-hidden /> },
   { id: 'vfx', label: 'VFX', tone: 'ember', icon: <Flame className="h-3.5 w-3.5" aria-hidden /> },
-  { id: 'reference', label: 'Reference', tone: 'ember', icon: <Images className="h-3.5 w-3.5" aria-hidden /> },
+  { id: 'reference', label: 'Style', tone: 'ember', icon: <Images className="h-3.5 w-3.5" aria-hidden /> },
 ]
 
 const RIGHT_TAB_GROUPS = [
@@ -192,7 +192,13 @@ function RightDock({ mobile }: { mobile: boolean }) {
                         type="button"
                         aria-selected={rightTab === t.id}
                         onClick={() => setRightTab(t.id)}
-                        title={t.id === 'brain' ? 'Brain (Ctrl+Shift+B)' : t.label}
+                        title={
+                          t.id === 'brain'
+                            ? 'Brain (Ctrl+Shift+B)'
+                            : t.id === 'reference'
+                              ? 'Style Lock & Image Import'
+                              : t.label
+                        }
                         className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded px-1.5 py-1.5 text-[11px] font-medium transition-all ${
                           rightTab === t.id
                             ? t.tone === 'frost'

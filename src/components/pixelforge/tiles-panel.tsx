@@ -51,9 +51,16 @@ import {
 const ROOM_PRESETS = [
   { label: '6×4', cols: 6, rows: 4 },
   { label: '8×6', cols: 8, rows: 6 },
-  { label: '10×8', cols: 10, rows: 8 },
   { label: '12×8', cols: 12, rows: 8 },
+  { label: '16×12', cols: 16, rows: 12 },
+  { label: '24×16', cols: 24, rows: 16 },
+  { label: '32×24', cols: 32, rows: 24 },
 ] as const
+
+const ROOM_MIN_DIM = 1
+const ROOM_MAX_DIM = 32
+const ROOM_ZOOMS = ['fit', 1, 2, 3] as const
+type RoomZoom = (typeof ROOM_ZOOMS)[number]
 
 type RoomLayerId = 'ground' | 'overlay'
 
@@ -111,33 +118,50 @@ function TileThumb({
 
 /**
  * High-performance single-canvas Tileset Sheet Picker.
- * Renders up to 1,024+ tiles (e.g. 256×256 @ 8px tiles) in ONE canvas pass
- * instead of mounting hundreds of individual DOM <canvas> elements + ImageData
- * allocations on every brush stroke or tile-size change.
+ * Renders up to 1,024+ tiles (e.g. 256×256 @ 8px tiles) in ONE canvas pass and
+ * dynamically adapts column count & cell size via ResizeObserver so the grid
+ * fills 100% of the available panel width when the right dock is expanded.
  */
 function TilesetSheetCanvas({
   tiles,
   tileSize,
-  columns,
-  cellPx,
+  minCellPx,
   selectedTileIndex,
   onPickTile,
   maxHeightClass,
 }: {
   tiles: readonly SlicedTile[]
   tileSize: number
-  columns: number
-  cellPx: number
+  minCellPx: number
   selectedTileIndex: number | null
   onPickTile: (tileIndex: number) => void
   maxHeightClass: string
 }) {
+  const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const tileScratchRef = useRef<{ canvas: HTMLCanvasElement; imgData: ImageData; size: number } | null>(null)
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const [containerW, setContainerW] = useState(250)
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const measure = () => {
+      // Subtract padding (p-1 = 8px) so the canvas never triggers horizontal scroll
+      const w = Math.max(120, el.clientWidth - 8)
+      setContainerW((prev) => (Math.abs(prev - w) > 1 ? w : prev))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const gap = 4
   const pad = 4
+  const availW = Math.max(112, containerW - pad * 2)
+  const columns = Math.max(3, Math.floor((availW + gap) / (minCellPx + gap)))
+  const cellPx = Math.max(28, Math.floor((availW - (columns - 1) * gap) / columns))
   const stride = cellPx + gap
   const rows = Math.max(1, Math.ceil(tiles.length / columns))
   const cssW = pad * 2 + columns * cellPx + Math.max(0, columns - 1) * gap
@@ -240,11 +264,14 @@ function TilesetSheetCanvas({
   const hoveredTile = hoverIdx !== null ? tiles[hoverIdx] : null
 
   return (
-    <div className={`pixelforge-scroll overflow-y-auto rounded border border-zinc-800/80 bg-zinc-950/70 p-1 ${maxHeightClass}`}>
+    <div
+      ref={wrapRef}
+      className={`pixelforge-scroll w-full overflow-y-auto overflow-x-hidden rounded border border-zinc-800/80 bg-zinc-950/70 p-1 ${maxHeightClass}`}
+    >
       <canvas
         ref={canvasRef}
         style={{ width: cssW, height: cssH, imageRendering: 'pixelated' }}
-        className="mx-auto block max-w-full cursor-pointer"
+        className="mx-auto block cursor-pointer"
         title={hoveredTile ? `Tile #${hoveredTile.index} (col ${hoveredTile.col}, row ${hoveredTile.row})` : undefined}
         onMouseMove={(e) => {
           const next = slotAt(e)
@@ -442,8 +469,8 @@ export function TilesPanel() {
 
   const [sourceClipId, setSourceClipId] = useState<string>('')
   const [hideEmpty, setHideEmpty] = useState(false)
-  const [roomPresetIdx, setRoomPresetIdx] = useState(1) // default 8×6
-  const roomDims = ROOM_PRESETS[roomPresetIdx] ?? ROOM_PRESETS[1]
+  const [roomDims, setRoomDims] = useState<{ cols: number; rows: number }>({ cols: 8, rows: 6 })
+  const [roomZoom, setRoomZoom] = useState<RoomZoom>('fit')
 
   // 2-Layer Room State (Ground + Overlay/Props) with full Undo/Redo stacks
   const [room, setRoom] = useState<RoomSnapshot>(() => ({
@@ -569,28 +596,33 @@ export function TilesPanel() {
     setRoom(cloneSnapshot(next))
   }, [room, roomRedo])
 
-  // Resize room cell arrays cleanly when switching room grid preset
-  const selectRoomPreset = useCallback((idx: number) => {
-    const next = ROOM_PRESETS[idx] ?? ROOM_PRESETS[1]
-    const old = ROOM_PRESETS[roomPresetIdx] ?? ROOM_PRESETS[1]
-    setRoomPresetIdx(idx)
+  // Resize room cell arrays cleanly for any preset or custom cols × rows (1–32)
+  const setRoomDimensions = useCallback((rawCols: number, rawRows: number) => {
+    const nextCols = Math.max(ROOM_MIN_DIM, Math.min(ROOM_MAX_DIM, Math.round(rawCols || 1)))
+    const nextRows = Math.max(ROOM_MIN_DIM, Math.min(ROOM_MAX_DIM, Math.round(rawRows || 1)))
+    const old = roomDimsRef.current
+    if (nextCols === old.cols && nextRows === old.rows) return
+    roomDimsRef.current = { cols: nextCols, rows: nextRows }
+    setRoomDims({ cols: nextCols, rows: nextRows })
     setRoomUndo([])
     setRoomRedo([])
     setRoom((prev) => {
       const resizeLayer = (arr: Array<LevelMockupCell | null>) => {
-        const out = new Array<LevelMockupCell | null>(next.cols * next.rows).fill(null)
-        const minCols = Math.min(old.cols, next.cols)
-        const minRows = Math.min(old.rows, next.rows)
+        const out = new Array<LevelMockupCell | null>(nextCols * nextRows).fill(null)
+        const minCols = Math.min(old.cols, nextCols)
+        const minRows = Math.min(old.rows, nextRows)
         for (let r = 0; r < minRows; r++) {
           for (let c = 0; c < minCols; c++) {
-            out[r * next.cols + c] = arr[r * old.cols + c] ?? null
+            out[r * nextCols + c] = arr[r * old.cols + c] ?? null
           }
         }
         return out
       }
-      return { ground: resizeLayer(prev.ground), overlay: resizeLayer(prev.overlay) }
+      const next: RoomSnapshot = { ground: resizeLayer(prev.ground), overlay: resizeLayer(prev.overlay) }
+      roomRef.current = next
+      return next
     })
-  }, [roomPresetIdx])
+  }, [])
 
   const pickTile = useCallback(
     (tileIndex: number, opts?: { rotation?: TileRotation; flipH?: boolean; flipV?: boolean }) => {
@@ -934,11 +966,10 @@ export function TilesPanel() {
         <TilesetSheetCanvas
           tiles={visibleTiles}
           tileSize={tileSize}
-          columns={compact ? 5 : 4}
-          cellPx={compact ? 42 : 56}
+          minCellPx={compact ? 40 : 48}
           selectedTileIndex={tileBrush?.sourceClipId === sourceClip.id ? tileBrush.tileIndex : null}
           onPickTile={(idx) => pickTile(idx)}
-          maxHeightClass={compact ? 'max-h-44' : 'max-h-[46vh]'}
+          maxHeightClass={compact ? 'max-h-48' : 'max-h-[46vh]'}
         />
       )}
 
@@ -1082,22 +1113,6 @@ export function TilesPanel() {
               </TooltipContent>
             </Tooltip>
           )}
-          <div className="flex overflow-hidden rounded border border-zinc-800 bg-zinc-950">
-            {ROOM_PRESETS.map((p, idx) => (
-              <button
-                key={p.label}
-                type="button"
-                onClick={() => selectRoomPreset(idx)}
-                className={`px-1.5 py-0.5 font-mono text-[9px] transition ${
-                  roomPresetIdx === idx
-                    ? 'bg-amber-500/20 text-amber-300'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
           {!inTheater && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1115,6 +1130,68 @@ export function TilesPanel() {
             </Tooltip>
           )}
         </div>
+      </div>
+
+      {/* Room Size Presets (6×4 up to 32×24) + Custom W×H (1–32 tiles) */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap overflow-hidden rounded border border-zinc-800 bg-zinc-950">
+          {ROOM_PRESETS.map((p) => {
+            const active = roomDims.cols === p.cols && roomDims.rows === p.rows
+            return (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => setRoomDimensions(p.cols, p.rows)}
+                className={`px-1.5 py-0.5 font-mono text-[9px] transition ${
+                  active
+                    ? 'bg-amber-500/20 font-semibold text-amber-300'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {p.label}
+              </button>
+            )
+          })}
+        </div>
+        <div className="flex items-center gap-1 font-mono text-[9px] text-zinc-400" title="Custom room size (1–32 tiles per side)">
+          <input
+            type="number"
+            aria-label="Room columns"
+            min={ROOM_MIN_DIM}
+            max={ROOM_MAX_DIM}
+            value={roomDims.cols}
+            onChange={(e) => setRoomDimensions(Number(e.target.value), roomDims.rows)}
+            className="h-5 w-10 rounded border border-zinc-800 bg-zinc-950 px-1 text-center font-mono text-[9px] text-zinc-200 focus:border-amber-500/60 focus:outline-none"
+          />
+          <span className="text-zinc-600">×</span>
+          <input
+            type="number"
+            aria-label="Room rows"
+            min={ROOM_MIN_DIM}
+            max={ROOM_MAX_DIM}
+            value={roomDims.rows}
+            onChange={(e) => setRoomDimensions(roomDims.cols, Number(e.target.value))}
+            className="h-5 w-10 rounded border border-zinc-800 bg-zinc-950 px-1 text-center font-mono text-[9px] text-zinc-200 focus:border-amber-500/60 focus:outline-none"
+          />
+        </div>
+        {inTheater && (
+          <div className="ml-auto flex overflow-hidden rounded border border-zinc-800 bg-zinc-950">
+            {ROOM_ZOOMS.map((z) => (
+              <button
+                key={String(z)}
+                type="button"
+                onClick={() => setRoomZoom(z)}
+                className={`px-1.5 py-0.5 font-mono text-[9px] transition ${
+                  roomZoom === z
+                    ? 'bg-teal-500/20 font-semibold text-teal-300'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {z === 'fit' ? 'Fit' : `${z}×`}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 2-Layer Switcher (Ground vs Props/Overlay) + Room Undo/Redo */}
@@ -1204,19 +1281,34 @@ export function TilesPanel() {
       </p>
 
       {/* Interactive Room Stage */}
-      <div className={inTheater ? 'flex min-h-0 flex-1 items-center justify-center overflow-auto' : ''}>
-        <InteractiveRoomCanvas
-          mockup={mockup}
-          cols={roomDims.cols}
-          rows={roomDims.rows}
-          tileSize={tileSize}
-          tileBrush={tileBrush}
-          showGrid={showRoomGrid}
-          onPointerDown={handleRoomPointerDown}
-          onPointerMove={handleRoomPointerMove}
-          onPointerUp={handleRoomPointerUp}
-          className={inTheater ? 'w-full max-w-[680px]' : 'w-full'}
-        />
+      <div
+        className={
+          inTheater
+            ? 'pixelforge-scroll flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-md bg-zinc-950/50 p-2'
+            : ''
+        }
+      >
+        <div
+          style={
+            inTheater && roomZoom !== 'fit'
+              ? { width: mockup.width * roomZoom, minWidth: mockup.width * roomZoom }
+              : undefined
+          }
+          className={inTheater ? (roomZoom === 'fit' ? 'w-full max-w-[820px]' : 'shrink-0') : 'w-full'}
+        >
+          <InteractiveRoomCanvas
+            mockup={mockup}
+            cols={roomDims.cols}
+            rows={roomDims.rows}
+            tileSize={tileSize}
+            tileBrush={tileBrush}
+            showGrid={showRoomGrid}
+            onPointerDown={handleRoomPointerDown}
+            onPointerMove={handleRoomPointerMove}
+            onPointerUp={handleRoomPointerUp}
+            className="w-full"
+          />
+        </div>
       </div>
 
       {/* Room Quick Actions */}

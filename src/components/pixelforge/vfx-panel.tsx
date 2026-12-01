@@ -7,7 +7,7 @@
 
 'use client'
 
-import { composeFrameRgba } from '@pixelforge/core'
+import { composeFrameRgba, type BlendMode } from '@pixelforge/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getActiveClip, useEditor } from '@/lib/pixelforge/store'
 import {
@@ -15,6 +15,7 @@ import {
   generateVfx,
   listVfx,
   previewVfxFrames,
+  type VfxDepthAnchor,
   type VfxDepthMode,
   type VfxEffectInfo,
   type VfxRenderedSequence,
@@ -33,14 +34,28 @@ const POPULAR_CATEGORIES = ['all', 'arcane', 'fire', 'lightning', 'ice', 'holy',
 
 const DEFAULT_EFFECT_ID = 'arcane/rune-circle'
 
+const BLEND_MODES: ReadonlyArray<readonly [BlendMode, string]> = [
+  ['normal', 'Normal'],
+  ['screen', 'Screen'],
+  ['lighten', 'Lighten'],
+  ['overlay', 'Overlay'],
+  ['multiply', 'Multiply'],
+  ['darken', 'Darken'],
+]
+
 export function VfxPanel() {
   const project = useEditor((s) => s.project)
   const activeClipId = useEditor((s) => s.activeClipId)
+  const activeLayerId = useEditor((s) => s.activeLayerId)
   const rightTab = useEditor((s) => s.rightTab)
   const docVersion = useEditor((s) => s.docVersion)
   const { toast } = useToast()
 
   const clip = getActiveClip({ project, activeClipId })
+  const activeLayer = useMemo(
+    () => clip.layers.find((l) => l.id === activeLayerId) ?? clip.layers[clip.layers.length - 1] ?? null,
+    [clip.layers, activeLayerId],
+  )
 
   // --- catalog state ---------------------------------------------------------
   const [catalog, setCatalog] = useState<VfxEffectInfo[]>([])
@@ -51,6 +66,10 @@ export function VfxPanel() {
   // --- render options --------------------------------------------------------
   const [target, setTarget] = useState<VfxTarget>('current_clip')
   const [depth, setDepth] = useState<VfxDepthMode>('split')
+  const [anchor, setAnchor] = useState<VfxDepthAnchor>('clip')
+  const [blend, setBlend] = useState<BlendMode>('normal')
+  const [opacity, setOpacity] = useState(1)
+  const [scale, setScale] = useState(1)
   const [useProjectPalette, setUseProjectPalette] = useState(true)
   const [crispPixelArt, setCrispPixelArt] = useState(true)
   const [autoWarmup, setAutoWarmup] = useState(true)
@@ -142,6 +161,7 @@ export function VfxPanel() {
           fps: effectiveFps,
           palette: useProjectPalette ? 'project' : undefined,
           fit: fitMode,
+          scale,
           light,
           crispPixelArt,
           alphaThreshold,
@@ -179,6 +199,7 @@ export function VfxPanel() {
     effectiveFps,
     useProjectPalette,
     fitMode,
+    scale,
     light,
     crispPixelArt,
     alphaThreshold,
@@ -200,8 +221,9 @@ export function VfxPanel() {
   }, [rightTab, playing, sequence])
 
   // Draw live composited preview:
-  // When target === 'current_clip', composite the real sprite frame sandwiched
-  // between Back VFX and Front VFX so what you see is byte-identical to Apply!
+  // When target === 'current_clip', composite the real sprite layers in exact stack order
+  // (Whole Clip or anchored around Active Layer) with the chosen Blend + Opacity so what
+  // you preview is byte-identical to Apply!
   useEffect(() => {
     if (rightTab !== 'vfx') return
     const canvas = previewCanvasRef.current
@@ -222,28 +244,69 @@ export function VfxPanel() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
+    const fxBlend = { blend, opacity }
     let display: Uint8ClampedArray
 
     if (target === 'current_clip' && clip.frames.length > 0) {
       const spriteFrame = clip.frames[idx % clip.frames.length]!
-      const spriteRgba = composeFrameRgba(project, clip, spriteFrame)
-      if (spriteRgba.length !== expectedBytes) return
-      if (depth === 'split') {
-        const withBack = alphaOverRgba(back, spriteRgba)
-        display = alphaOverRgba(withBack, front)
-      } else if (depth === 'back') {
-        display = alphaOverRgba(comb, spriteRgba)
+      const anchorIdx =
+        anchor === 'active_layer' && activeLayer
+          ? clip.layers.findIndex((l) => l.id === activeLayer.id)
+          : -1
+
+      if (anchorIdx !== -1) {
+        const belowLayers = clip.layers.slice(0, anchorIdx)
+        const targetLayer = clip.layers.slice(anchorIdx, anchorIdx + 1)
+        const aboveLayers = clip.layers.slice(anchorIdx + 1)
+        let composed =
+          belowLayers.length > 0
+            ? composeFrameRgba(project, { ...clip, layers: belowLayers }, spriteFrame)
+            : new Uint8ClampedArray(expectedBytes)
+        const targetRgba = composeFrameRgba(project, { ...clip, layers: targetLayer }, spriteFrame)
+        if (composed.length !== expectedBytes || targetRgba.length !== expectedBytes) return
+
+        if (depth === 'split') {
+          composed = alphaOverRgba(composed, back, fxBlend)
+          composed = alphaOverRgba(composed, targetRgba)
+          composed = alphaOverRgba(composed, front, fxBlend)
+        } else if (depth === 'back') {
+          composed = alphaOverRgba(composed, comb, fxBlend)
+          composed = alphaOverRgba(composed, targetRgba)
+        } else {
+          composed = alphaOverRgba(composed, targetRgba)
+          composed = alphaOverRgba(composed, comb, fxBlend)
+        }
+        if (aboveLayers.length > 0) {
+          const aboveRgba = composeFrameRgba(project, { ...clip, layers: aboveLayers }, spriteFrame)
+          if (aboveRgba.length !== expectedBytes) return
+          composed = alphaOverRgba(composed, aboveRgba)
+        }
+        display = composed
       } else {
-        display = alphaOverRgba(spriteRgba, comb)
+        const spriteRgba = composeFrameRgba(project, clip, spriteFrame)
+        if (spriteRgba.length !== expectedBytes) return
+        if (depth === 'split') {
+          const base = alphaOverRgba(new Uint8ClampedArray(expectedBytes), back, fxBlend)
+          const withSprite = alphaOverRgba(base, spriteRgba)
+          display = alphaOverRgba(withSprite, front, fxBlend)
+        } else if (depth === 'back') {
+          const base = alphaOverRgba(new Uint8ClampedArray(expectedBytes), comb, fxBlend)
+          display = alphaOverRgba(base, spriteRgba)
+        } else {
+          display = alphaOverRgba(spriteRgba, comb, fxBlend)
+        }
       }
     } else {
-      display = comb
+      display =
+        opacity < 1
+          ? alphaOverRgba(new Uint8ClampedArray(expectedBytes), comb, { opacity })
+          : comb
     }
 
     if (display.length !== expectedBytes) return
     ctx.clearRect(0, 0, w, h)
     ctx.putImageData(new ImageData(new Uint8ClampedArray(display), w, h), 0, 0)
-  }, [rightTab, sequence, frameIdx, target, depth, project, clip, docVersion])
+  }, [rightTab, sequence, frameIdx, target, depth, anchor, activeLayer, blend, opacity, project, clip, docVersion])
 
   const handleApply = async () => {
     if (!selectedId || applying) return
@@ -256,6 +319,7 @@ export function VfxPanel() {
         fps: effectiveFps,
         palette: useProjectPalette ? 'project' : undefined,
         fit: fitMode,
+        scale,
         light,
         crispPixelArt,
         alphaThreshold,
@@ -263,6 +327,10 @@ export function VfxPanel() {
         target,
         clipId: target === 'current_clip' ? clip.id : undefined,
         depth,
+        anchor: target === 'current_clip' ? anchor : 'clip',
+        anchorLayerId: target === 'current_clip' && anchor === 'active_layer' ? activeLayer?.id : undefined,
+        blend,
+        opacity,
         origin: 'ui',
       })
       if (!res.ok) {
@@ -348,7 +416,7 @@ export function VfxPanel() {
           </div>
 
           <div
-            className="relative flex aspect-square max-h-[144px] w-full items-center justify-center overflow-hidden rounded-md border border-zinc-800"
+            className="relative flex aspect-square max-h-[224px] w-full items-center justify-center overflow-hidden rounded-md border border-zinc-800"
             style={{
               backgroundImage:
                 'linear-gradient(45deg, #1b1f27 25%, transparent 25%), linear-gradient(-45deg, #1b1f27 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1b1f27 75%), linear-gradient(-45deg, transparent 75%, #1b1f27 75%)',
@@ -363,6 +431,9 @@ export function VfxPanel() {
               style={{ imageRendering: 'pixelated' }}
               aria-label="Live VFX preview"
             />
+            <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+              {project.width}×{project.height}
+            </span>
             {rendering && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-zinc-950/40">
                 <RefreshCw className="h-4 w-4 animate-spin text-teal-400" />
@@ -379,12 +450,16 @@ export function VfxPanel() {
               </span>
             )}
             <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-zinc-950/80 px-1.5 py-0.5 font-mono text-[10px] text-teal-300">
-              {target === 'current_clip' ? `on "${clip.name}"` : 'standalone'}
+              {target === 'current_clip'
+                ? anchor === 'active_layer' && activeLayer
+                  ? `around "${activeLayer.name}"`
+                  : `on "${clip.name}"`
+                : 'standalone'}
             </span>
           </div>
         </div>
 
-        {/* Target + Depth */}
+        {/* Target + Depth Layering */}
         <div className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
           <div className="space-y-1">
             <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Apply Target</Label>
@@ -415,16 +490,42 @@ export function VfxPanel() {
           </div>
 
           <div className="space-y-1">
-            <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Depth Layering</Label>
-            <div className="grid grid-cols-3 gap-1 rounded-md bg-zinc-900 p-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Depth Layering</Label>
+              {sequence && (
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
+                    sequence.hasBackPass && sequence.hasFrontPass
+                      ? 'bg-teal-500/15 text-teal-300'
+                      : 'bg-zinc-800/90 text-zinc-400'
+                  }`}
+                  title={
+                    sequence.hasBackPass && sequence.hasFrontPass
+                      ? 'This effect emits both Back and Front depth passes for true sprite wrapping'
+                      : sequence.hasBackPass
+                        ? 'This effect only draws on the Back pass'
+                        : 'This effect only draws on the Front pass'
+                  }
+                >
+                  {sequence.hasBackPass && sequence.hasFrontPass
+                    ? 'Back + Front'
+                    : sequence.hasBackPass
+                      ? 'Back only'
+                      : 'Front only'}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
               {([
-                ['split', 'Split B+F'],
-                ['front', 'In Front'],
-                ['back', 'Behind'],
-              ] as const).map(([mode, label]) => (
+                ['split', 'Split B+F', 'Separate Back + Front layers wrapping the target'],
+                ['front', 'In Front', 'Single layer placed in front of the target'],
+                ['back', 'Behind', 'Single layer placed behind the target'],
+                ['combined', 'Combined', 'Single merged Back + Front layer'],
+              ] as const).map(([mode, label, hint]) => (
                 <button
                   key={mode}
                   type="button"
+                  title={hint}
                   onClick={() => setDepth(mode)}
                   className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
                     depth === mode
@@ -435,6 +536,75 @@ export function VfxPanel() {
                   {label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {target === 'current_clip' && (
+            <div className="space-y-1">
+              <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Wrap Anchor</Label>
+              <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAnchor('clip')}
+                  title="Place Back at bottom of clip and Front at top of clip"
+                  className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                    anchor === 'clip'
+                      ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Whole Clip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnchor('active_layer')}
+                  title={
+                    activeLayer
+                      ? `Place Back directly below "${activeLayer.name}" and Front directly above it (keeps backgrounds behind VFX)`
+                      : 'Wrap directly around the active layer'
+                  }
+                  className={`truncate rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                    anchor === 'active_layer'
+                      ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {activeLayer ? `Layer: ${activeLayer.name}` : 'Active Layer'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5 border-t border-zinc-800/70 pt-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="vfx-blend-mode" className="text-[10px] uppercase tracking-wider text-zinc-400">
+                Blend Mode
+              </Label>
+              <select
+                id="vfx-blend-mode"
+                value={blend}
+                onChange={(e) => setBlend(e.target.value as BlendMode)}
+                className="h-6 rounded border border-zinc-800 bg-zinc-900 px-1.5 text-[11px] text-zinc-200 focus:border-teal-500/60 focus:outline-none"
+              >
+                {BLEND_MODES.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-zinc-400">Layer opacity</span>
+                <span className="font-mono text-zinc-300">{Math.round(opacity * 100)}%</span>
+              </div>
+              <Slider
+                value={[opacity]}
+                min={0.1}
+                max={1}
+                step={0.05}
+                onValueChange={([v]) => setOpacity(v ?? 1)}
+              />
             </div>
           </div>
         </div>
@@ -543,6 +713,20 @@ export function VfxPanel() {
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px]">
+              <span className="text-zinc-400">Effect scale</span>
+              <span className="font-mono text-zinc-300">{Math.round(scale * 100)}%</span>
+            </div>
+            <Slider
+              value={[scale]}
+              min={0.5}
+              max={2}
+              step={0.1}
+              onValueChange={([v]) => setScale(v ?? 1)}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
               <span className="text-zinc-400">Glow intensity</span>
               <span className="font-mono text-zinc-300">{Math.round(light * 100)}%</span>
             </div>
@@ -606,9 +790,10 @@ export function VfxPanel() {
               <button
                 type="button"
                 onClick={() => setFitMode((f) => (f === 'fit' ? 'crop' : 'fit'))}
-                className="mt-0.5 flex h-7 w-full items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-[11px] font-medium capitalize text-zinc-200 hover:bg-zinc-800"
+                title={fitMode === 'fit' ? 'Scale effect cleanly to fill canvas size' : 'Render at 1:1 native pixel size centered on canvas'}
+                className="mt-0.5 flex h-7 w-full items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800"
               >
-                {fitMode}
+                {fitMode === 'fit' ? 'Auto Fit' : '1:1 Crop'}
               </button>
             </div>
           </div>

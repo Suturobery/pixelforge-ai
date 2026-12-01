@@ -4,7 +4,7 @@
 // standalone clip OR directly onto the current sprite clip as depth-wrapped
 // Back + Front layers — one undoable CommandBus transaction.
 
-import { remapBufferToPalette, type CommandOrigin } from '@pixelforge/core'
+import { blendChannel, remapBufferToPalette, type BlendMode, type CommandOrigin } from '@pixelforge/core'
 import { getBus, useEditor } from './store'
 import { followCommandTarget } from './mcp-follow'
 import { loadCatalog, resolveVfxEffect } from './vfx-catalog'
@@ -16,6 +16,7 @@ const MAX_FRAMES = 64
 
 export type VfxTarget = 'new_clip' | 'current_clip'
 export type VfxDepthMode = 'combined' | 'split' | 'front' | 'back'
+export type VfxDepthAnchor = 'clip' | 'active_layer'
 
 export interface VfxRenderOptions {
   /** Catalog id OR a vague name — resolved by the app ("campfire" works). */
@@ -28,9 +29,11 @@ export interface VfxRenderOptions {
    * dark→bright), or undefined — which AUTO-USES the project palette when Style Lock
    * is enabled (the app stays on-style by default). */
   palette?: string[] | 'project'
-  /** 'fit' = render at native effect size then scale (default). 'crop' = render
-   * directly at canvas size — tighter composition. */
+  /** 'fit' = render at native effect size then scale to fill canvas (default).
+   * 'crop' = render directly at 1:1 native pixel scale centered on canvas. */
   fit?: 'fit' | 'crop'
+  /** Scale multiplier applied after fitting (0.25..2.0, default 1). */
+  scale?: number
   /** Additive-light intensity 0..1 (default 0.72 in crisp mode, 1 in soft mode). Lower = subtler glow. */
   light?: number
   /** Placement on the canvas (canvas coords). Default: effect origin, fitted. */
@@ -45,11 +48,21 @@ export interface VfxRenderOptions {
   /** Optional clip id when target === 'current_clip'. Defaults to active clip. */
   clipId?: string
   /** Depth layering strategy:
-   * - 'split': separate Back (index 0, behind sprite) and Front (top, over sprite) layers via pixelfx back/front passes
-   * - 'back': single layer placed behind all sprite layers (index 0)
-   * - 'front': single layer placed on top of all sprite layers
-   * - 'combined': single layer on top with merged back+front pass */
+   * - 'split': separate Back and Front layers via pixelfx back/front passes
+   * - 'back': single layer placed behind target
+   * - 'front': single layer placed in front of target
+   * - 'combined': single merged back+front layer placed on top */
   depth?: VfxDepthMode
+  /** Where depth-layered VFX wraps when target === 'current_clip':
+   * - 'clip' (default): Back at bottom (index 0), Front at top of clip
+   * - 'active_layer': Back directly below anchorLayerId, Front directly above anchorLayerId (preserves backgrounds!) */
+  anchor?: VfxDepthAnchor
+  /** Explicit layer id to wrap when anchor === 'active_layer'. Defaults to editor activeLayerId. */
+  anchorLayerId?: string
+  /** Layer blend mode applied to committed VFX layer(s). Default: 'normal'. */
+  blend?: BlendMode
+  /** Layer opacity (0.05..1) applied to committed VFX layer(s). Default: 1. */
+  opacity?: number
   /** Authentic pixel-art post-processing: nearest-center sampling + crisp alpha cutoff +
    * OKLab nearest-palette lock when a palette ramp is active. Default: true. */
   crispPixelArt?: boolean
@@ -69,6 +82,8 @@ export interface VfxRenderedSequence {
   loop: boolean
   warmupUsed: number
   crispPixelArt: boolean
+  hasBackPass: boolean
+  hasFrontPass: boolean
   backFrames: Uint8ClampedArray[]
   frontFrames: Uint8ClampedArray[]
   combinedFrames: Uint8ClampedArray[]
@@ -99,26 +114,38 @@ function luminance(hex: string): number {
   return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)
 }
 
-/** Aspect-preserving centered nearest-neighbor resampling — preserves sharp pixels & circular proportions on any canvas aspect ratio. */
-function nearestDownsample(src: Uint8ClampedArray, sw: number, sh: number, dw: number, dh: number): Uint8ClampedArray {
+/** Aspect-preserving centered nearest-neighbor resampling (supports both upscale and downscale, plus user scale multiplier). */
+function nearestResample(
+  src: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  dw: number,
+  dh: number,
+  userScale = 1,
+): Uint8ClampedArray {
   const out = new Uint8ClampedArray(dw * dh * 4)
-  if (sw === dw && sh === dh) {
+  if (sw === dw && sh === dh && Math.abs(userScale - 1) < 1e-4) {
     out.set(src)
     return out
   }
-  const scale = Math.min(dw / sw, dh / sh)
-  const fw = Math.max(1, Math.min(dw, Math.round(sw * scale)))
-  const fh = Math.max(1, Math.min(dh, Math.round(sh * scale)))
+  const scale = Math.min(dw / sw, dh / sh) * userScale
+  const fw = Math.max(1, Math.round(sw * scale))
+  const fh = Math.max(1, Math.round(sh * scale))
   const ox = Math.floor((dw - fw) / 2)
   const oy = Math.floor((dh - fh) / 2)
   const sx = sw / fw
   const sy = sh / fh
-  for (let dy = 0; dy < fh; dy++) {
+  const dyStart = Math.max(0, -oy)
+  const dyEnd = Math.min(fh, dh - oy)
+  const dxStart = Math.max(0, -ox)
+  const dxEnd = Math.min(fw, dw - ox)
+  for (let dy = dyStart; dy < dyEnd; dy++) {
     const y = Math.min(sh - 1, Math.floor((dy + 0.5) * sy))
-    for (let dx = 0; dx < fw; dx++) {
+    const destRow = (oy + dy) * dw
+    for (let dx = dxStart; dx < dxEnd; dx++) {
       const x = Math.min(sw - 1, Math.floor((dx + 0.5) * sx))
       const si = (y * sw + x) * 4
-      const di = ((oy + dy) * dw + (ox + dx)) * 4
+      const di = (destRow + ox + dx) * 4
       out[di] = src[si]!
       out[di + 1] = src[si + 1]!
       out[di + 2] = src[si + 2]!
@@ -128,33 +155,60 @@ function nearestDownsample(src: Uint8ClampedArray, sw: number, sh: number, dw: n
   return out
 }
 
-/** Aspect-preserving centered alpha-premultiplied box downsample (soft glow mode, zero dark edge fringes). */
-function boxDownsample(src: Uint8ClampedArray, sw: number, sh: number, dw: number, dh: number): Uint8ClampedArray {
+/** Aspect-preserving centered alpha-premultiplied box resampling (soft glow mode, supports both upscale and downscale). */
+function boxResample(
+  src: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  dw: number,
+  dh: number,
+  userScale = 1,
+): Uint8ClampedArray {
   const out = new Uint8ClampedArray(dw * dh * 4)
-  if (sw === dw && sh === dh) {
+  if (sw === dw && sh === dh && Math.abs(userScale - 1) < 1e-4) {
     out.set(src)
     return out
   }
-  const scale = Math.min(dw / sw, dh / sh)
-  const fw = Math.max(1, Math.min(dw, Math.round(sw * scale)))
-  const fh = Math.max(1, Math.min(dh, Math.round(sh * scale)))
+  const scale = Math.min(dw / sw, dh / sh) * userScale
+  const fw = Math.max(1, Math.round(sw * scale))
+  const fh = Math.max(1, Math.round(sh * scale))
   const ox = Math.floor((dw - fw) / 2)
   const oy = Math.floor((dh - fh) / 2)
-  if (sw % fw === 0 && sh % fh === 0) {
-    const rx = sw / fw, ry = sh / fh
-    for (let dy = 0; dy < fh; dy++) for (let dx = 0; dx < fw; dx++) {
-      const si = ((dy * ry + (ry >> 1)) * sw + (dx * rx + (rx >> 1))) * 4
-      const di = ((oy + dy) * dw + (ox + dx)) * 4
-      out[di] = src[si]!; out[di + 1] = src[si + 1]!; out[di + 2] = src[si + 2]!; out[di + 3] = src[si + 3]!
+  const dyStart = Math.max(0, -oy)
+  const dyEnd = Math.min(fh, dh - oy)
+  const dxStart = Math.max(0, -ox)
+  const dxEnd = Math.min(fw, dw - ox)
+  if (sw >= fw && sh >= fh && sw % fw === 0 && sh % fh === 0) {
+    const rx = sw / fw
+    const ry = sh / fh
+    for (let dy = dyStart; dy < dyEnd; dy++) {
+      const destRow = (oy + dy) * dw
+      const sy = dy * ry + (ry >> 1)
+      for (let dx = dxStart; dx < dxEnd; dx++) {
+        const si = (sy * sw + (dx * rx + (rx >> 1))) * 4
+        const di = (destRow + ox + dx) * 4
+        out[di] = src[si]!
+        out[di + 1] = src[si + 1]!
+        out[di + 2] = src[si + 2]!
+        out[di + 3] = src[si + 3]!
+      }
     }
     return out
   }
-  const sx = sw / fw, sy = sh / fh
-  for (let dy = 0; dy < fh; dy++) {
-    const y0 = Math.floor(dy * sy), y1 = Math.max(y0 + 1, Math.floor((dy + 1) * sy))
-    for (let dx = 0; dx < fw; dx++) {
-      let pr = 0, pg = 0, pb = 0, aSum = 0, n = 0
-      const x0 = Math.floor(dx * sx), x1 = Math.max(x0 + 1, Math.floor((dx + 1) * sx))
+  const sx = sw / fw
+  const sy = sh / fh
+  for (let dy = dyStart; dy < dyEnd; dy++) {
+    const y0 = Math.floor(dy * sy)
+    const y1 = Math.max(y0 + 1, Math.floor((dy + 1) * sy))
+    const destRow = (oy + dy) * dw
+    for (let dx = dxStart; dx < dxEnd; dx++) {
+      let pr = 0
+      let pg = 0
+      let pb = 0
+      let aSum = 0
+      let n = 0
+      const x0 = Math.floor(dx * sx)
+      const x1 = Math.max(x0 + 1, Math.floor((dx + 1) * sx))
       for (let y = y0; y < y1 && y < sh; y++) {
         for (let x = x0; x < x1 && x < sw; x++) {
           const i = (y * sw + x) * 4
@@ -168,7 +222,7 @@ function boxDownsample(src: Uint8ClampedArray, sw: number, sh: number, dw: numbe
           n++
         }
       }
-      const o = ((oy + dy) * dw + (ox + dx)) * 4
+      const o = (destRow + ox + dx) * 4
       if (aSum > 0 && n > 0) {
         out[o] = Math.round(pr / aSum)
         out[o + 1] = Math.round(pg / aSum)
@@ -189,11 +243,12 @@ function postProcessVfxFrame(
   crispPixelArt: boolean,
   alphaThreshold: number,
   paletteRamp?: string[],
+  userScale = 1,
 ): Uint8ClampedArray {
   if (!crispPixelArt) {
-    return boxDownsample(src, sw, sh, dw, dh)
+    return boxResample(src, sw, sh, dw, dh, userScale)
   }
-  const out = nearestDownsample(src, sw, sh, dw, dh)
+  const out = nearestResample(src, sw, sh, dw, dh, userScale)
   for (let i = 0; i < out.length; i += 4) {
     if (out[i + 3]! < alphaThreshold) {
       out[i] = 0
@@ -275,15 +330,23 @@ export async function previewVfxFrames(
 
   const { ramp, applied: paletteApplied } = resolvePaletteRamp(opts.palette, projectPalette, styleLocked)
 
-  // Effects are authored at meta.size — render at native size then scale unless crop requested.
+  // Effects are authored at meta.size. In 'fit' mode we ALWAYS render at exact
+  // authored native size (metaW x metaH) and scale to w x h so increasing the
+  // canvas size (e.g. 32 -> 128 -> 256) scales the VFX proportionally instead
+  // of shrinking it into the top-left corner.
   const crop = opts.fit === 'crop'
-  const nativeW = crop ? w : Math.max(w, Math.round(mod.meta.size?.[0] ?? w))
-  const nativeH = crop ? h : Math.max(h, Math.round(mod.meta.size?.[1] ?? h))
-  const originX = mod.meta.origin?.[0] ?? nativeW / 2
-  const originY = mod.meta.origin?.[1] ?? nativeH
+  const metaW = Math.max(1, Math.round(mod.meta.size?.[0] ?? w))
+  const metaH = Math.max(1, Math.round(mod.meta.size?.[1] ?? h))
+  const userScale = Math.max(0.25, Math.min(2, opts.scale ?? 1))
+  const nativeW = crop ? w : metaW
+  const nativeH = crop ? h : metaH
+  const metaOriginX = mod.meta.origin?.[0] ?? metaW / 2
+  const metaOriginY = mod.meta.origin?.[1] ?? metaH
+  const cropOriginX = w >= metaW ? w / 2 + (metaOriginX - metaW / 2) : (metaOriginX / metaW) * w
+  const cropOriginY = h >= metaH ? h / 2 + (metaOriginY - metaH / 2) : (metaOriginY / metaH) * h
   const fx = createFx(mod as never, {
-    x: Math.round(opts.x !== undefined ? (opts.x / w) * nativeW : (crop ? w / 2 : originX)),
-    y: Math.round(opts.y !== undefined ? (opts.y / h) * nativeH : (crop ? h * 0.7 : originY)),
+    x: Math.round(opts.x !== undefined ? (opts.x / w) * nativeW : (crop ? cropOriginX : metaOriginX)),
+    y: Math.round(opts.y !== undefined ? (opts.y / h) * nativeH : (crop ? cropOriginY : metaOriginY)),
     seed: opts.seed ?? 1,
     ...(ramp && ramp.length >= 2 ? { palette: ramp } : {}),
   })
@@ -310,20 +373,20 @@ export async function previewVfxFrames(
     fx.draw(backFrame, 'back')
     backOut.fill(0)
     composite(backFrame, backOut, null, lightK)
-    backFrames.push(postProcessVfxFrame(backOut, nativeW, nativeH, w, h, crispPixelArt, alphaThreshold, ramp))
+    backFrames.push(postProcessVfxFrame(backOut, nativeW, nativeH, w, h, crispPixelArt, alphaThreshold, ramp, userScale))
 
     clearFrame(frontFrame)
     fx.draw(frontFrame, 'front')
     frontOut.fill(0)
     composite(frontFrame, frontOut, null, lightK)
-    frontFrames.push(postProcessVfxFrame(frontOut, nativeW, nativeH, w, h, crispPixelArt, alphaThreshold, ramp))
+    frontFrames.push(postProcessVfxFrame(frontOut, nativeW, nativeH, w, h, crispPixelArt, alphaThreshold, ramp, userScale))
 
     clearFrame(combinedFrame)
     fx.draw(combinedFrame, 'back')
     fx.draw(combinedFrame, 'front')
     combinedOut.fill(0)
     composite(combinedFrame, combinedOut, null, lightK)
-    combinedFrames.push(postProcessVfxFrame(combinedOut, nativeW, nativeH, w, h, crispPixelArt, alphaThreshold, ramp))
+    combinedFrames.push(postProcessVfxFrame(combinedOut, nativeW, nativeH, w, h, crispPixelArt, alphaThreshold, ramp, userScale))
   }
 
   return {
@@ -333,31 +396,52 @@ export async function previewVfxFrames(
     loop: isLoop,
     warmupUsed,
     crispPixelArt,
+    hasBackPass: hasOpaquePixels(backFrames),
+    hasFrontPass: hasOpaquePixels(frontFrames),
     backFrames,
     frontFrames,
     combinedFrames,
   }
 }
 
-/** Alpha-over helper for live composited previews (pure, non-mutating). */
-export function alphaOverRgba(bottom: Uint8ClampedArray, top: Uint8ClampedArray): Uint8ClampedArray {
+/** Alpha-over helper with optional blend mode and opacity for live composited previews (pure, non-mutating). */
+export function alphaOverRgba(
+  bottom: Uint8ClampedArray,
+  top: Uint8ClampedArray,
+  opts?: { blend?: BlendMode; opacity?: number },
+): Uint8ClampedArray {
   const out = new Uint8ClampedArray(bottom)
   if (bottom.length !== top.length) return out
+  const blend = opts?.blend
+  const opacity = opts?.opacity !== undefined ? Math.max(0, Math.min(1, opts.opacity)) : 1
+  if (opacity <= 0) return out
+  const useBlend = Boolean(blend && blend !== 'normal')
   for (let i = 0; i < out.length; i += 4) {
-    const sa = top[i + 3]! / 255
+    const sa = (top[i + 3]! / 255) * opacity
     if (sa <= 0) continue
-    if (sa >= 1 || out[i + 3]! === 0) {
+    const da = out[i + 3]! / 255
+    if (da <= 0) {
       out[i] = top[i]!
       out[i + 1] = top[i + 1]!
       out[i + 2] = top[i + 2]!
-      out[i + 3] = top[i + 3]!
+      out[i + 3] = Math.round(sa * 255)
       continue
     }
-    const da = out[i + 3]! / 255
+    const rSrc = useBlend ? blendChannel(blend, top[i]!, out[i]!) : top[i]!
+    const gSrc = useBlend ? blendChannel(blend, top[i + 1]!, out[i + 1]!) : top[i + 1]!
+    const bSrc = useBlend ? blendChannel(blend, top[i + 2]!, out[i + 2]!) : top[i + 2]!
+    if (sa >= 1 && !useBlend) {
+      out[i] = rSrc
+      out[i + 1] = gSrc
+      out[i + 2] = bSrc
+      out[i + 3] = 255
+      continue
+    }
     const oa = sa + da * (1 - sa)
-    out[i] = Math.round((top[i]! * sa + out[i]! * da * (1 - sa)) / oa)
-    out[i + 1] = Math.round((top[i + 1]! * sa + out[i + 1]! * da * (1 - sa)) / oa)
-    out[i + 2] = Math.round((top[i + 2]! * sa + out[i + 2]! * da * (1 - sa)) / oa)
+    const invDa = 1 - da
+    out[i] = Math.round(((invDa * top[i]! + da * rSrc) * sa + out[i]! * da * (1 - sa)) / oa)
+    out[i + 1] = Math.round(((invDa * top[i + 1]! + da * gSrc) * sa + out[i + 1]! * da * (1 - sa)) / oa)
+    out[i + 2] = Math.round(((invDa * top[i + 2]! + da * bSrc) * sa + out[i + 2]! * da * (1 - sa)) / oa)
     out[i + 3] = Math.round(oa * 255)
   }
   return out
@@ -369,10 +453,17 @@ export async function generateVfx(opts: VfxRenderOptions, beforeCommit?: () => v
     const project = bus.getProject()
     const target: VfxTarget = opts.target ?? 'new_clip'
     const depth: VfxDepthMode = opts.depth ?? (target === 'current_clip' ? 'split' : 'combined')
+    const anchor: VfxDepthAnchor = opts.anchor ?? 'clip'
     const origin: CommandOrigin = opts.origin ?? 'mcp'
+    const blend: BlendMode | undefined = opts.blend && opts.blend !== 'normal' ? opts.blend : undefined
+    const opacity: number | undefined =
+      typeof opts.opacity === 'number' && Number.isFinite(opts.opacity)
+        ? Math.max(0.05, Math.min(1, opts.opacity))
+        : undefined
 
     // Resolve target clip if overlaying onto an existing clip
-    const activeClipId = useEditor.getState().activeClipId
+    const editorState = useEditor.getState()
+    const activeClipId = editorState.activeClipId
     const existingClip =
       target === 'current_clip'
         ? (opts.clipId ? project.clips.find((c) => c.id === opts.clipId) : undefined) ??
@@ -385,6 +476,10 @@ export async function generateVfx(opts: VfxRenderOptions, beforeCommit?: () => v
         error: { code: 'vfx_no_clip', message: 'No clip found to apply VFX onto.' },
       }
     }
+    const resolvedAnchorLayerId =
+      target === 'current_clip' && anchor === 'active_layer'
+        ? opts.anchorLayerId ?? editorState.activeLayerId
+        : undefined
 
     // ---- the APP owns accuracy: resolve fuzzy names, auto palette ---------
     let resolvedId = ''
@@ -434,6 +529,12 @@ export async function generateVfx(opts: VfxRenderOptions, beforeCommit?: () => v
     beforeCommit?.()
 
     const writeFramesToLayer = (clipId: string, layerId: string, buffers: Uint8ClampedArray[]) => {
+      if (blend || (opacity !== undefined && opacity < 1)) {
+        const patch: { blend?: BlendMode; opacity?: number } = {}
+        if (blend) patch.blend = blend
+        if (opacity !== undefined && opacity < 1) patch.opacity = opacity
+        bus.execute('layer.setProps', { clipId, layerId, patch }, origin)
+      }
       const live = bus.getProject().clips.find((c) => c.id === clipId)!
       for (let idx = 0; idx < live.frames.length; idx++) {
         const frame = live.frames[idx]!
@@ -446,44 +547,67 @@ export async function generateVfx(opts: VfxRenderOptions, beforeCommit?: () => v
       }
     }
 
+    const reorderLayerRelative = (clipId: string, layerId: string, position: 'below' | 'above') => {
+      const live = bus.getProject().clips.find((c) => c.id === clipId)!
+      const currentIdx = live.layers.findIndex((l) => l.id === layerId)
+      if (currentIdx === -1) return
+      if (resolvedAnchorLayerId) {
+        const anchorIdx = live.layers.findIndex((l) => l.id === resolvedAnchorLayerId)
+        if (anchorIdx !== -1) {
+          const targetIdx = position === 'below' ? anchorIdx : Math.min(live.layers.length - 1, anchorIdx + 1)
+          if (targetIdx !== currentIdx) {
+            bus.execute('layer.reorder', { clipId, layerId, to: targetIdx }, origin)
+          }
+          return
+        }
+      }
+      if (position === 'below' && currentIdx !== 0) {
+        bus.execute('layer.reorder', { clipId, layerId, to: 0 }, origin)
+      }
+    }
+
     const commitLayersForClip = (clipId: string): string[] => {
       const created: string[] = []
       if (depth === 'split') {
-        const hasBack = hasOpaquePixels(seq.backFrames)
-        const hasFront = hasOpaquePixels(seq.frontFrames)
+        const hasBack = seq.hasBackPass
+        const hasFront = seq.hasFrontPass
         if (hasBack) {
           bus.execute('layer.add', { clipId, name: `${baseName} (Back)` }, origin)
           const backLayer = bus.getProject().clips.find((c) => c.id === clipId)!.layers.slice(-1)[0]!
-          bus.execute('layer.reorder', { clipId, layerId: backLayer.id, to: 0 }, origin)
+          reorderLayerRelative(clipId, backLayer.id, 'below')
           writeFramesToLayer(clipId, backLayer.id, seq.backFrames)
           created.push(backLayer.id)
         }
         if (hasFront) {
           bus.execute('layer.add', { clipId, name: `${baseName} (Front)` }, origin)
           const frontLayer = bus.getProject().clips.find((c) => c.id === clipId)!.layers.slice(-1)[0]!
+          reorderLayerRelative(clipId, frontLayer.id, 'above')
           writeFramesToLayer(clipId, frontLayer.id, seq.frontFrames)
           created.push(frontLayer.id)
         }
         if (created.length === 0) {
           bus.execute('layer.add', { clipId, name: baseName }, origin)
           const fallbackLayer = bus.getProject().clips.find((c) => c.id === clipId)!.layers.slice(-1)[0]!
+          reorderLayerRelative(clipId, fallbackLayer.id, 'above')
           writeFramesToLayer(clipId, fallbackLayer.id, seq.combinedFrames)
           created.push(fallbackLayer.id)
         }
       } else if (depth === 'back') {
         bus.execute('layer.add', { clipId, name: `${baseName} (Back)` }, origin)
         const backLayer = bus.getProject().clips.find((c) => c.id === clipId)!.layers.slice(-1)[0]!
-        bus.execute('layer.reorder', { clipId, layerId: backLayer.id, to: 0 }, origin)
+        reorderLayerRelative(clipId, backLayer.id, 'below')
         writeFramesToLayer(clipId, backLayer.id, seq.combinedFrames)
         created.push(backLayer.id)
       } else if (depth === 'front') {
         bus.execute('layer.add', { clipId, name: `${baseName} (Front)` }, origin)
         const frontLayer = bus.getProject().clips.find((c) => c.id === clipId)!.layers.slice(-1)[0]!
+        reorderLayerRelative(clipId, frontLayer.id, 'above')
         writeFramesToLayer(clipId, frontLayer.id, seq.combinedFrames)
         created.push(frontLayer.id)
       } else {
         bus.execute('layer.add', { clipId, name: target === 'new_clip' ? 'vfx' : baseName }, origin)
         const layer = bus.getProject().clips.find((c) => c.id === clipId)!.layers.slice(-1)[0]!
+        reorderLayerRelative(clipId, layer.id, 'above')
         writeFramesToLayer(clipId, layer.id, seq.combinedFrames)
         created.push(layer.id)
       }

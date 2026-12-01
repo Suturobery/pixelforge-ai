@@ -1,6 +1,6 @@
 # PixelForge AI — Development & Testing Guide
 
-> **Status: current (`v0.9.7`).** Covers local setup, running the web studio, Electron desktop app,
+> **Status: current (`v0.9.8`).** Covers local setup, running the web studio, Electron desktop app,
 > and local MCP server, plus every automated test suite and CI check. For the packaging and release
 > pipeline, see [Desktop app](desktop-app.md#packaging-and-release). For the documentation index,
 > see [docs/README.md](README.md).
