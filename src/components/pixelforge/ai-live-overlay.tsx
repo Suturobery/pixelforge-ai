@@ -158,14 +158,18 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
     const draw = () => {
       const now = Date.now()
       const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
-      const targetW = Math.max(1, Math.round(cssW * dpr))
-      const targetH = Math.max(1, Math.round(cssH * dpr))
+      // Cap backing store to <= 2048px per axis so zooming a 256×256 canvas to 64×
+      // never exceeds browser GPU texture limits (~16 MB max vs 4.29 GB).
+      const maxDim = Math.max(1, cssW, cssH)
+      const backingScale = Math.min(dpr, 2048 / maxDim)
+      const targetW = Math.max(1, Math.round(cssW * backingScale))
+      const targetH = Math.max(1, Math.round(cssH * backingScale))
       if (cv.width !== targetW || cv.height !== targetH) {
         cv.width = targetW
         cv.height = targetH
       }
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0)
       ctx.clearRect(0, 0, cssW, cssH)
 
       let anyAlive = false

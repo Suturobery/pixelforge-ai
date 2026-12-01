@@ -539,7 +539,7 @@ export class McpHost {
             },
             brain: {
               available: true,
-              note: 'brain_ask / brain_plan_goal run editor-side with the artist\'s configured reasoning provider; interpretation (brain_interpret_prompt) is deterministic and free.',
+              note: 'Second Brain coordination uses the task board (brain_get_tasks / brain_claim_task / brain_complete_task) and deterministic prompt interpretation (brain_interpret_prompt).',
             },
           },
           summary: 'brain status: editor ' + (this.link.connected ? 'connected' : 'offline'),

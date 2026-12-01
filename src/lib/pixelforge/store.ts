@@ -280,6 +280,10 @@ export interface EditorState {
   docVersion: number
   /** Bumped on every document replacement (new/load) — view-reset hooks. */
   loadEpoch: number
+  /** Bumped whenever the canvas viewport should re-fit and re-center. */
+  fitEpoch: number
+  /** One-shot request for CanvasStage to zoom around the safe-area center (keyboard +/-). */
+  zoomByRequest: { id: number; factor: number } | null
   // web-testbed persistence id (NOT part of the core document)
   projectId: string | null
   // active pointers (view state — v2 layer ids are clip-wide, so layer
@@ -368,7 +372,7 @@ export interface EditorState {
   newProject: (p: Project, opts?: { dirty?: boolean }) => void
   loadProject: (p: Project, opts?: { projectId?: string | null; filePath?: string | null }) => void
   setName: (name: string) => void
-  resizeCanvas: (w: number, h: number) => void
+  resizeCanvas: (w: number, h: number, anchor?: 'center' | 'top-left') => void
 
   // --- pixel stroke flow ---
   beginStroke: () => StrokeHandle | null
@@ -543,6 +547,8 @@ export interface EditorState {
   celScale: (factor: number) => void
   setZoom: (z: number) => void
   setPan: (x: number, y: number) => void
+  requestFitView: () => void
+  requestZoomBy: (factor: number) => void
   setShowGrid: (v: boolean) => void
   setTileSize: (v: TileSize) => void
   setTileSnap: (v: boolean) => void
@@ -590,6 +596,8 @@ export interface EditorState {
 
 let docVersionCounter = 0
 let loadEpochCounter = 0
+let fitEpochCounter = 0
+let zoomReqCounter = 0
 
 function syncFromBus(extra: Partial<EditorState> = {}): void {
   docVersionCounter += 1
@@ -640,6 +648,8 @@ export const useEditor = create<EditorState>()((set, get) => ({
   project: bus.getProject(),
   docVersion: 0,
   loadEpoch: 0,
+  fitEpoch: 0,
+  zoomByRequest: null,
   projectId: null,
   motionPreviewIssues: [],
   motionDraftParts: [],
@@ -707,6 +717,8 @@ export const useEditor = create<EditorState>()((set, get) => ({
     const appSettings = useAppSettings.getState()
     bus.setProject(p, { dirty: opts?.dirty ?? true })
     loadEpochCounter += 1
+    fitEpochCounter += 1
+    const safeInitialZoom = Math.max(MIN_ZOOM, Math.min(12, Math.floor(384 / Math.max(p.width, p.height)) || 1))
     set({
       projectId: null,
       filePath: null,
@@ -715,13 +727,15 @@ export const useEditor = create<EditorState>()((set, get) => ({
       activeLayerId: p.clips[0]?.layers.at(-1)?.id ?? p.clips[0]?.layers[0]?.id ?? '',
       savedAt: null,
       playing: false,
-      zoom: 12,
+      zoom: safeInitialZoom,
       panX: 0,
       panY: 0,
       showGrid: appSettings.showGridDefault,
       onionSkin: appSettings.onionSkinDefault,
       selection: null,
+      tileBrush: null,
       loadEpoch: loadEpochCounter,
+      fitEpoch: fitEpochCounter,
     })
     syncFromBus()
   },
@@ -737,6 +751,8 @@ export const useEditor = create<EditorState>()((set, get) => ({
     }
     bus.setProject(p, { dirty: false })
     loadEpochCounter += 1
+    fitEpochCounter += 1
+    const safeInitialZoom = Math.max(MIN_ZOOM, Math.min(12, Math.floor(384 / Math.max(p.width, p.height)) || 1))
     set({
       projectId: opts?.projectId ?? null,
       filePath: opts?.filePath ?? null,
@@ -745,11 +761,13 @@ export const useEditor = create<EditorState>()((set, get) => ({
       activeLayerId: p.clips[0]?.layers.at(-1)?.id ?? p.clips[0]?.layers[0]?.id ?? '',
       savedAt: Date.now(),
       playing: false,
-      zoom: 12,
+      zoom: safeInitialZoom,
       panX: 0,
       panY: 0,
       selection: null,
+      tileBrush: null,
       loadEpoch: loadEpochCounter,
+      fitEpoch: fitEpochCounter,
     })
     syncFromBus()
   },
@@ -762,48 +780,21 @@ export const useEditor = create<EditorState>()((set, get) => ({
     }
   },
 
-  // canvas resize for the OPEN project: buffers are re-created at the new
-  // size with old pixels anchored top-left; bypasses tile history (full
-  // document replace, same as newProject/loadProject)
-  resizeCanvas: (w, h) => {
+  // Undoable canvas resize via CommandBus (`canvas.resize`): preserves history,
+  // shifts editable cel vectors alongside pixels, keeps linked cels linked, and
+  // defaults to 'center' so existing artwork stays centered in the new bounds.
+  resizeCanvas: (w, h, anchor = 'center') => {
     const W = Math.max(16, Math.min(256, Math.round(w)))
     const H = Math.max(16, Math.min(256, Math.round(h)))
     const p = bus.getProject()
     if (p.width === W && p.height === H) return
-    const remap = new Map<Uint8ClampedArray, Uint8ClampedArray>()
-    const resized = (buf: Uint8ClampedArray) => {
-      let out = remap.get(buf)
-      if (!out) {
-        out = new Uint8ClampedArray(W * H * 4)
-        const cw = Math.min(p.width, W)
-        const ch = Math.min(p.height, H)
-        for (let y = 0; y < ch; y++) {
-          out.set(buf.subarray(y * p.width * 4, y * p.width * 4 + cw * 4), y * W * 4)
-        }
-        remap.set(buf, out)
-      }
-      return out
+    try {
+      bus.execute('canvas.resize', { width: W, height: H, anchor }, ORIGIN)
+    } catch {
+      return
     }
-    const project: Project = {
-      ...p,
-      width: W,
-      height: H,
-      clips: p.clips.map((clip) => ({
-        ...clip,
-        frames: clip.frames.map((f) => {
-          const cels: typeof f.cels = {}
-          for (const [layerId, cel] of Object.entries(f.cels)) {
-            cels[layerId] = { ...cel, buffer: resized(cel.buffer) }
-          }
-          return { ...f, cels }
-        }),
-      })),
-    }
-    bus.setProject(project, { dirty: true })
-    // refit the view so the new canvas size is immediately visible
-    const zoom = Math.max(1, Math.min(24, Math.floor(384 / Math.max(W, H))))
-    set({ selection: null, zoom, panX: 0, panY: 0 })
-    syncFromBus()
+    fitEpochCounter += 1
+    set({ selection: null, tileBrush: null, fitEpoch: fitEpochCounter })
     toast({ title: `Canvas resized to ${W}×${H}` })
   },
 
@@ -1046,7 +1037,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
     if (!selection) return
     const w = Math.max(1, Math.round(target.w))
     const h = Math.max(1, Math.round(target.h))
-    if (w === selection.w && h === selection.h) return // identical footprint no-op
+    if (target.x === selection.x && target.y === selection.y && w === selection.w && h === selection.h) return // identical footprint no-op
     const refs = activeRefs(get())
     if (!refs) return
     try {
@@ -2197,6 +2188,14 @@ export const useEditor = create<EditorState>()((set, get) => ({
   },
   setZoom: (z) => set({ zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) }),
   setPan: (x, y) => set({ panX: x, panY: y }),
+  requestFitView: () => {
+    fitEpochCounter += 1
+    set({ fitEpoch: fitEpochCounter })
+  },
+  requestZoomBy: (factor) => {
+    zoomReqCounter += 1
+    set({ zoomByRequest: { id: zoomReqCounter, factor } })
+  },
   setShowGrid: (v) => set({ showGrid: v }),
   setTileSize: (v) => set((s) => ({
     tileSize: v,
@@ -2346,6 +2345,12 @@ export const useEditor = create<EditorState>()((set, get) => ({
 // stroke flow, document replacement)
 let lastBusUndoDepth = 0
 bus.onChange((ev) => {
+  // Defer React/Zustand mirror updates for intermediate commands inside a
+  // CommandBus transaction (batch, macro_run, import_frame_strip, VFX, etc.).
+  // When the outer transaction commits or rolls back, bus.inTransaction is
+  // false and the final event syncs the entire document once.
+  if (ev.reason === 'executed' && bus.inTransaction) return
+
   const prevDepth = lastBusUndoDepth
   const nextDepth = bus.historyStats().undoDepth
   lastBusUndoDepth = nextDepth

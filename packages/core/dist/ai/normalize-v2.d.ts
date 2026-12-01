@@ -140,14 +140,22 @@ export interface Normalize2Result {
  * transparent the corner-patch sampler is the fallback (same contract as
  * before), and a fully empty estimate falls back to white.
  */
-export declare function sampleBorderColorMedian(buf: Uint8Array | Uint8ClampedArray, w: number, h: number): [number, number, number];
+/**
+ * Detect whether the 1px outer border ring has an opaque background color.
+ * Returns `null` when the image already has a predominantly transparent border
+ * (< 25% opaque border pixels) so transparent-background PNGs never fall back
+ * to `[0, 0, 0]` black and accidentally erase dark outlines.
+ */
+export declare function detectOpaqueBorderColor(buf: Uint8Array | Uint8ClampedArray, w: number, h: number, alphaThreshold?: number): [number, number, number] | null;
+export declare function sampleBorderColorMedian(buf: Uint8Array | Uint8ClampedArray, w: number, h: number, alphaThreshold?: number): [number, number, number];
 /**
  * Trim to the content bounding box: the smallest rectangle that contains all
  * pixels that differ from a "background" definition — fully transparent px
- * plus (when removeBg is on) px within tolerance of the sampled border color.
+ * plus (when removeBg is on and an opaque border color exists) px within
+ * tolerance of the sampled border color.
  * A fully empty or fully uniform image returns the full rect (no trim).
  */
-export declare function trimContentBBox(buf: Uint8Array | Uint8ClampedArray, w: number, h: number, removeBg: boolean, bgTolerance: number): {
+export declare function trimContentBBox(buf: Uint8Array | Uint8ClampedArray, w: number, h: number, removeBg: boolean, bgTolerance: number, alphaThreshold?: number, borderColorOverride?: [number, number, number] | null): {
     x: number;
     y: number;
     w: number;
@@ -157,15 +165,16 @@ export declare function trimContentBBox(buf: Uint8Array | Uint8ClampedArray, w: 
  * Dominant-color grid downscale (§3.3 step 2). The source (already trimmed)
  * is covered by an exact targetW×targetH grid; per target cell the modal
  * color of the source block wins. Weights are center-weighted
- * (w = maxD + 1 − chebyshev(px, block center)), fully transparent px
- * (alpha < 128) only count when the whole block is transparent. Ties resolve
- * to the color closest to the block mean — never to scan order — so the
- * result is independent of iteration order and stable under future edits.
+ * (w = maxD + 1 − chebyshev(px, block center)). For large downscale blocks
+ * (> 4 source px), requires meaningful center-weighted opaque coverage (≥ 1/3)
+ * so silhouettes do not bloat on fractional downscales while small blocks
+ * (≤ 4 px) keep thin 1px outlines crisp. Ties resolve to the color closest to
+ * the block mean — never to scan order — so the result is deterministic.
  *
  * Returns a fresh buffer of exactly targetW×targetH. Output pixels are
  * either fully opaque (alpha 255) or fully transparent (alpha 0).
  */
-export declare function dominantColorDownscale(src: Uint8Array | Uint8ClampedArray, sw: number, sh: number, targetW: number, targetH: number): Uint8ClampedArray;
+export declare function dominantColorDownscale(src: Uint8Array | Uint8ClampedArray, sw: number, sh: number, targetW: number, targetH: number, alphaThreshold?: number): Uint8ClampedArray;
 /** Binary alpha: < threshold → 0, everything else → 255. In place. */
 export declare function applyAlphaThreshold(buf: Uint8ClampedArray, threshold?: number): void;
 /**

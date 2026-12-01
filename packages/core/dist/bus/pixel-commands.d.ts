@@ -40,6 +40,11 @@ export type PixelOp = ({
     size?: number;
     filled?: boolean;
     mirrorX?: boolean;
+} | {
+    op: 'polygon';
+    points: PixelPoint[];
+    filled?: boolean;
+    mirrorX?: boolean;
 } | ({
     op: 'fill';
 } & PixelPoint & {
@@ -65,13 +70,15 @@ export type PixelOp = ({
     op: 'rotateCCW';
     rect?: PixelRect;
 }
-/** Nearest-neighbor scale about the region's top-left corner. factor 0.5
- * downsamples (every-other-pixel), integers 2–8 duplicate pixels. Content
- * pushed outside the canvas is dropped; rect omitted = whole cel. */
+/** Nearest-neighbor scale of the region. factor 0.5 downsamples
+ * (every-other-pixel), integers 2–8 duplicate pixels. Anchor defaults to
+ * 'top-left' (backwards compatible) or 'center' to keep sprites centered.
+ * Content pushed outside the canvas is dropped; rect omitted = whole cel. */
  | {
     op: 'scale';
     factor: number;
     rect?: PixelRect;
+    anchor?: 'top-left' | 'center';
 }
 /** Free NN resample: scale the `rect` region into the explicit `to`
  * footprint (per-axis, uniform or not). Overwrites the destination area,

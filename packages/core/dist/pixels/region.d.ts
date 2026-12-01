@@ -42,7 +42,7 @@ export declare function rotateRegionCCWInPlace(buf: Uint8ClampedArray, W: number
  * rotate helpers). Returns the destination footprint (clipped) so callers
  * can keep selections in sync. Deterministic, interpolation-free.
  */
-export declare function scaleRegionInPlace(buf: Uint8ClampedArray, W: number, H: number, rect: PixelRect, factor: number): PixelRect;
+export declare function scaleRegionInPlace(buf: Uint8ClampedArray, W: number, H: number, rect: PixelRect, factor: number, anchor?: 'top-left' | 'center'): PixelRect;
 /**
  * Arbitrary nearest-neighbor resample of a rect region into a destination
  * footprint (free scaling). The source content is extracted, its area

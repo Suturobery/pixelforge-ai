@@ -231,8 +231,8 @@ export function analyzeSpriteQuality(input: AnalyzeSpriteQualityInput): QualityF
     });
   }
 
-  // 5. enclosed background residue
-  if (opts.removeBg) {
+  // 5. enclosed background residue (skip when source already had a transparent border)
+  if (opts.removeBg && stats.bgColor !== 'transparent') {
     const bg = parseHexToRgb(stats.bgColor) ?? [255, 255, 255];
     const tol2 = opts.bgTolerance * opts.bgTolerance;
     let residueComponents = 0;

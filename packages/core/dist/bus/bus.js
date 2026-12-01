@@ -263,10 +263,16 @@ class CommandBus {
                 ? (0, access_1.setCelEverywhere)(this.project, params.clipId, params.layerId, { buffer: original, linked: true })
                 : (0, access_1.setCel)(this.project, params.clipId, params.frameId, params.layerId, { buffer: original, linked: false });
         }
+        const existingVectors = loc.cel?.vectors?.length ? loc.cel.vectors : undefined;
+        const makeCel = (buffer, linked) => ({
+            ...(existingVectors ? { vectors: existingVectors } : {}),
+            buffer,
+            linked,
+        });
         const working = (0, buffers_1.cloneBuffer)(original);
         this.project = (loc.layer.linked
-            ? (0, access_1.setCelEverywhere)(this.project, params.clipId, params.layerId, { buffer: working, linked: true })
-            : (0, access_1.setCel)(this.project, params.clipId, params.frameId, params.layerId, { buffer: working, linked: false }));
+            ? (0, access_1.setCelEverywhere)(this.project, params.clipId, params.layerId, makeCel(working, true))
+            : (0, access_1.setCel)(this.project, params.clipId, params.frameId, params.layerId, makeCel(working, false)));
         this.stroke = { params: { ...params }, original, startedAt: Date.now() };
         this.emit({ reason: 'stroke-started', project: this.project });
         return { width, height, buffer: working };
@@ -299,19 +305,20 @@ class CommandBus {
             return finish(false, { discarded: true });
         }
         const { width, height } = this.project;
+        const keepVecs = loc.cel?.vectors?.length ? { vectors: loc.cel.vectors } : {};
         if (!changed) {
             // Restore the original buffer object — exact pre-stroke state.
             this.project = (loc.layer.linked
-                ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { buffer: st.original, linked: true })
-                : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { buffer: st.original, linked: false }));
+                ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { ...keepVecs, buffer: st.original, linked: true })
+                : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { ...keepVecs, buffer: st.original, linked: false }));
             return finish(false);
         }
         const working = loc.cel ? loc.cel.buffer : new Uint8ClampedArray(width * height * 4);
         const tiles = (0, tile_1.extractTileDiff)(st.original, working, width, height);
         if (tiles.length === 0) {
             this.project = (loc.layer.linked
-                ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { buffer: st.original, linked: true })
-                : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { buffer: st.original, linked: false }));
+                ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { ...keepVecs, buffer: st.original, linked: true })
+                : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { ...keepVecs, buffer: st.original, linked: false }));
             return finish(false);
         }
         const entry = (0, engine_1.makePixelEntry)(label, origin, {
@@ -326,8 +333,8 @@ class CommandBus {
         this.engine.push(entry);
         this.dirty = true;
         this.project = (loc.layer.linked
-            ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { buffer: working, linked: true })
-            : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { buffer: working, linked: false }));
+            ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { ...keepVecs, buffer: working, linked: true })
+            : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { ...keepVecs, buffer: working, linked: false }));
         // Journal hooks (Task 4): the committed stroke emits a REPLAYABLE payload
         // (a single setBuffer pixel op) so completed brush strokes survive a crash
         // via journal replay, not only via the autosave snapshot. The recorder
@@ -350,9 +357,10 @@ class CommandBus {
         this.stroke = null;
         const loc = (0, access_1.locateCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId);
         if (loc) {
+            const keepVecs = loc.cel?.vectors?.length ? { vectors: loc.cel.vectors } : {};
             this.project = (loc.layer.linked
-                ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { buffer: st.original, linked: true })
-                : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { buffer: st.original, linked: false }));
+                ? (0, access_1.setCelEverywhere)(this.project, st.params.clipId, st.params.layerId, { ...keepVecs, buffer: st.original, linked: true })
+                : (0, access_1.setCel)(this.project, st.params.clipId, st.params.frameId, st.params.layerId, { ...keepVecs, buffer: st.original, linked: false }));
         }
         this.emit({ reason: 'stroke-cancelled', project: this.project, origin });
     }

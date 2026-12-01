@@ -193,8 +193,8 @@ function analyzeSpriteQuality(input) {
             hint: 'Enable stray cleanup (Advanced) and re-run, or clean the pixels by hand after import.',
         });
     }
-    // 5. enclosed background residue
-    if (opts.removeBg) {
+    // 5. enclosed background residue (skip when source already had a transparent border)
+    if (opts.removeBg && stats.bgColor !== 'transparent') {
         const bg = parseHexToRgb(stats.bgColor) ?? [255, 255, 255];
         const tol2 = opts.bgTolerance * opts.bgTolerance;
         let residueComponents = 0;

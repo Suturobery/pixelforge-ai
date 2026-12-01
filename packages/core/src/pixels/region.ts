@@ -152,21 +152,26 @@ export function scaleRegionInPlace(
   W: number,
   H: number,
   rect: PixelRect,
-  factor: number
+  factor: number,
+  anchor: 'top-left' | 'center' = 'top-left',
 ): PixelRect {
   const r = clampRect(rect, W, H);
   if (!r) return { x: rect.x, y: rect.y, w: 0, h: 0 };
   const down = factor < 1;
   const fw = down ? Math.max(1, Math.ceil(r.w / 2)) : r.w * factor;
   const fh = down ? Math.max(1, Math.ceil(r.h / 2)) : r.h * factor;
+  const originX = anchor === 'center' ? r.x + Math.floor((r.w - fw) / 2) : r.x;
+  const originY = anchor === 'center' ? r.y + Math.floor((r.h - fh) / 2) : r.y;
   const src = extractRegion(buf, W, H, r);
   clearRegionInPlace(buf, W, H, r);
   for (let j = 0; j < fh; j++) {
-    const dy = r.y + j;
+    const dy = originY + j;
+    if (dy < 0) continue;
     if (dy >= H) break; // footprint clipped by the canvas bottom
     const sy = down ? j * 2 : Math.floor(j / factor);
     for (let i = 0; i < fw; i++) {
-      const dx = r.x + i;
+      const dx = originX + i;
+      if (dx < 0) continue;
       if (dx >= W) break; // footprint clipped by the canvas right edge
       const sx = down ? i * 2 : Math.floor(i / factor);
       const si = (sy * r.w + sx) * 4;
@@ -177,14 +182,14 @@ export function scaleRegionInPlace(
       buf[di + 3] = src[si + 3];
     }
   }
-  // destination footprint anchored at the same top-left (clipped to canvas)
-  const cx = Math.max(0, Math.min(r.x, W));
-  const cy = Math.max(0, Math.min(r.y, H));
+  // destination footprint clipped to canvas
+  const cx = Math.max(0, Math.min(originX, W));
+  const cy = Math.max(0, Math.min(originY, H));
   return {
     x: cx,
     y: cy,
-    w: Math.max(0, Math.min(r.x + fw, W) - cx),
-    h: Math.max(0, Math.min(r.y + fh, H) - cy),
+    w: Math.max(0, Math.min(originX + fw, W) - cx),
+    h: Math.max(0, Math.min(originY + fh, H) - cy),
   };
 }
 

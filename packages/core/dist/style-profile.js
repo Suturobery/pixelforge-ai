@@ -7,7 +7,7 @@
  * bounded data and become descriptive prompt tags only at the AI boundary.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_STYLE_PROFILE = exports.STYLE_CAMERA_ANGLES = exports.STYLE_PALETTE_MODES = exports.STYLE_OUTLINES = exports.STYLE_LIGHTING = exports.STYLE_FEEDBACK_CUE_MAX = exports.STYLE_FEEDBACK_MAX_CUES = exports.STYLE_REFERENCE_SIZES = exports.STYLE_REFERENCE_MAX_PNG_BASE64 = exports.STYLE_REFERENCE_MAX_LABEL = exports.STYLE_PROFILE_MAX_REFERENCES = exports.STYLE_PROFILE_MAX_NOTES = exports.STYLE_PROFILE_MAX_DIRECTION = exports.STYLE_PROFILE_MAX_NAME = void 0;
+exports.DEFAULT_STYLE_PROFILE = exports.STYLE_ANCHOR_OUTLINES = exports.STYLE_CAMERA_ANGLES = exports.STYLE_PALETTE_MODES = exports.STYLE_OUTLINES = exports.STYLE_LIGHTING = exports.STYLE_FEEDBACK_CUE_MAX = exports.STYLE_FEEDBACK_MAX_CUES = exports.STYLE_REFERENCE_SIZES = exports.STYLE_REFERENCE_MAX_PNG_BASE64 = exports.STYLE_REFERENCE_MAX_LABEL = exports.STYLE_PROFILE_MAX_REFERENCES = exports.STYLE_PROFILE_MAX_NOTES = exports.STYLE_PROFILE_MAX_DIRECTION = exports.STYLE_PROFILE_MAX_NAME = void 0;
 exports.defaultStyleProfile = defaultStyleProfile;
 exports.parseStyleProfile = parseStyleProfile;
 exports.cloneStyleProfile = cloneStyleProfile;
@@ -27,6 +27,7 @@ exports.STYLE_LIGHTING = ['top-left', 'top', 'front', 'flat'];
 exports.STYLE_OUTLINES = ['dark-1px', 'light-1px', 'none'];
 exports.STYLE_PALETTE_MODES = ['enforce', 'prefer', 'none'];
 exports.STYLE_CAMERA_ANGLES = ['side view', 'front', '3/4 view', 'top-down', 'isometric'];
+exports.STYLE_ANCHOR_OUTLINES = ['dark-ink', 'sel-out', 'lineless'];
 exports.DEFAULT_STYLE_PROFILE = Object.freeze({
     enabled: true,
     name: 'Project style',
@@ -131,18 +132,66 @@ function parseStyleFeedback(value) {
         return null;
     return { prefer, avoid };
 }
+function parseStyleAnchor(value) {
+    if (value === undefined || value === null)
+        return undefined;
+    if (!isRecord(value))
+        return null;
+    if (!validString(value.label, 64) ||
+        !value.label.trim() ||
+        !isSafeId(value.clipId) ||
+        typeof value.frameIndex !== 'number' ||
+        !Number.isInteger(value.frameIndex) ||
+        value.frameIndex < 0 ||
+        typeof value.canvasWidth !== 'number' ||
+        typeof value.canvasHeight !== 'number' ||
+        typeof value.spriteWidth !== 'number' ||
+        typeof value.spriteHeight !== 'number' ||
+        typeof value.heightRatio !== 'number' ||
+        typeof value.bottomMargin !== 'number' ||
+        typeof value.craftScore !== 'number' ||
+        typeof value.pinnedAt !== 'number' ||
+        !exports.STYLE_ANCHOR_OUTLINES.includes(value.outlineStyle) ||
+        !Array.isArray(value.paletteUsed) ||
+        value.paletteUsed.length > 32) {
+        return null;
+    }
+    const paletteUsed = [];
+    for (const hex of value.paletteUsed) {
+        if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex))
+            return null;
+        paletteUsed.push(hex.toLowerCase());
+    }
+    return {
+        label: value.label.trim(),
+        clipId: value.clipId,
+        frameIndex: value.frameIndex,
+        canvasWidth: Math.max(1, Math.round(value.canvasWidth)),
+        canvasHeight: Math.max(1, Math.round(value.canvasHeight)),
+        spriteWidth: Math.max(1, Math.round(value.spriteWidth)),
+        spriteHeight: Math.max(1, Math.round(value.spriteHeight)),
+        heightRatio: Math.max(0, Math.min(1, Number(value.heightRatio))),
+        bottomMargin: Math.max(0, Math.round(value.bottomMargin)),
+        outlineStyle: value.outlineStyle,
+        paletteUsed,
+        craftScore: Math.max(0, Math.min(100, Math.round(value.craftScore))),
+        pinnedAt: Math.round(value.pinnedAt),
+    };
+}
 /** Strict boundary parser for saved files, UI commands, and future MCP calls. */
 function parseStyleProfile(value) {
     if (!isRecord(value))
         return null;
     const references = parseStyleReferences(value.references);
     const feedback = parseStyleFeedback(value.feedback);
+    const anchor = parseStyleAnchor(value.anchor);
     const cameraAngle = value.cameraAngle === undefined
         ? undefined
         : exports.STYLE_CAMERA_ANGLES.includes(value.cameraAngle)
             ? value.cameraAngle
             : null;
     if (cameraAngle === null ||
+        anchor === null ||
         typeof value.enabled !== 'boolean' ||
         !validString(value.name, exports.STYLE_PROFILE_MAX_NAME) ||
         !validString(value.artDirection, exports.STYLE_PROFILE_MAX_DIRECTION) ||
@@ -171,6 +220,7 @@ function parseStyleProfile(value) {
         notes: value.notes.trim(),
         references,
         feedback,
+        ...(anchor !== undefined ? { anchor } : {}),
     };
 }
 function cloneStyleProfile(profile) {
@@ -178,6 +228,7 @@ function cloneStyleProfile(profile) {
         ...profile,
         references: profile.references.map((reference) => ({ ...reference })),
         feedback: { prefer: [...(profile.feedback?.prefer ?? [])], avoid: [...(profile.feedback?.avoid ?? [])] },
+        ...(profile.anchor ? { anchor: { ...profile.anchor, paletteUsed: [...profile.anchor.paletteUsed] } } : {}),
     };
 }
 /** Deterministic, provider-neutral tags. The user's creative prompt stays first. */
@@ -198,11 +249,15 @@ function styleProfilePromptTags(profile) {
         'light-1px': 'consistent light 1-pixel outline',
         none: null,
     };
+    const anchorTag = profile.anchor
+        ? `match hero style anchor "${profile.anchor.label}": ~${profile.anchor.spriteWidth}×${profile.anchor.spriteHeight}px silhouette on ${profile.anchor.canvasWidth}×${profile.anchor.canvasHeight} canvas, ${profile.anchor.bottomMargin}px ground margin, ${profile.anchor.outlineStyle} outline`
+        : null;
     return [
         `project art direction: ${profile.artDirection}`,
         lighting[profile.lighting],
         outline[profile.outline],
         profile.cameraAngle ? `camera angle: ${profile.cameraAngle}` : null,
+        anchorTag,
         profile.paletteMode === 'enforce' ? 'use only the supplied project palette' : null,
         profile.paletteMode === 'prefer' ? 'prefer the supplied project palette' : null,
         profile.transparentBackground ? 'isolated subject intended for a transparent background' : null,

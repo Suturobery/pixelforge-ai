@@ -31,8 +31,11 @@ native saves, and the golden tests.
 - One JSON per exported **image** — a multi-clip export emits N sheets + N
   JSONs, each self-describing. There is no manifest file to drift out of sync.
 - PNG encoding: 8-bit RGBA (color type 6), filter 0, non-interlaced.
-- **No scaling is ever applied** — exported pixels are the project's native
-  pixel grid. (Nearest-neighbor scaling is explicitly out of scope.)
+- **Optional integer nearest-neighbor export scaling (`1×`, `2×`, `4×`, `8×`, `16×`)**:
+  The export dialog and `@pixelforge/core` (`upscaleRgbaNearest`) support crisp
+  integer nearest-neighbor scaling. At `1×` (the default), exported pixels match
+  the project's native pixel grid 1:1. When an integer scale `> 1` is selected,
+  exported images and frame coordinates are scaled crisply without interpolation.
 
 ---
 

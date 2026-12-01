@@ -74,10 +74,11 @@ export type PixelOp =
   | { op: 'flipV'; rect?: PixelRect }
   | { op: 'rotateCW'; rect?: PixelRect }
   | { op: 'rotateCCW'; rect?: PixelRect }
-  /** Nearest-neighbor scale about the region's top-left corner. factor 0.5
-   * downsamples (every-other-pixel), integers 2–8 duplicate pixels. Content
-   * pushed outside the canvas is dropped; rect omitted = whole cel. */
-  | { op: 'scale'; factor: number; rect?: PixelRect }
+  /** Nearest-neighbor scale of the region. factor 0.5 downsamples
+   * (every-other-pixel), integers 2–8 duplicate pixels. Anchor defaults to
+   * 'top-left' (backwards compatible) or 'center' to keep sprites centered.
+   * Content pushed outside the canvas is dropped; rect omitted = whole cel. */
+  | { op: 'scale'; factor: number; rect?: PixelRect; anchor?: 'top-left' | 'center' }
   /** Free NN resample: scale the `rect` region into the explicit `to`
    * footprint (per-axis, uniform or not). Overwrites the destination area,
    * clears the source, clips to the canvas. Powers the interactive
@@ -273,7 +274,7 @@ export const applyPixelOpsCommand: CommandDefinition<ApplyPixelOpsPayload> = {
           const rect = (op as { rect?: PixelRect }).rect;
           const scope = rect ? clampRect(rect, width, height) : { x: 0, y: 0, w: width, h: height };
           if (!scope) break; // rect fully outside the canvas → visual no-op
-          scaleRegionInPlace(base, width, height, scope, op.factor);
+          scaleRegionInPlace(base, width, height, scope, op.factor, op.anchor ?? 'top-left');
           break;
         }
         case 'scaleTo':

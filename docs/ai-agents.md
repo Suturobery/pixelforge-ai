@@ -20,7 +20,14 @@ the `import_image_as_layer` tool.
 
 ## Connecting an assistant
 
-### Pair
+### 1-Click IDE Auto-Setup (Desktop)
+
+In the desktop app, open **Settings → AI connection** and click **Connect** next to any detected
+IDE (**Cursor, Claude Code, Codex, Windsurf, or Antigravity**). PixelForge issues a dedicated
+loopback token, backs up the existing config to `.pixelforge.bak`, and writes the MCP entry
+automatically (JSON config or Codex TOML). Reload/restart your IDE once and you are ready to paint.
+
+### Manual pairing (any MCP client)
 
 1. In PixelForge open **Settings → AI connection**, turn on **Enable MCP server**, and check that the
    status line shows the server and a connected editor.
@@ -55,7 +62,7 @@ to the Streamable HTTP endpoint.
 
 | Variable | Meaning |
 | --- | --- |
-| `PF_MCP_URL` | Endpoint. Defaults to `http://127.0.0.1:3030/mcp`. Must be loopback http(s) |
+| `PF_MCP_URL` | Endpoint. Defaults to `http://127.0.0.1:3030/mcp`. Strictly locked to loopback `http://127.0.0.1:<port>/mcp` (or `http://localhost:<port>/mcp`) |
 | `PF_MCP_TOKEN` | Required. The paired client token |
 
 ### Verify a pairing
@@ -69,9 +76,9 @@ The tier is fixed when the pairing code is generated. A higher tier includes eve
 
 | Tier | Name in the UI | Grants | Tools |
 | --- | --- | --- | --- |
-| `L0` | Read-only | Inspect state, frames, palette, style validation, asset set consistency, animation preview, knowledge, the task board, the operation log | 23 |
-| `L1` | Read + undoable edits | Painting, editable pixel-perfect vectors, frame/layer/clip edits, non-destructive layer modifiers, timing and tags, palette colors & hue-shifted ramps, imports, VFX, motion presets, macros, batch, undo/redo, claiming and finishing tasks | 57 |
-| `L2` | Edits + destructive and disk operations | Deletes, canvas resize, `replace_color`, `set_palette`, library palettes, exports, `save_project`, trash purge | 13 |
+| `L0` | Read-only | Inspect state, frames, layers, regions, contact sheet, palette, templates, style validation, asset set consistency, animation preview, studio focus/view, knowledge, snapshots list, the task board, the operation log | 30 |
+| `L1` | Read + undoable edits | Painting, shapes, editable pixel-perfect vectors, starter templates, sprite skins, frame/layer/clip edits, non-destructive layer modifiers, timing and tags, palette colors & hue-shifted ramps, tileset stamping & level rooms, imports, VFX, motion presets, snapshots, macros, batch, undo/redo, claiming and finishing tasks | 65 |
+| `L2` | Edits + destructive and disk operations | Deletes, canvas resize & auto-trim, `replace_color`, `set_palette`, library palettes, Aseprite import, snapshot restore, exports (`sheet`, `atlas`, `godot_tres`, `gif`), `save_project`, trash purge | 16 |
 | `L3` | Full project control | Same as `L2`. No tool is registered at `L3` today | 0 |
 
 A tier is checked twice: by the server before relaying, and by argument validation in the
@@ -106,9 +113,11 @@ Every tool returns the same shape, as JSON text and as `structuredContent`:
 ```
 
 On failure `ok` is `false`, the MCP result has `isError: true`, and `error` is
-`{ code, message, hint? }`. `get_frame_png` and `preview_animation` also return native PNG
-image content, so a client with vision can inspect pixels. A text-only client should say that
-visual review is pending.
+`{ code, message, hint? }`. Vision tools (`get_frame_png`, `get_layer_png`, `get_region_png`,
+`compare_frames_png`, `preview_animation`, `get_contact_sheet`, `compose_level_room`, and
+Auto-Eyes `autoPreviewPng` write responses) also return native MCP `image/png` content blocks so
+vision-capable clients can inspect pixels directly. A text-only client should report that visual
+review is pending.
 
 ## Argument conventions
 
@@ -139,12 +148,14 @@ In **Settings → AI Connection**, switch between **Compact Mode** (**28 core to
 | `get_project_state` | L0 | Editor | — | Name, size, palette, Style Lock, clips with layers, frames and durations, `activePointers`, live `artistContext` (selection rect, primary/secondary colors, active tool, mirrorX/Y, tiledWrap, `aiPaused`), trash count, dirty flag, `stateHash` |
 | `list_projects` | L0 | Editor | — | Saved projects: id, name, size, timestamps |
 | `get_clip` | L0 | Editor | clip reference | Layer stack, every frame with its duration and which layers have cels, tags, loop settings |
-| `get_frame_png` | L0 | Editor | clip, frame, `scale` 1 / 0.5 / 0.25 | One composited frame as a PNG image and data URL |
+| `get_frame_png` | L0 | Editor | clip, frame, `scale` 0.25 / 0.5 / 1 / 2 / 4 / 8, `showGrid` | One composited frame as a native PNG image block and data URL |
+| `get_contact_sheet` | L0 | Editor | optional `scale`, `maxFramesPerClip` | Side-by-side contact sheet PNG of every clip + proportion & palette metrics |
+| `list_templates` | L0 | Editor | — | Catalog of the 8 built-in 16-bit Starter Sprite Templates |
 | `get_palette` | L0 | Editor | — | Palette and the enforcement flag |
 | `validate_style` | L0 | Editor | clip, frame, `allowEdgeTouch` | Technical checks: size, crisp alpha, palette membership, transparent background, margins |
 | `analyze_pixel_craft` | L0 | Editor | clip, frame | Pixel craft score and exact locations of common artifacts |
 | `validate_asset_set` | L0 | Editor | optional `actorClipIds` | Checks each clip's representative frame against the project palette; selected actors are compared with the pinned hero's height, ground line and outline |
-| `preview_animation` | L0 | Editor | clip, `maxFrames` (1–64, default 32) | Ordered frame PNGs, the playback schedule and empty-frame invariants |
+| `preview_animation` | L0 | Editor | clip, `maxFrames` (1–64, default 32), `scale`, `showGrid` | Ordered frame PNGs, the playback schedule and empty-frame invariants |
 | `subscribe_events` | L0 | Editor | — | Current `stateHash` and how `projectChanged` notifications arrive |
 | `suggest_motion_preset` | L0 | Editor | `prompt` (≤500 chars) | A preset and parameters, from keyword matching. No model call |
 | `macro_list` | L0 | Editor | — | Saved macros |
@@ -186,8 +197,10 @@ In **Settings → AI Connection**, switch between **Compact Mode** (**28 core to
 | `open_project` | L1 | Editor | `projectId` | Same dirty guard |
 | `rename_project` | L1 | Editor | `name` | Renames the active document without changing artwork |
 | `save_project` | L2 | Editor | — | Saves to the current file. With no file yet, the app opens a native Save As dialog and waits for the human |
-| `resize_canvas` | L2 | Editor | `width`, `height`, `anchor` `top-left` or `center` | Content is shifted, never rescaled |
+| `resize_canvas` | L2 | Editor | `width`, `height`, `anchor` `center` (default) or `top-left` | Content (pixels + vectors) is shifted, never rescaled; viewport re-fits automatically |
+| `auto_trim` | L2 | Editor | optional `padding` (0–16, default 1) | Tightly trims transparent margins across all clips/frames to a centered bounding box (16–256px) |
 | `set_style_profile` | L1 | Editor | `profile` | Sets Style Lock. The whole profile object is required |
+| `pin_style_anchor` | L1 | Editor | clip, frame, optional `label` | Pins the current composited sprite as the project's Hero Style Anchor (height, ground line, outline, palette) |
 
 ### Frames
 
@@ -208,6 +221,8 @@ In **Settings → AI Connection**, switch between **Compact Mode** (**28 core to
 | `add_clip` | L1 | `name`, `fps`, `frameCount` (1–64) | New clip with its own layer stack |
 | `set_clip_props` | L1 | clip, `name`, `fps`, `loop`, `loopMode` | `loopMode` is `forward`, `reverse` or `pingpong` |
 | `set_clip_tags` | L1 | clip, `tags` | Replaces named inclusive frame ranges such as `walk: 0–3` |
+| `reverse_clip` | L1 | clip | Reverses frame order across the clip in one undo step |
+| `bake_pingpong` | L1 | clip | Materializes a ping-pong loop into explicit forward+return frames |
 | `delete_clip` | L2 | clip | Goes to the project trash |
 
 ### Layers
@@ -230,11 +245,20 @@ All of these take clip, frame and layer references and are one undo step.
 | --- | --- | --- | --- |
 | `set_pixels` | L1 | `color`, `pixels` (1–2000 of `{ x, y, color? }`) | Per-pixel colour overrides the fallback. Out-of-canvas pixels are rejected |
 | `fill_rect` | L1 | `from`, `to`, `color`, `filled` | Filled by default |
+| `draw_line` | L1 | `from`, `to`, `color`, optional `size`, `mirrorX` | Crisp Bresenham pixel line |
+| `draw_ellipse` | L1 | `from`, `to`, `color`, `filled`, optional `size`, `mirrorX` | Midpoint pixel ellipse (clips cleanly at canvas edges) |
+| `draw_polygon` | L1 | `points` (2–64 `{x, y}`), `color`, `filled`, optional `mirrorX` | Scanline-filled or outlined pixel polygon |
+| `flood_fill` | L1 | `x`, `y`, `color`, optional `mirrorX` | 4-connected paint-bucket flood fill |
 | `replace_color` | L2 | `from`, `to` | Exact RGBA match on the cel |
+| `remap_palette` | L1 | `palette` (or target colors), optional `mode`, `allLayers` | Remaps pixels onto target colors via OKLab ramp or nearest match |
+| `create_skin_variants` | L1 | clip, `presets` (1–8 skin ids: `fire`, `ice`, `poison`, `shadow`, `royal`, `cyber`, `gb`, `stone`) | Clones the active clip into palette-swapped skin variant clips |
+| `generate_template` | L1 | clip, frame, `templateId`, optional `autoTagParts`, `name` | Drops a palette-locked 16-bit starter sprite template onto a new layer (+ optional Motion parts) |
+| `stamp_tiles` | L1 | clip, frame, layer, `sourceClip*`, `tileSize` (`8–64`), `stamps[]` | Stamps rotated/flipped tileset cells onto the canvas in one undo step |
 | `flip_frame` | L1 | `axis` `horizontal` or `vertical`, optional `rect` | Mirror a cel or a region |
 | `rotate_frame` | L1 | `direction` `cw` or `ccw`, optional square `rect` | 90° rotation |
 | `shift_frame` | L1 | `dx`, `dy` | Vacated pixels become transparent |
-| `beautify_layer` | L1 | `outline`, `shade` | 1 px outline plus directional shading on bottom and right edges |
+| `center_content` | L1 | optional `allLayers` | Automatically centers artwork (pixels + editable vectors) inside the canvas bounds |
+| `beautify_layer` | L1 | `outline`, `selOut`, `shade`, `highlight`, `cleanDoubles`, `paletteLock` | 1 px solid or hue-shifted Sel-Out outline, directional shading/highlights, L-corner double cleanup, and palette locking |
 | `set_vectors` | L1 | clip, frame, layer, `vectors` (0–64 shapes: `line`/`curve`/`rect`/`ellipse`/`polygon`) | Non-destructive pixel-perfect editable shapes rendered before Live FX modifiers |
 | `bake_vectors` | L1 | clip, frame, layer | Rasterizes editable vectors on the cel into permanent crisp pixels |
 
@@ -253,15 +277,15 @@ All of these take clip, frame and layer references and are one undo step.
 
 | Tool | Tier | Parameters | Notes |
 | --- | --- | --- | --- |
-| `import_image_as_layer` | L1 | clip, frame, `name`, `pngBase64` | The image must match the canvas size exactly |
+| `import_image_as_layer` | L1 | clip, frame, `name`, `pngBase64`, optional `fit` (`auto` \| `exact` \| `contain` \| `fill`) | Imports 1:1 when matching canvas size; mismatched PNGs auto-convert, preserve aspect ratio, and center (`fit="auto"` default). Pass `fit="exact"` to reject mismatches |
 | `import_frame_strip` | L1 | `name`, `columns`, `rows`, `fps`, `pngBase64` | A sheet of canvas-sized cells becomes a new clip, one layer per frame. Up to 32×32 cells |
 
 ### VFX
 
 | Tool | Tier | Where | Parameters | Notes |
 | --- | --- | --- | --- | --- |
-| `list_vfx` | L0 | Editor | optional `category` | The effect catalog |
-| `generate_vfx` | L1 | Editor | `effect`, `seed`, `frames` (≤64), `fps` (default 12), `fit`, `light`, `x`, `y`, `palette`, `name` | Renders a seeded effect into a new clip. `palette` is `project` or a dark-to-bright ramp |
+| `list_vfx` | L0 | Editor | optional `category` | The effect catalog (244 procedural `pixelfx` effects) |
+| `generate_vfx` | L1 | Editor | `effect`, `seed`, `frames` (≤64), `fps` (default 12), `target` (`new_clip` \| `current_clip`), `clipId`, `depth` (`split` \| `front` \| `back` \| `combined`), `fit`, `light`, `x`, `y`, `crispPixelArt`, `alphaThreshold`, `warmup`, `palette`, `name` | Renders a seeded aspect-preserved centered effect into a new clip or over an existing clip (back + front split supported) |
 
 ### Motion
 
@@ -307,8 +331,8 @@ Presets: `idle`, `walk`, `run`, `attack`, `jump`, `spin`, `duck`, `hurt`, `swim`
 | `compare_frames_png` | L0 | `leftClip*`, `leftFrameIndex`, `rightClip*`, `rightFrameIndex`, `scale`, `showGrid` | Side-by-side zoomed comparison PNG + pixel-diff, height Δ, ground-line Δ |
 | `clear_rect` | L1 | clip, frame, layer, optional `rect` | Clear a region (or whole cel) to transparent in one undo step |
 | `copy_region` | L1 | source clip/frame/layer (`sourceComposited`), target clip/frame/layer, `rect`, `destX`, `destY`, `mode` | Copy & paste pixels across layers/frames/clips in one undo step |
-| `scale_sprite` | L1 | clip, frame, layer, `factor` (`0.5` \| `2` \| `3` \| `4`), optional `rect` | Crisp nearest-neighbor scaling in one undo step |
-| `import_and_normalize_image` | L1 | clip, frame, `pngBase64`, `name`, `removeBg`, `paletteMode`, `gridSnap`, `fit` | Import any PNG (≤2048px) with auto bg removal, pixel-grid snapping & palette lock |
+| `scale_sprite` | L1 | clip, frame, layer, `factor` (`0.5` \| `2` \| `3` \| `4`), optional `rect`, `anchor` (`center` default \| `top-left`) | Crisp nearest-neighbor scaling centered by default in one undo step |
+| `import_and_normalize_image` | L1 | clip, frame, `pngBase64`, `name`, `removeBg`, `bgTolerance`, `paletteMode`, `maxColors`, `outlineCleanup`, `gridSnap`, `fit`, `paddingPct`, `alphaThreshold`, `strayCleanup` | Import any PNG (≤2048px) with auto bg removal (preserving dark outlines on transparent PNGs), stray cleanup, pixel-grid snapping, auto-centering & palette lock |
 | `import_aseprite` | L2 | `asepriteBase64`, optional `name`, `confirm: true` | Import `.ase`/`.aseprite` preserving layers, blend modes, timings, tags & palette |
 | `compose_level_room` | L1 | `sourceClip*`, `tileSize`, `mapCols`, `mapRows`, `groundCells`, `overlayCells`, `bakeToClip`, `targetName` | Compose 2-layer Level Mockup room (Ground + Overlay/Props), preview PNG, optionally bake to animated clip |
 | `select_studio_context` | L0 | clip/frame/layer, `selection`, `rightTab`, `contactSheetOpen` | Focus active clip/frame/layer, set/clear marquee selection, switch panel tab |
@@ -356,22 +380,18 @@ Validation failures raised inside the editor arrive lower-cased from the core's 
 | Kind | Name | Payload |
 | --- | --- | --- |
 | Notification | `notifications/pixelforge/projectChanged` | `{ stateHash, name, dirty }` — sent to every live session when the document changes |
-| Notification | `notifications/tools/list_changed` | Sent only on request; the catalog is static today |
+| Notification | `notifications/tools/list_changed` | Broadcast automatically whenever the user switches between **Compact Mode (28 tools)** and **Full Studio Mode (111 tools)** |
 | Resource | `pixelforge://capabilities` | The catalog filtered to the reader's tier |
 | Resource | `pixelforge://project/active` | The result of `get_project_state` for the active project |
 
 ## Server instructions
 
-The server sends these instructions with `initialize`:
+The server sends concise workflow instructions with `initialize` (`mini-services/mcp-server/src/server.ts`), guiding agents to:
 
-> PixelForge AI pixel art & animation editor. Read get_project_state first; ids and stateHash
-> from it feed the other tools. Follow the project palette and Style Lock. For drawing, read
-> get_knowledge on methodology and grids, plus characters for character sprites. Block in the
-> silhouette, draw, then inspect get_frame_png at native size and revise unclear shapes. For
-> animation read the animation topic; for effects read vfx and use list_vfx. Inspect the ordered
-> frames from preview_animation and check timing and emptyFrames. Run validate_style for
-> technical checks. If your client cannot display images, report that visual review is pending.
-> Respect dirty_project when replacing a document.
+- Call `get_project_state` first (`ids`, `stateHash`, `palette`, `artistContext`).
+- Prefer token-efficient primitives (`generate_template`, `draw_polygon`/`draw_ellipse`/`draw_line`/`flood_fill`, `copy_region`, `beautify_layer`, `batch`) over huge per-pixel dumps.
+- Use Auto-Eyes `visualCheck` feedback and surgical vision tools (`get_frame_png`, `get_region_png`, `get_layer_png`, `compare_frames_png`) to verify proportions and alignment.
+- Pass `includePng: false` on `export_godot_tres` when only the `.tres` text is needed, and respect `artist_paused`, `editor_busy`, and `dirty_project` guards.
 
 ## The workflow agents are asked to follow
 

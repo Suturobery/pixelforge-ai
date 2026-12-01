@@ -135,19 +135,18 @@ export function drawEllipsePixels(
   mirrorX = false
 ): number {
   const { left, top, right, bottom } = normalizeEllipseBox(x0, y0, x1, y1);
-  const l = Math.max(0, left);
-  const t = Math.max(0, top);
-  const r = Math.min(W - 1, right);
-  const b = Math.min(H - 1, bottom);
-  if (l > r || t > b) return 0;
+  // Early out if the ellipse bounding box does not intersect the canvas at all
+  if (right < 0 || bottom < 0 || left >= W || top >= H) return 0;
 
-  const points = ellipseOutlinePoints(l, t, r, b);
+  // Rasterize the true (unclamped) ellipse geometry and clip during plotting so
+  // ellipses extending past canvas edges clip cleanly instead of squashing.
+  const points = ellipseOutlinePoints(left, top, right, bottom);
 
   if (filled) {
     const min = new Map<number, number>();
     const max = new Map<number, number>();
     for (const p of points) {
-      if (!inBounds(W, H, p.x, p.y)) continue;
+      if (p.y < 0 || p.y >= H) continue;
       const lo = min.get(p.y);
       if (lo === undefined || p.x < lo) min.set(p.y, p.x);
       const hi = max.get(p.y);
@@ -156,7 +155,9 @@ export function drawEllipsePixels(
     let count = 0;
     for (const [y, xa] of min) {
       const xb = max.get(y) as number;
-      for (let x = xa; x <= xb; x++) {
+      const cx0 = Math.max(0, xa);
+      const cx1 = Math.min(W - 1, xb);
+      for (let x = cx0; x <= cx1; x++) {
         stampBrush(buf, W, H, x, y, 1, color, mirrorX);
         count++;
       }

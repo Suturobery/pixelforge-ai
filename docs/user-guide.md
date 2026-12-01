@@ -6,29 +6,30 @@ studio in a browser; differences are called out.
 ## Layout
 
 ```text
-┌──────────────────────────────────────────────────────────────────────┐
-│ Header — logo · project name · New · Open · Save · Resize · Undo/Redo · Settings · Export │
-├───┬──────────────────────────────────────────────────┬───────────────┤
-│ T │                                                  │ PANELS        │
-│ o │              Canvas stage                        │ [Layers|Agent] │
-│ o │   tool options · floating palette · view bar     │  [Brain|Motion]│
-│ l │   floating preview                               │  [Reference]   │
-│ s │                                                  │               │
-├───┼──────────────────────────────────────────────────┤               │
-│   │ Timeline — clips · transport · scrubber · frames │               │
-├───┴──────────────────────────────────────────────────┴───────────────┤
-│ Footer — size · zoom · hover · tool · clip/frame · save state        │
-└──────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│ Header — logo · project name · New · Open · Recents · Save · Resize · Undo/Redo ·      │
+│          GitHub · Updates · Settings · Timelapse · Export                              │
+├───┬──────────────────────────────────────────────────────────┬─────────────────────────┤
+│ T │                                                          │ PANELS (3 groups)       │
+│ o │                    Canvas stage                          │ Artwork: Layers|Tiles|  │
+│ o │   top HUD (AI Live / tool options) · floating palette    │          Reference      │
+│ l │   floating preview · view bar · reference overlay        │ Animate: Motion|VFX     │
+│ s │                                                          │ Assist:  Agent|Brain    │
+├───┼──────────────────────────────────────────────────────────┤                         │
+│   │ Timeline — clips · transport · onion · tags · frames     │                         │
+├───┴──────────────────────────────────────────────────────────┴─────────────────────────┤
+│ Footer — size · zoom · hover · tool · clip/frame · save state                          │
+└────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Area | What it holds |
 | --- | --- |
-| Header | Project name (click to rename), New, Open, Save, Resize canvas, Undo, Redo, Settings, Export |
-| Tool rail (left) | The nine tools, brush size and shape, symmetry, dither, tile options, Help and feedback |
-| Canvas stage | The drawing surface with the checkerboard, grid, onion skins and selection |
-| Timeline (bottom) | Clips, playback controls, the frame strip |
-| Panels dock (right) | Layers, Agent, Brain, Motion and Reference. Drag the left edge to resize; the dock expands to a wider layout and hides to a "Panels" tab |
-| Floating panels | Palette, animation preview and view toolbar — each draggable, hideable to a labelled pill, with positions remembered |
+| Header | Project name (click to rename), New, Open, Recents (desktop), Save, Resize canvas, Undo, Redo, GitHub link, Update badge (when available), Settings, **Timelapse** (`GIF`/`WebM`), Export |
+| Tool rail (left) | All **13 tools**, brush size and shape, symmetry, dither, tiled wrap (`W`), tile options (`8–64px`), Help and feedback |
+| Canvas stage | Viewport-bounded drawing surface with automatic safe-area fit & centering (`0` / `Ctrl+0`), checkerboard, pixel & tile grids, onion skins, vectors, and selection |
+| Timeline (bottom) | Clips, playback controls, onion-skin & tags popovers, Clips Contact Sheet (`Shift+C`), frame strip |
+| Panels dock (right) | **7 panels in 3 groups** — Artwork (`Layers`, `Tiles`, `Reference`), Animate (`Motion`, `VFX`), Assist (`Agent`, `Brain`). Drag the left edge to resize or collapse to a "Panels" tab |
+| Floating panels | Palette, animation preview, reference overlay, and view toolbar — each draggable, hideable to a labelled pill, with positions remembered |
 | Footer | Canvas size, zoom, hovered pixel, active tool, clip and frame, save state |
 
 On a phone the panels dock becomes a slide-over drawer that starts closed.
@@ -59,9 +60,10 @@ records, it offers to recover when you open the project.
 **Backups.** Each manual save keeps a rolling backup; the Open dialog can restore a snapshot.
 Restoring clears the undo history.
 
-**Resize canvas** (header) changes the canvas between 16 and 256 pixels per side. Content is
-shifted, not rescaled: choose the top-left or the centre as the anchor. Pixels that fall
-outside the new bounds are cropped.
+**Resize canvas** (header) changes the canvas between 16 and 256 pixels per side in one undoable
+step (`Ctrl+Z` restores both dimensions and pixels). Content (including editable cel vectors) is
+shifted, not rescaled — centered by default (or anchored top-left), and the viewport re-fits and
+re-centers automatically. Pixels outside the new bounds are cropped.
 
 **Recent files** (desktop) remember `.pixelforgeproj` files you opened or saved. You can remove
 an entry without touching the file, or move the file to the Recycle Bin after a confirmation.
@@ -70,29 +72,39 @@ an entry without touching the file, or move the file to the Recycle Bin after a 
 
 | Key | Tool | Notes |
 | --- | --- | --- |
-| B | Pencil | Paints the primary colour |
+| B | Pencil | Paints the primary colour (pixel-perfect strokes) |
 | E | Eraser | Erases |
-| F | Fill | Flood fill. With dither on, it fills with a dither of the two colours |
-| L | Line | — |
-| R | Rectangle | — |
-| C | Ellipse | Outline with the primary colour, fill with the secondary when "filled" is on |
-| N | Pixel-Perfect Vector | Non-destructive editable **Curves** (3-pt Quadratic / 4-pt Cubic Bézier), **Lines**, **Rects**, **Ellipses**, and **Polygons** with live draggable handles, zero anti-aliasing, Live FX support, and 1-click **Bake** |
+| F | Fill | Flood fill. With dither (`D`) on, fills with a 2×2 Bayer dither of primary + secondary |
+| H | Shade Brush | Darkens or lightens along your palette ramp (Shift / right-click inverts direction) |
+| V | Bayer Dither Gradient | Drag to paint crisp ordered-dither gradients (primary → secondary or transparent) |
+| L | Line | Crisp pixel line |
+| R | Rectangle | Outline or filled rectangle |
+| C | Ellipse | Midpoint pixel ellipse (clips cleanly at canvas edges) |
+| N | Pixel-Perfect Vector | Non-destructive editable **Curves** (3-pt Quadratic / 4-pt Cubic Bézier), **Lines**, **Rects**, **Ellipses**, and **Polygons** with live draggable handles, `Ctrl+D` duplicate, Live FX support, and 1-click **Bake** |
 | S | Marquee | Selects a rectangle |
+| U | Magic Wand | Selects contiguous same-color pixels (4-way or 8-way diagonal) |
 | I | Eyedropper | Picks the colour under the cursor |
 | M | Move | Moves the selection or the cel |
 
-**Mouse.** Left button paints with the primary colour. Right button paints with the secondary
-colour. Middle button pans. The mouse wheel zooms, anchored at the cursor. With tile stamp on,
-a click fills the whole tile under the cursor, and the eraser clears that tile.
+**Mouse & Viewport.** Left button paints with the primary colour. Right button paints with the
+secondary colour. Middle button pans. The mouse wheel zooms anchored at the cursor; `+`/`-` zoom
+anchored at the canvas center; `0` or `Ctrl+0` fits and centers the canvas inside the unobstructed
+safe area (automatically clearing the floating Palette panel). Dragging a panel or resizing the
+window preserves your manual zoom and pan.
 
 **Brush.** Size 1–8 with the number keys, or `[` and `]`. Shape is square or circle. A marquee
 selection can be saved as a custom brush; the rail then offers a reset to the standard brush.
 
-**Symmetry.** Vertical mirror (Y) and horizontal mirror (Shift+Y) draw the mirrored stroke at
-the same time.
+**Symmetry & Tiled Wrap.** Vertical mirror (`Y`) and horizontal mirror (`Shift+Y`) draw mirrored
+strokes in real time. Tiled wrap (`W`) previews a live 3×3 seamless tile surround and wraps strokes
+across edges.
 
-**Tilemap options.** Tile snap (K) snaps strokes to the tile grid; tile stamp (Shift+K) stamps
-a whole tile; tile size is 8, 16 or 32.
+**Tilemap & Tileset Studio.** Tile snap (`K`) displays teal tile boundaries (visible even at low
+zoom) and snaps tile placement; tile stamp (`Shift+K`) stamps the selected rotated/flipped tile
+(`Q` rotates 90° CW) and right-click/eraser clears the tile cell. Supported tile sizes are
+**`8, 16, 24, 32, 48, 64` px**. Open the **Tiles** panel in the right dock for the single-canvas
+Tileset Stamp Picker and the 2-layer **Level Mockup Theater** (**Ground** + **Props Overlay**,
+40-step room undo/redo, animated multi-frame tiles, Bake to Clip, and PNG export).
 
 ### Selection
 
@@ -237,16 +249,19 @@ nothing is saved or uploaded.
 
 ### Create from Reference
 
-Clean an image made elsewhere so that it belongs with your approved reference.
+Clean an external image (**PNG, JPG/JPEG, WebP, GIF, BMP, or AVIF**) so that it fits and centers
+cleanly on **any** canvas size (`16×16`–`256×256`) and matches your approved style.
 
-1. Set **Project style** and an **Approved reference** (a project frame or an imported PNG).
-2. **Import PNG to clean** — fully offline.
-3. The candidate pipeline decodes the PNG, trims it, removes the background, detects the real
-   pixel grid, snaps to it, scales by whole numbers only, maps colours to the palette and
-   cleans the alpha. Targets are 16×16 and 32×32.
+1. Set **Project style** and an **Approved reference** (a project frame or an imported image).
+2. **Import image to clean** — runs 100% offline.
+3. The candidate pipeline decodes the image, trims it, removes solid backgrounds (while preserving
+   dark outlines on already-transparent PNGs), detects the real pixel grid, snaps & centers it,
+   maps colours to your OKLab palette, and cleans the alpha.
 4. **Cleaned imports** lists the results. Review the original beside the cleaned image and the
    reference, and read the technical checks.
 5. **Add candidate to canvas** puts the cleaned image on a new layer in one undoable step.
+   (Dragging and dropping any image file directly onto the canvas also runs deterministic pixel
+   conversion and centering automatically.)
 
 ### Sketch pack
 
@@ -259,33 +274,36 @@ by side), `prompt.txt` and, when a reference is set, `style-reference.png`.
 When an IDE AI assistant (Claude Code, Codex, Cursor, Windsurf, or Antigravity) connects via MCP, a floating **Live AI Co-Pilot HUD** appears at the top-center of the canvas stage:
 
 - **Watch edits land live:** Pixels appear progressively along the AI brush cursor with corner focus brackets and a `+N px` status pill.
-- **Hold `Before` to compare:** Hold the **Before** button on the pill or feed row to peek at the pre-edit frame.
+- **Hold `Before` & Wipe Slider (`Split`):** Hold **Before** on the pill to peek at the pre-edit frame, or click **Split** to drag an interactive Before/After wipe divider right across the canvas.
 - **1-Click Undo & Activity Feed:** Undo the latest AI step directly on the pill, or expand the feed to jump to edited frames, flash regions, toggle **Follow**, or undo to an earlier step.
 - **Pause AI (Artist Priority):** Pause mutating AI writes while you paint manually; read-only inspection continues until you click **Resume**.
 - **Two-way selection awareness:** Draw a marquee selection before messaging your IDE AI — `get_project_state` shares your selection box, active colors, symmetry, and tile-wrap state.
+- **Speedpaint Timelapse (`Timelapse` in header):** Automatically records manual + AI strokes and exports a crisp pixel-art speedpaint as animated **GIF** or **WebM** video.
 
-The right-dock panels (grouped under **Artwork**, **Animate**, and **Assist**):
+The right-dock panels (7 panels grouped under **Artwork**, **Animate**, and **Assist**):
 
-- **Agent (MCP Tools):** Runs PixelForge tools locally, shows 1×/3× Before/After style checks, and displays live relayed MCP edits.
-- **Brain (Ctrl+Shift+B):** Interprets rough prompts with 1-click local actions (**Run VFX**, **Drop Starter Base**, **Open Motion**), copies ready-to-paste IDE handoff prompts (**Copy for IDE AI**), builds Pixel Art Recipes, and manages the Agent Task Board (with 1-click wake triggers since MCP cannot auto-wake an idle IDE chat).
-- On a completed task, choose **Review** to inspect the live clip at true 1× size or enlarged,
-  play its animation, see technical craft warnings, and approve the frame or request an IDE revision.
-- **Reference** links to the reference clips used by Style Lock and offline PNG-to-pixel cleaning.
+- **Layers / Tiles / Reference (Artwork):** Manage layers, Live FX modifiers, Starter Sprite Templates (8 presets), Tileset Stamp Picker & 2-Layer Level Mockup Theater, Style Lock, and offline multi-format image cleaning.
+- **Motion / VFX (Animate):** Deterministic 10-preset Motion Composer and 244 procedural `pixelfx` effects (supporting back+front split layers).
+- **Agent / Brain (Assist):** Run MCP tools locally with Before/After style checks, interpret rough prompts with 1-click actions, copy IDE handoff prompts, manage the Agent Task Board, and review completed artwork at 1×/enlarged sizes.
 
 ## Export
 
-Open with **Export** in the header. The preview is composed by the same code that writes the
-files, so what you see is what you get.
+Open with **Export** in the header (or **Timelapse** for speedpaint GIF/WebM videos, and `Shift+C`
+for the **Clips Contact Sheet**). The preview is composed by the same code that writes the files,
+so what you see is what you get.
 
 | Option | Values |
 | --- | --- |
 | Scope | Current frame, current clip, or all clips |
 | Format | PNG frames · Sprite sheet · Master Atlas (all clips) · GIF (clip) |
-| Layout | Grid or horizontal strip (sprite sheet) |
+| Layout | Grid or horizontal strip (sprite sheet / Master Atlas) |
 | Columns | Frames per row in grid layout |
 | Padding, spacing | Outer margin and gap between frames, in pixels |
-| Scale | 1× (native), 2×, 4×, 8×, 16×, nearest-neighbour |
+| Scale | `1×` (native), `2×`, `4×`, `8×`, `16×`, nearest-neighbour |
+| Metadata JSON | PixelForge v2 JSON or **Aseprite JSON** (Unity / Phaser / PixiJS) |
+| Godot 4 `.tres` | Optional native Godot 4 `SpriteFrames` resource alongside the sheet or Master Atlas |
 | GIF background | Transparent (dithered), dark, black, white |
+| Overwrite existing | Toggle silent overwrite vs conflict confirmation on desktop |
 | File name base | Defaults to a slug of the project name |
 | Frame number digits | Zero-padding of frame indices |
 
@@ -310,23 +328,25 @@ tiles and effects are not forced to match the hero's proportions. Warnings are a
 
 | Tab | Contents |
 | --- | --- |
-| General | Autosave delay, undo history limit, floating button size, UI text scale, software updates (desktop) |
-| Canvas | Defaults for new projects: canvas size, frame rate, palette; grid, onion skin, its opacity and tints |
-| AI connection | Explains IDE subscriptions and local Brain features; MCP server status, pairing, connection check, connected clients and troubleshooting |
+| General | Autosave delay, undo history limit, **Show grid on load**, **Onion skin on load**, floating button size, UI text scale, software updates (desktop) |
+| Canvas | Defaults for new projects: canvas size, frame rate, default palette, plus **Apply now** to update the current canvas (onion opacity & tints live in the Timeline onion-skin popover) |
+| AI connection | **1-Click IDE Auto-Setup** (Cursor, Claude Code, Codex, Windsurf, Antigravity), **Token-Saver Profile** (`Compact 28` vs `Full Studio 111`), **Auto-Eyes Eco Mode**, MCP server master switch, manual 6-word pairing, connection check, connected clients and audit log |
 | Keys | The shortcut reference |
 
 Settings are remembered per browser. On desktop the settings file is the source of truth and
-follows your Windows account.
+follows your OS user profile.
 
 ### Settings → AI connection
 
 - **Enable MCP server** is the master switch. When off, every tool except pairing returns
   `mcp_disabled`.
-- The status line shows the endpoint, whether the editor is attached, and how many clients are
-  paired.
-- **Connect AI Assistant** generates a pairing code for a tier you choose.
-- Choose the IDE name for the copied pairing guide. After the IDE calls `get_project_state`,
-  **Check connection** reports the service, editor, pairing and recent project read separately.
+- **1-Click IDE Setup** auto-detects installed IDEs on desktop, backs up existing config files to
+  `.pixelforge.bak`, and installs or uninstalls PixelForge's loopback MCP entry cleanly.
+- **Tool Profile (`Compact` vs `Full Studio`)** switches live sessions between 28 core tools (~65%
+  smaller schema) and all 111 studio tools via `notifications/tools/list_changed`.
+- **Auto-Eyes (`Full` vs `Eco`)** toggles whether write tools attach zoomed preview PNGs + ASCII
+  maps automatically or return compact spatial metrics only.
+- **Connect AI Assistant** generates a manual 6-word pairing code for a tier you choose.
 - **Connected clients** lists paired assistants. Revoke one to cut its access immediately.
 - **Recent MCP operations** shows the audit trail.
 - **Take over the bridge** claims the editor slot from another PixelForge window that holds it.
@@ -334,9 +354,11 @@ follows your Windows account.
 ## Help, feedback and updates
 
 - **Help and feedback** (tool rail) builds a bug report, idea or question, optionally with
-  diagnostics and the tail of the app log, then opens your mail client or copies it.
-- **Software updates** (Settings → General, desktop) checks for updates. It reports "no feed"
-  until an update feed is configured for the build.
+  diagnostics and the tail of the app log, copies a Discord-formatted report, and opens the
+  PixelForge AI **Discord** community.
+- **Software updates** (Settings → General, desktop) checks GitHub Releases automatically on
+  startup and every 4 hours, displays release notes in the Update Dialog, and downloads & installs
+  only when you click **Download** and **Restart & install**.
 
 ## Shortcuts
 
@@ -344,21 +366,26 @@ Canvas shortcuts do not fire while you are typing in a field.
 
 | Keys | Action |
 | --- | --- |
-| B, E, F, L, R, C, S, I, M | Pencil, eraser, fill, line, rectangle, ellipse, marquee, eyedropper, move |
+| B, E, F, H, V, L, R, C, N, S, U, I, M | Pencil, eraser, fill, shade brush, Bayer gradient, line, rectangle, ellipse, pixel-perfect vector, marquee, magic wand, eyedropper, move |
 | 1–8, `[` `]` | Brush size |
 | X | Swap primary and secondary colours |
 | Y / Shift+Y | Mirror X / mirror Y |
+| W | Toggle 3×3 seamless tiled wrap |
 | D | Dither fill |
 | K / Shift+K | Tile snap / tile stamp |
+| Q | Rotate active tileset stamp 90° CW |
 | P | Toggle the palette panel |
 | G | Toggle the pixel grid |
 | O | Toggle onion skin |
 | T | Toggle the timeline |
-| `+` / `-` | Zoom in / zoom out |
+| `+` / `-` | Zoom in / zoom out (anchored at safe-area center) |
+| `0` or `Ctrl+0` | Fit & center canvas in safe area |
 | Ctrl+S | Save |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste the selection |
-| Delete, Backspace | Delete the selection contents |
+| Ctrl+D | Duplicate selected vector shape (Vector tool) |
+| Shift+C | Toggle Clips Contact Sheet |
+| Delete, Backspace | Delete the selection contents or selected vector shape |
 | Arrow keys | Nudge the selection (Shift for 4 px) |
 | Esc | Cancel the stroke; deselect |
 | Space | Play / pause |

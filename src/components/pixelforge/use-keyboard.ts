@@ -55,6 +55,11 @@ export function useKeyboardShortcuts(onSave: () => void) {
         onSave()
         return
       }
+      if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+        e.preventDefault()
+        st.requestFitView()
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         if (e.shiftKey) st.redo()
@@ -217,11 +222,15 @@ export function useKeyboardShortcuts(onSave: () => void) {
       // used to advertise a binding that was unreachable dead code). Clips
       // are deleted from the timeline UI instead.
       if (e.key === '+' || e.key === '=') {
-        st.setZoom(st.zoom * 1.25)
+        st.requestZoomBy(1.25)
         return
       }
       if (e.key === '-') {
-        st.setZoom(st.zoom / 1.25)
+        st.requestZoomBy(1 / 1.25)
+        return
+      }
+      if (e.key === '0') {
+        st.requestFitView()
       }
     }
     window.addEventListener('keydown', onKey)

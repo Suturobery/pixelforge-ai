@@ -649,34 +649,78 @@ export function diffChangedPixels(
   totalChanged: number
   bbox: AiPixelBBox | null
 } {
-  if (before.length !== after.length || width <= 0 || height <= 0) {
+  const pixelCount = width * height
+  if (before.length !== after.length || width <= 0 || height <= 0 || before.length < pixelCount * 4) {
     return { pixels: [], orderedIndices: new Uint32Array(0), totalChanged: 0, bbox: null }
   }
   let minX = width
   let minY = height
   let maxX = -1
   let maxY = -1
-  const all: AiPixelPoint[] = []
+
+  // Fast 32-bit comparison + zero-object-allocation serpentine collection
+  const use32 =
+    before.byteOffset % 4 === 0 &&
+    after.byteOffset % 4 === 0 &&
+    before.byteLength >= pixelCount * 4 &&
+    after.byteLength >= pixelCount * 4
+  const before32 = use32 ? new Uint32Array(before.buffer, before.byteOffset, pixelCount) : null
+  const after32 = use32 ? new Uint32Array(after.buffer, after.byteOffset, pixelCount) : null
+
+  const tempIndices = new Uint32Array(pixelCount)
+  let totalChanged = 0
+  let rowToggle = false
 
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4
-      if (
-        before[i] !== after[i] ||
-        before[i + 1] !== after[i + 1] ||
-        before[i + 2] !== after[i + 2] ||
-        before[i + 3] !== after[i + 3]
-      ) {
-        if (x < minX) minX = x
-        if (x > maxX) maxX = x
-        if (y < minY) minY = y
-        if (y > maxY) maxY = y
-        all.push({ x, y })
+    const rowOff = y * width
+    const rowStartOut = totalChanged
+    if (before32 && after32) {
+      for (let x = 0; x < width; x++) {
+        const p = rowOff + x
+        if (before32[p] !== after32[p]) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+          tempIndices[totalChanged++] = p
+        }
       }
+    } else {
+      for (let x = 0; x < width; x++) {
+        const p = rowOff + x
+        const i = p * 4
+        if (
+          before[i] !== after[i] ||
+          before[i + 1] !== after[i + 1] ||
+          before[i + 2] !== after[i + 2] ||
+          before[i + 3] !== after[i + 3]
+        ) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+          tempIndices[totalChanged++] = p
+        }
+      }
+    }
+
+    // Serpentine row order: reverse odd rows that had changes in place
+    if (totalChanged > rowStartOut) {
+      if (rowToggle) {
+        let lo = rowStartOut
+        let hi = totalChanged - 1
+        while (lo < hi) {
+          const tmp = tempIndices[lo]!
+          tempIndices[lo] = tempIndices[hi]!
+          tempIndices[hi] = tmp
+          lo++
+          hi--
+        }
+      }
+      rowToggle = !rowToggle
     }
   }
 
-  const totalChanged = all.length
   if (totalChanged === 0) {
     return { pixels: [], orderedIndices: new Uint32Array(0), totalChanged: 0, bbox: null }
   }
@@ -688,43 +732,25 @@ export function diffChangedPixels(
     h: maxY - minY + 1,
   }
 
-  // Serpentine row order makes the brush reveal left→right then right→left like a real hand
-  const ordered: AiPixelPoint[] = []
-  const orderedIndices = new Uint32Array(totalChanged)
-  let outIdx = 0
-  let rowStart = 0
-  let rowToggle = false
-  while (rowStart < all.length) {
-    const y = all[rowStart]!.y
-    let rowEnd = rowStart + 1
-    while (rowEnd < all.length && all[rowEnd]!.y === y) rowEnd++
-    if (!rowToggle) {
-      for (let k = rowStart; k < rowEnd; k++) {
-        const pt = all[k]!
-        ordered.push(pt)
-        orderedIndices[outIdx++] = pt.y * width + pt.x
-      }
-    } else {
-      for (let k = rowEnd - 1; k >= rowStart; k--) {
-        const pt = all[k]!
-        ordered.push(pt)
-        orderedIndices[outIdx++] = pt.y * width + pt.x
-      }
+  const orderedIndices = tempIndices.slice(0, totalChanged)
+
+  // Only allocate {x, y} objects for the bounded sampled trail (<= MAX_SAMPLED_PIXELS)
+  const sampleCount = Math.min(totalChanged, MAX_SAMPLED_PIXELS)
+  const pixels: AiPixelPoint[] = new Array(sampleCount)
+  if (totalChanged <= MAX_SAMPLED_PIXELS) {
+    for (let i = 0; i < totalChanged; i++) {
+      const p = orderedIndices[i]!
+      pixels[i] = { x: p % width, y: (p / width) | 0 }
     }
-    rowToggle = !rowToggle
-    rowStart = rowEnd
+  } else {
+    const step = totalChanged / MAX_SAMPLED_PIXELS
+    for (let i = 0; i < MAX_SAMPLED_PIXELS; i++) {
+      const p = orderedIndices[Math.min(totalChanged - 1, Math.floor(i * step))]!
+      pixels[i] = { x: p % width, y: (p / width) | 0 }
+    }
   }
 
-  if (ordered.length <= MAX_SAMPLED_PIXELS) {
-    return { pixels: ordered, orderedIndices, totalChanged, bbox }
-  }
-
-  const sampled: AiPixelPoint[] = []
-  const step = ordered.length / MAX_SAMPLED_PIXELS
-  for (let i = 0; i < MAX_SAMPLED_PIXELS; i++) {
-    sampled.push(ordered[Math.min(ordered.length - 1, Math.floor(i * step))]!)
-  }
-  return { pixels: sampled, orderedIndices, totalChanged, bbox }
+  return { pixels, orderedIndices, totalChanged, bbox }
 }
 
 /**

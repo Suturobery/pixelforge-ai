@@ -64,6 +64,7 @@ import {
   renderSpriteTemplate,
   scaleRegionInPlace,
   sheetFrameOrigin,
+  shiftVectorShapes,
   slugify,
   stampTileOntoBuffer,
   styleProfilePromptTags,
@@ -396,7 +397,10 @@ function resolveLayerRef(clip: Clip, args: Record<string, unknown>): Layer {
 
 /** Execute one bus command with MCP origin. Returns the new project. */
 function execCommand(type: string, payload: unknown, label?: string): Project {
-  followCommandTarget(payload) // the user watches MCP edits land live
+  // Inside a batch/macro transaction, defer UI focus until the transaction completes
+  if (!getBus().inTransaction) {
+    followCommandTarget(payload) // the user watches MCP edits land live
+  }
   const outcome = getBus().execute(type, payload, 'mcp', label ? { label } : {})
   return outcome.project
 }
@@ -493,6 +497,30 @@ function clipDetail(clip: Clip): Record<string, unknown> {
 // entries die automatically on the next edit (no explicit invalidation).
 const framePngCache = new WeakMap<Project, Map<string, string>>()
 
+async function framePngFromRgba(
+  project: Project,
+  clipId: string,
+  frameId: string,
+  composed: Uint8ClampedArray,
+  scale: InspectionScale,
+  showGrid = false,
+  showRulers = false,
+): Promise<string> {
+  let cache = framePngCache.get(project)
+  if (!cache) {
+    cache = new Map()
+    framePngCache.set(project, cache)
+  }
+  const key = `${clipId}:${frameId}:${scale}:${showGrid ? 1 : 0}:${showRulers ? 1 : 0}`
+  const hit = cache.get(key)
+  if (hit) return hit
+  const scaled = renderInspectionRgba(composed, project.width, project.height, scale, showGrid, { showRulers })
+  const url = await pngDataUrl(scaled.w, scaled.h, scaled.rgba)
+  if (cache.size > 256) cache.clear()
+  cache.set(key, url)
+  return url
+}
+
 async function framePng(
   project: Project,
   clip: Clip,
@@ -510,15 +538,14 @@ async function framePng(
   const hit = cache.get(key)
   if (hit) return hit
   const composed = composeFrameRgba(project, clip, frame)
-  const scaled = renderInspectionRgba(composed, project.width, project.height, scale, showGrid, { showRulers })
-  const url = await pngDataUrl(scaled.w, scaled.h, scaled.rgba)
-  if (cache.size > 256) cache.clear()
-  cache.set(key, url)
-  return url
+  return framePngFromRgba(project, clip.id, frame.id, composed, scale, showGrid, showRulers)
 }
 
 async function withStateHash(data: unknown, opts: { undoable?: boolean; summary?: string } = {}): Promise<ToolExecResult> {
-  return envelope(data, { undoable: opts.undoable, summary: opts.summary, stateHash: await computeStateHash() })
+  // Skip full-project JSON serialization + SHA-256 on inner batch/macro steps
+  // (runStepsInTransaction ignores per-step stateHash and hashes once at the end).
+  const stateHash = getBus().inTransaction ? undefined : await computeStateHash()
+  return envelope(data, { undoable: opts.undoable, summary: opts.summary, stateHash })
 }
 
 // ---------------------------------------------------------------------------
@@ -528,6 +555,8 @@ async function withStateHash(data: unknown, opts: { undoable?: boolean; summary?
 type ToolHandler = (args: Record<string, unknown>, ctx: ToolExecContext) => Promise<ToolExecResult>;
 
 function buildCraftGate(clipId: string, frameId: string, layerId?: string) {
+  // Defer heavy pixel-craft BFS/OKLab analysis during multi-step batch/macro transactions
+  if (getBus().inTransaction) return null
   const project = getBus().getProject()
   const clip = project.clips.find((c) => c.id === clipId)
   const frame = clip?.frames.find((f) => f.id === frameId)
@@ -1259,16 +1288,17 @@ const handlers: Record<string, ToolHandler> = {
     const bus = getBus()
     const width = asInt(args.width, 'width', 16, 256)
     const height = asInt(args.height, 'height', 16, 256)
-    let anchor: 'top-left' | 'center' | undefined
+    let anchor: 'top-left' | 'center' = 'center'
     if (args.anchor === 'center' || args.anchor === 'top-left') anchor = args.anchor
     else if (args.anchor !== undefined) {
       return fail('validation_failed', 'anchor must be "top-left" or "center"')
     }
-    execCommand('canvas.resize', { width, height, ...(anchor ? { anchor } : {}) })
+    execCommand('canvas.resize', { width, height, anchor })
+    useEditor.getState().requestFitView()
     const p = bus.getProject()
     return withStateHash(
-      { width: p.width, height: p.height, anchor: anchor ?? 'top-left' },
-      { undoable: true, summary: `Canvas resized to ${p.width}×${p.height} (${anchor ?? 'top-left'}) — content shifted, nothing rescaled` }
+      { width: p.width, height: p.height, anchor },
+      { undoable: true, summary: `Canvas resized to ${p.width}×${p.height} (${anchor}) — content shifted, nothing rescaled` }
     )
   },
 
@@ -1696,10 +1726,13 @@ const handlers: Record<string, ToolHandler> = {
     const { frame } = resolveFrameRef(clip, args)
     const allLayers = args.allLayers === true
 
+    const effectiveCelBuffer = (cel: NonNullable<Frame['cels'][string]>) =>
+      cel.vectors?.length ? renderCelWithVectors(cel, project.width, project.height) : cel.buffer
+
     if (allLayers) {
       const targets = clip.layers
         .filter((l) => l.visible && !l.locked && frame.cels[l.id])
-        .map((l) => ({ layerId: l.id, buffer: frame.cels[l.id]!.buffer }))
+        .map((l) => ({ layerId: l.id, cel: frame.cels[l.id]!, buffer: effectiveCelBuffer(frame.cels[l.id]!) }))
       if (targets.length === 0) {
         return withStateHash(
           { clipId: clip.id, frameId: frame.id, allLayers: true, centered: false, dx: 0, dy: 0, bbox: null },
@@ -1720,6 +1753,16 @@ const handlers: Record<string, ToolHandler> = {
             { clipId: clip.id, frameId: frame.id, layerId: t.layerId, ops: [{ op: 'shift' as const, dx: res.dx, dy: res.dy }] },
             'mcp',
           )
+          if (t.cel.vectors?.length) {
+            const shifted = shiftVectorShapes(t.cel.vectors, res.dx, res.dy)
+            if (shifted) {
+              getBus().execute(
+                'cel.setVectors',
+                { clipId: clip.id, frameId: frame.id, layerId: t.layerId, vectors: shifted },
+                'mcp',
+              )
+            }
+          }
         }
       })
       return withStateHash(
@@ -1739,7 +1782,7 @@ const handlers: Record<string, ToolHandler> = {
 
     const layer = resolveLayerRef(clip, args)
     const cel = frame.cels[layer.id]
-    const res = cel ? computeCenterShift(cel.buffer, project.width, project.height) : null
+    const res = cel ? computeCenterShift(effectiveCelBuffer(cel), project.width, project.height) : null
     if (!res) {
       return withStateHash(
         { clipId: clip.id, frameId: frame.id, layerId: layer.id, centered: false, dx: 0, dy: 0, bbox: null },
@@ -1752,12 +1795,30 @@ const handlers: Record<string, ToolHandler> = {
         { undoable: false, summary: `Layer "${layer.name}" is already centered` },
       )
     }
-    execCommand('pixels.applyOp', {
-      clipId: clip.id,
-      frameId: frame.id,
-      layerId: layer.id,
-      ops: [{ op: 'shift' as const, dx: res.dx, dy: res.dy }],
-    })
+    if (cel?.vectors?.length) {
+      execTransaction('Center layer', () => {
+        getBus().execute(
+          'pixels.applyOp',
+          { clipId: clip.id, frameId: frame.id, layerId: layer.id, ops: [{ op: 'shift' as const, dx: res.dx, dy: res.dy }] },
+          'mcp',
+        )
+        const shifted = shiftVectorShapes(cel.vectors, res.dx, res.dy)
+        if (shifted) {
+          getBus().execute(
+            'cel.setVectors',
+            { clipId: clip.id, frameId: frame.id, layerId: layer.id, vectors: shifted },
+            'mcp',
+          )
+        }
+      })
+    } else {
+      execCommand('pixels.applyOp', {
+        clipId: clip.id,
+        frameId: frame.id,
+        layerId: layer.id,
+        ops: [{ op: 'shift' as const, dx: res.dx, dy: res.dy }],
+      })
+    }
     return withStateHash(
       { clipId: clip.id, frameId: frame.id, layerId: layer.id, centered: true, dx: res.dx, dy: res.dy, bbox: res.bbox },
       { undoable: true, summary: `Centered "${layer.name}" by (${res.dx}, ${res.dy}) in "${clip.name}"` },
@@ -2352,28 +2413,66 @@ const handlers: Record<string, ToolHandler> = {
     } catch (err) {
       return fail('validation_failed', `pngBase64 is not a decodable PNG (${err instanceof Error ? err.message : 'decode failed'})`)
     }
-    if (decoded.width !== project.width || decoded.height !== project.height) {
-      return fail(
-        'dimension_mismatch',
-        `PNG is ${decoded.width}×${decoded.height} but the canvas is ${project.width}×${project.height} — resize externally first.`,
-        'import_image_as_layer never resizes: import the exact canvas size.'
-      )
+    const fitMode =
+      args.fit === 'exact' || args.fit === 'contain' || args.fit === 'fill' || args.fit === 'auto'
+        ? args.fit
+        : 'auto'
+    const exactMatch = decoded.width === project.width && decoded.height === project.height
+    let finalBuffer: Uint8ClampedArray = decoded.rgba
+    let converted = false
+
+    if (!exactMatch || fitMode === 'contain' || fitMode === 'fill') {
+      if (fitMode === 'exact' && !exactMatch) {
+        return fail(
+          'dimension_mismatch',
+          `PNG is ${decoded.width}×${decoded.height} but the canvas is ${project.width}×${project.height} — pass fit="auto" or fit="contain" to convert & center automatically.`,
+          'Use fit="auto" (default) or import_and_normalize_image for automatic pixel conversion and centering.'
+        )
+      }
+      if (decoded.width > 2048 || decoded.height > 2048) {
+        return fail('validation_failed', `PNG is ${decoded.width}×${decoded.height}; max supported input is 2048×2048`)
+      }
+      const norm = normalizeV2(decoded.rgba, decoded.width, decoded.height, {
+        ...DEFAULT_NORMALIZE2_OPTIONS,
+        targetW: project.width,
+        targetH: project.height,
+        removeBg: false,
+        paletteMode: 'off',
+        outlineCleanup: false,
+        gridSnap: 'auto',
+        fit: fitMode === 'fill' ? 'fill' : 'contain',
+        paddingPct: 0,
+      })
+      finalBuffer = norm.buffer
+      converted = true
     }
+
     assertTaskProject(ctx)
     execTransaction(`Import image layer${name ? ` "${name}"` : ''}`, () => {
       getBus().execute('layer.add', { clipId: clip.id, ...(name ? { name } : {}) }, 'mcp')
       const created = getBus().getProject().clips.find((c) => c.id === clip.id)!.layers.slice(-1)[0]!
       getBus().execute(
         'pixels.applyOp',
-        { clipId: clip.id, frameId: frame.id, layerId: created.id, ops: [{ op: 'setBuffer', buffer: decoded.rgba }] },
+        { clipId: clip.id, frameId: frame.id, layerId: created.id, ops: [{ op: 'setBuffer', buffer: finalBuffer }] },
         'mcp'
       )
     })
     const after = getBus().getProject().clips.find((c) => c.id === clip.id)!
     const created = after.layers[after.layers.length - 1]!
     return withStateHash(
-      { clipId: clip.id, frameId: frame.id, layerId: created.id, layerName: created.name },
-      { undoable: true, summary: `Imported image as layer "${created.name}" on "${clip.name}"` }
+      {
+        clipId: clip.id,
+        frameId: frame.id,
+        layerId: created.id,
+        layerName: created.name,
+        ...(converted ? { convertedFrom: { width: decoded.width, height: decoded.height }, fit: fitMode } : {}),
+      },
+      {
+        undoable: true,
+        summary: converted
+          ? `Imported & centered ${decoded.width}×${decoded.height} PNG onto ${project.width}×${project.height} layer "${created.name}"`
+          : `Imported image as layer "${created.name}" on "${clip.name}"`,
+      }
     )
   },
 
@@ -2928,6 +3027,10 @@ const handlers: Record<string, ToolHandler> = {
       args.paletteMode === 'auto' || args.paletteMode === 'off' || args.paletteMode === 'project'
         ? args.paletteMode
         : 'project'
+    const strayCleanup: 'off' | 'normal' | 'strong' =
+      args.strayCleanup === 'off' || args.strayCleanup === 'strong' || args.strayCleanup === 'normal'
+        ? args.strayCleanup
+        : 'normal'
     const opts: Normalize2Options = {
       ...DEFAULT_NORMALIZE2_OPTIONS,
       targetW: project.width,
@@ -2944,6 +3047,8 @@ const handlers: Record<string, ToolHandler> = {
         typeof args.paddingPct === 'number' && Number.isFinite(args.paddingPct)
           ? Math.max(0, Math.min(0.25, args.paddingPct))
           : 0.04,
+      alphaThreshold: optInt(args.alphaThreshold, 'alphaThreshold', 1, 255) ?? 128,
+      strayCleanup,
     }
     const normalized = normalizeV2(decoded.rgba, decoded.width, decoded.height, opts)
     assertTaskProject(ctx)
@@ -3390,17 +3495,18 @@ const handlers: Record<string, ToolHandler> = {
           }
         })()
       : { x: 0, y: 0, w: project.width, h: project.height }
+    const anchor: 'center' | 'top-left' = args.anchor === 'top-left' ? 'top-left' : 'center'
     const existing = frame.cels[layer.id]?.buffer
     const working = existing ? new Uint8ClampedArray(existing) : new Uint8ClampedArray(project.width * project.height * 4)
-    const resultRect = scaleRegionInPlace(working, project.width, project.height, rect, factor)
+    const resultRect = scaleRegionInPlace(working, project.width, project.height, rect, factor, anchor)
     execCommand(
       'pixels.applyOp',
       { clipId: clip.id, frameId: frame.id, layerId: layer.id, ops: [{ op: 'setBuffer' as const, buffer: working }] },
-      `Scale sprite ×${factor}`,
+      `Scale sprite ×${factor} (${anchor})`,
     )
     return withStateHash(
-      { clipId: clip.id, frameId: frame.id, layerId: layer.id, factor, resultRect },
-      { undoable: true, summary: `Scaled "${layer.name}" by ×${factor} (nearest-neighbor)` },
+      { clipId: clip.id, frameId: frame.id, layerId: layer.id, factor, anchor, resultRect },
+      { undoable: true, summary: `Scaled "${layer.name}" by ×${factor} (${anchor}, nearest-neighbor)` },
     )
   },
 
@@ -4072,9 +4178,8 @@ export async function executeMcpTool(tool: string, args: unknown, ctx: ToolExecC
       return fail('task_project_mismatch', 'Finish or cancel the claimed task before replacing its project.')
     }
     const before = ctx.onReview && REVIEW_TOOLS.has(tool) ? captureToolReview(tool, safeArgs) : null
-    const pending = handler(safeArgs, ctx)
+    const res = await handler(safeArgs, ctx)
     const review = before ? finishToolReview(before) : null
-    const res = await pending
 
     const undoDepthAfter = bus.historyStats().undoDepth
     const loadEpoch = useEditor.getState().loadEpoch
@@ -4122,12 +4227,16 @@ export async function executeMcpTool(tool: string, args: unknown, ctx: ToolExecC
         const visualCheck = ecoMode ? { ...fullVisualCheck, asciiGrid: null } : fullVisualCheck
         let autoPreviewPng: string | undefined
         if (!ecoMode && ctx.clientId !== 'macro' && ctx.clientId !== 'agent-console' && ctx.clientId !== 'second-brain') {
-          const targetClip = projNow.clips.find((c) => c.id === hit.clipId)
-          const targetFrame = targetClip?.frames.find((f) => f.id === hit.frameId)
-          if (targetClip && targetFrame) {
-            const zoomScale = recommendedInspectionScale(projNow.width, projNow.height)
-            autoPreviewPng = await framePng(projNow, targetClip, targetFrame, zoomScale, zoomScale >= 2, zoomScale >= 4)
-          }
+          const zoomScale = recommendedInspectionScale(projNow.width, projNow.height)
+          autoPreviewPng = await framePngFromRgba(
+            projNow,
+            hit.clipId,
+            hit.frameId,
+            hit.afterBuffer,
+            zoomScale,
+            zoomScale >= 2,
+            zoomScale >= 4,
+          )
         }
         res.data = {
           ...res.data,
@@ -4219,7 +4328,7 @@ export async function executeMcpTool(tool: string, args: unknown, ctx: ToolExecC
       })
     }
     if (res.ok && review) ctx.onReview?.(review)
-    if (res.ok && tool !== 'get_project_state' && tool !== 'get_clip' && tool !== 'get_palette' && tool !== 'get_frame_png') {
+    if (showLive && res.ok && tool !== 'get_project_state' && tool !== 'get_clip' && tool !== 'get_palette' && tool !== 'get_frame_png') {
       recordAgentContextEvent(ctx.clientName || 'mcp-agent', tool, res.summary ?? `Executed ${tool}`)
     }
     return res

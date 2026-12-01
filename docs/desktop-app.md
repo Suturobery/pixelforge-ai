@@ -6,7 +6,7 @@ no editor logic: the editor is the Next.js page in `src/`, served to the window.
 
 | Fact | Value |
 | --- | --- |
-| Package | `@pixelforge/desktop`, version `0.2.9`, product name `PixelForge AI` |
+| Package | `@pixelforge/desktop`, version `0.9.7`, product name `PixelForge AI` |
 | App id | `ai.pixelforge.desktop` |
 | Entry | `dist/main/index.js`, compiled from `src/main/index.ts` |
 | Stack | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11, TypeScript 5 |
@@ -24,11 +24,13 @@ no editor logic: the editor is the Next.js page in `src/`, served to the window.
 | `src/render-server.ts` | The embedded Next.js server for packaged builds |
 | `src/mcp/launcher.ts` | Spawns the MCP sidecar |
 | `src/mcp/supervisor-core.ts` | The MCP supervision state machine (pure, tested) |
-| `src/bridge/handlers.ts` | IPC handlers for dialogs, recents and the file allowlist |
-| `src/bridge/settings-handlers.ts` | IPC handlers for settings and credentials |
-| `src/settings/schema.ts`, `store.ts` | Versioned settings file: validation, migration, atomic writes |
-| `src/settings/secret-box.ts` | `safeStorage` adapter for the credential vault |
-| `src/update/service.ts` | Software updates |
+| `src/mcp/client-installer.ts` | 1-Click IDE MCP config detector & installer (Cursor, Claude Code, Codex TOML, Windsurf, Antigravity) with `.pixelforge.bak` backups |
+| `src/bridge/handlers.ts` | IPC handlers for dialogs, recents, 1-click IDE setup, and the file allowlist |
+| `src/bridge/settings-handlers.ts` | IPC handlers for settings persistence |
+| `src/settings/schema.ts`, `store.ts` | Versioned settings file: validation, migration, atomic writes (scrubs legacy AI fields) |
+| `src/settings/secret-box.ts` | `safeStorage` helper (retained internally; no credential IPC exposed) |
+| `src/update/service.ts` | Software updates (`autoDownload = false`, 10s check + 4h poll, manual download) |
+| `src/update/release-notes.ts` | GitHub release-notes URL builders & safe HTML-to-text normalizer |
 | `src/startup-splash.ts` | Native splash shown while the renderer boots |
 | `src/smoke.ts` | Full-stack smoke probes, enabled with `PF_SMOKE=1` |
 | `src/preload/index.ts` | The bridge exposed to the page as `window.pixelforge` |
@@ -86,7 +88,7 @@ The page receives exactly one object, `window.pixelforge` (`bridgeVersion: 5`). 
 | `app` | `notify(title, body)` | `pf:notify` |
 | `app` | `logsTail()` | `pf:logs-tail` |
 | `clipboard` | `writeText(text)` | `pf:clipboard-write` |
-| `mcp` | `status()` | `pf:mcp-status` |
+| `mcp` | `status()`, `detectClients()`, `installClient(opts)`, `uninstallClient(opts)` | `pf:mcp-status`, `pf:mcp-detect-clients`, `pf:mcp-install-client`, `pf:mcp-uninstall-client` |
 | `dialog` | `openFile(options)`, `saveFile(options)` | `pf:dialog-open`, `pf:dialog-save` |
 | `project` | `pickOpen(options)`, `pickSave(options)` | `pf:project-pick-open`, `pf:project-pick-save` |
 | `project` | `openRecent(path)` | `pf:project-open-recent` |
@@ -97,10 +99,7 @@ The page receives exactly one object, `window.pixelforge` (`bridgeVersion: 5`). 
 | `project.fs` | `readFile`, `writeFile`, `rename`, `unlink`, `exists`, `mkdir`, `listDir`, `stat` | `pf:fs-read`, `pf:fs-write`, `pf:fs-rename`, `pf:fs-unlink`, `pf:fs-exists`, `pf:fs-mkdir`, `pf:fs-listdir`, `pf:fs-stat` |
 | `exports` | `pickDir()` | `pf:export-pick-dir` |
 | `settings` | `getAll()`, `update(patch)` | `pf:settings-get`, `pf:settings-update` |
-| `settings` | `setApiKey(providerId, plaintext)` | `pf:settings-set-api-key` |
-| `settings` | `hasKey(providerId)`, `removeKey(providerId)` | `pf:settings-has-key`, `pf:settings-remove-key` |
-| `settings` | `credentialStatus()` | `pf:settings-credential-status` |
-| `updates` | `status()`, `check()`, `install()`, `onStatus(listener)` | `pf:app-update-status`, `pf:app-update-check`, `pf:app-update-install` |
+| `updates` | `status()`, `check()`, `download()`, `install()`, `onStatus(listener)` | `pf:app-update-status`, `pf:app-update-check`, `pf:app-update-download`, `pf:app-update-install` |
 
 `src/types/pixelforge-bridge.d.ts` is an ambient copy of the contract for the web code.
 
@@ -162,7 +161,7 @@ run `resources/renderer/server.js`, the Next.js standalone server. No system Nod
 | Database | `userData/mcp-data/webapp.db`, copied from `resources/prisma/template.db` on first run |
 | Port already answering | The server is **not** started — Electron must never navigate to an unknown loopback service with the privileged preload attached |
 
-## Settings and credentials
+## Settings
 
 `userData/settings.json`, schema version 1. Loaded before the window exists; validated and
 migrated field by field; written atomically (temporary file, then rename). A corrupt file is
@@ -170,31 +169,29 @@ backed up and replaced by defaults rather than failing the start.
 
 | Section | Fields |
 | --- | --- |
-| `app` | Autosave delay, history limit, default clip fps and canvas size, default palette, grid and onion-skin defaults, onion opacity and tints, floating button size, UI text scale |
+| `app` | Autosave delay, history limit, default clip fps and canvas size, default palette, grid and onion-skin defaults, onion opacity and tints, floating button size, UI text scale, MCP tool profile (`compact`/`full`), Auto-Eyes mode (`full`/`eco`) |
 | `window` | Bounds and maximized state |
 | `panels` | Layout of the floating panels |
 | `mcp` | `agentApiEnabled`, `bridgeAutoConnect` |
-| `ai`, `aiProviders`, `activeProviderId`, `brainProviderId` | Legacy. Left on disk untouched, no longer read by the editor |
 
-**Credential vault.** API keys are encrypted with Electron `safeStorage` (DPAPI on Windows). The
-ciphertext lives in the settings file. A plaintext key crosses the bridge exactly once, through
-`settings.setApiKey`, and is never returned — the page only sees `hasKey` booleans and metadata.
-A key that cannot be decrypted is treated as missing and scrubbed from the file. When
-encryption is unavailable keys are kept in memory for the session only.
-
-The editor no longer has provider settings, so the vault has no producer today. The bridge
-methods remain.
+Legacy top-level AI-provider fields (`ai`, `aiProviders`, `activeProviderId`, `brainProviderId`,
+and vaulted key blobs) are dropped by validation and scrubbed on the next settings write. The
+legacy credential-vault IPC methods (`setApiKey`, `hasKey`, `removeKey`, `credentialStatus`) have
+been removed from the preload bridge.
 
 ## Software updates
 
-`electron-updater`, inert by default.
+`electron-updater`, read-only checks with manual user-triggered downloads (`autoDownload = false`,
+`autoInstallOnAppQuit = false`).
 
 - It activates only in a packaged build with a feed: the runtime `PF_UPDATE_PUBLISH`, or the
-  `app-update.yml` written at build time.
-- Without a feed, a check reports `no-feed`.
-- With a feed: `checking` → `available` → `downloading` → `downloaded`. Updates download
-  automatically. Installation never happens on its own: the user presses restart to install.
-- A start-up check runs 10 s after launch so update traffic does not slow first paint.
+  `app-update.yml` written at build time (official GitHub Releases pass `GH_REPO`).
+- Without a feed (e.g. a local `npm run dist`), a check reports `no-feed`.
+- With a feed: `checking` → `available` (shows release notes in the Update Dialog) → user clicks
+  **Download** (`updates.download()`) → `downloading` → `downloaded` → user clicks **Restart &
+  install** (`updates.install()`).
+- A start-up check runs 10 s after launch and polls every 4 hours so update traffic does not slow
+  first paint.
 
 States: `no-feed`, `idle`, `checking`, `available`, `not-available`, `downloading`,
 `downloaded`, `error`.
@@ -203,17 +200,16 @@ States: `no-feed`, `idle`, `checking`, `available`, `not-available`, `downloadin
 
 ### Configuration
 
-`electron-builder.yml`:
+`electron-builder.yml` & `.github/workflows/release.yml`:
 
 | Setting | Value |
 | --- | --- |
-| Target | Windows, NSIS installer |
-| Artifact | `PixelForge AI-Setup-<version>.exe` |
-| Installer | Assisted (not one-click), per-user, install directory selectable |
+| Targets | Windows NSIS (`PixelForge-AI-Setup-${version}.exe`), macOS (`PixelForge-AI-${version}-${arch}.dmg`/`.zip`), Linux (`PixelForge-AI-${version}-${arch}.AppImage`) |
+| Windows installer | Assisted (not one-click), per-user, install directory selectable |
 | Output | `apps/desktop/release/` |
 | Asar | `dist/`, `static/`, `package.json` |
-| Code signing | Not configured |
-| Update feed | `publish: null` |
+| Code signing | Not configured (unsigned indie builds; see `CODE_SIGNING.md`) |
+| Update feed | Local builds: `publish: null`; GitHub Actions releases: `GH_REPO` configured |
 
 ### What ships
 
@@ -221,10 +217,10 @@ States: `no-feed`, `idle`, `checking`, `available`, `not-available`, `downloadin
 resources/
 ├─ app.asar            the Electron main and preload code and the static shell
 ├─ mcp/
-│   ├─ mcp-server.exe  the MCP server, compiled from current source with `bun build --compile`
+│   ├─ mcp-server(.exe) the MCP server, compiled from current source with `bun build --compile`
 │   └─ knowledge/      the knowledge guides and the palette library (no learned/ cards)
 ├─ renderer/           Next.js standalone build: server.js, .next, node_modules, public
-└─ prisma/             schema.prisma, blank template.db, staged Prisma CLI
+└─ prisma/             schema.prisma and blank template.db
 ```
 
 ### Build pipeline
@@ -235,22 +231,19 @@ resources/
 | --- | --- | --- |
 | 1 | `npm run build` | `tsc`: compiles main and preload to `dist/` |
 | 2 | `npm run stage:renderer` | `next build` from the repository root, then `scripts/stage-renderer.cjs` copies the standalone output into `resources/renderer/`, excluding the development `db/` data |
-| 3 | `npm run build:mcp` | `scripts/build-mcp.cjs` compiles `mini-services/mcp-server/src/index.ts` into `resources/mcp/mcp-server.exe`. Skipped only when the executable is newer than every source file |
-| 4 | `node scripts/dist.cjs` | Runs electron-builder. With `PF_UPDATE_URL` or `GH_REPO` set, it also writes an update feed configuration |
+| 3 | `npm run build:mcp` | `scripts/build-mcp.cjs` compiles `mini-services/mcp-server/src/index.ts` into `resources/mcp/mcp-server(.exe)`. Skipped only when the executable is newer than every source file |
+| 4 | `node scripts/dist.cjs` | Runs electron-builder (`PF_DIST_TARGET` selects `win`/`mac`/`linux`). With `PF_UPDATE_URL` or `GH_REPO` set, it also writes an update feed configuration |
 
 Prerequisites: bun for the root and MCP dependencies, `npm ci` in `apps/desktop`, and a
 `bunx prisma generate` if the Prisma client is missing.
 
-`npm run dist:dir` produces an unpacked `win-unpacked/` directory instead of an installer, which
-is faster for testing.
+`npm run dist:dir` produces an unpacked directory instead of an installer, which is faster for testing.
 
-### Known gaps
+### Notes
 
-- Builds are unsigned, so SmartScreen warns on first run.
-- No update feed is configured.
-- Only a Windows target exists.
-- `resources/renderer/.env` (untracked, holding a local `DATABASE_URL`) is not excluded by the
-  packaging configuration.
+- Releases are unsigned, so Windows SmartScreen / macOS Gatekeeper may warn on first run.
+- Official GitHub Releases build Windows, macOS, and Linux artifacts automatically with update
+  manifests attached.
 
 ## Development versus packaged
 
@@ -293,6 +286,7 @@ is faster for testing.
 | `PF_SMOKE` | `1` runs the smoke probes after load |
 | `PF_UPDATE_PUBLISH` | Runtime update feed URL |
 | `PF_UPDATE_URL`, `GH_REPO` | Build-time feed configuration for `scripts/dist.cjs` |
+| `PF_DIST_TARGET` | Optional packaging target selector (`win`, `mac`, `linux`) for `scripts/dist.cjs` |
 | `PF_VERBOSE` | `1` also mirrors log lines to the console |
 
 ## Logs
@@ -302,10 +296,12 @@ last 200 lines (up to 48 KB) of today's file to a report.
 
 ## Tests
 
-`bun test tests/` in `apps/desktop` — three files, 37 tests.
+`bun test tests/` in `apps/desktop` — 5 files, 32 tests.
 
 | File | Tests | Covers |
 | --- | --- | --- |
-| `settings.test.ts` | 27 | Schema validation and recovery; store persistence; the credential vault with encryption available and unavailable (session-only keys); vault interactions with other settings; the legacy AI spend-control section |
+| `settings.test.ts` | 13 | Schema validation and recovery; atomic persistence; window/panel layout round-trip; legacy AI field scrubbing |
+| `mcp-client-installer.test.ts` | 6 | 1-click IDE detection, JSON config merge with backups, Codex TOML upsert/removal, loopback & token validation |
 | `mcp-supervisor.test.ts` | 5 | The supervision state machine: adopt, start, health timeout, restart budget |
 | `palette-share.test.ts` | 5 | `PF1-…` palette share codes |
+| `release-notes.test.ts` | 3 | GitHub release URLs, safe HTML-to-text sanitization, multi-version release-notes normalization |

@@ -17,6 +17,7 @@ exports.cloneProject = cloneProject;
 const id_1 = require("../id");
 const document_1 = require("../types/document");
 const style_profile_1 = require("../style-profile");
+const vectors_1 = require("../pixels/vectors");
 /** Default palette — the prototype's Forge-16 set (store.ts initialProject). */
 exports.DEFAULT_PALETTE = [
     '#1a1c2c', '#5d275d', '#b13e53', '#ef7d57', '#ffcd75', '#a7f070',
@@ -62,7 +63,13 @@ function duplicateFrame(frame, clipLayers) {
         const src = frame.cels[layer.id];
         if (!src)
             continue; // missing cel stays missing (transparent)
-        cels[layer.id] = layer.linked ? src : { buffer: new Uint8ClampedArray(src.buffer), linked: false };
+        if (layer.linked) {
+            cels[layer.id] = src;
+        }
+        else {
+            const vectors = (0, vectors_1.cloneVectorShapes)(src.vectors);
+            cels[layer.id] = { buffer: new Uint8ClampedArray(src.buffer), linked: false, ...(vectors ? { vectors } : {}) };
+        }
     }
     return { id: (0, id_1.uid)('fr'), durationMs: frame.durationMs, cels };
 }
@@ -122,7 +129,8 @@ function cloneProject(p) {
         const seen = celClones.get(c);
         if (seen)
             return seen; // linked cels stay shared in the clone
-        const copy = { buffer: new Uint8ClampedArray(c.buffer), linked: c.linked };
+        const vectors = (0, vectors_1.cloneVectorShapes)(c.vectors);
+        const copy = { buffer: new Uint8ClampedArray(c.buffer), linked: c.linked, ...(vectors ? { vectors } : {}) };
         celClones.set(c, copy);
         return copy;
     };

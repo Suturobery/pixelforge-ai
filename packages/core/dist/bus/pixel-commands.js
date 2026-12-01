@@ -14,11 +14,12 @@ const access_1 = require("../doc/access");
 const buffers_1 = require("../util/buffers");
 const ops_1 = require("../pixels/ops");
 const ellipse_1 = require("../pixels/ellipse");
+const craft_1 = require("../pixels/craft");
 const region_1 = require("../pixels/region");
 const tile_1 = require("../pixels/tile");
 const errors_1 = require("./errors");
 const validate_1 = require("./validate");
-const OPS_NEEDING_COLOR = new Set(['stamp', 'line', 'rect', 'ellipse', 'fill']);
+const OPS_NEEDING_COLOR = new Set(['stamp', 'line', 'rect', 'ellipse', 'polygon', 'fill']);
 function validateRect(rect, what) {
     if (!rect || typeof rect !== 'object')
         (0, errors_1.fail)(`${what} requires a rect object`);
@@ -61,6 +62,22 @@ function validateOp(op, hasColor, ctx, i) {
                 (0, validate_1.getOptionalBool)(op, 'filled', what);
             }
             break;
+        case 'polygon': {
+            const pts = op.points;
+            if (!Array.isArray(pts) || pts.length < 2 || pts.length > 64) {
+                (0, errors_1.fail)(`${what} requires 2–64 {x, y} points`);
+            }
+            for (let k = 0; k < pts.length; k++) {
+                const pt = pts[k];
+                if (!pt || typeof pt !== 'object')
+                    (0, errors_1.fail)(`${what} points[${k}] must be an object`);
+                (0, validate_1.getInt)(pt, 'x', `${what} points[${k}]`);
+                (0, validate_1.getInt)(pt, 'y', `${what} points[${k}]`);
+            }
+            (0, validate_1.getOptionalBool)(op, 'filled', what);
+            (0, validate_1.getOptionalBool)(op, 'mirrorX', what);
+            break;
+        }
         case 'flipH':
         case 'flipV':
         case 'rotateCW':
@@ -164,6 +181,9 @@ exports.applyPixelOpsCommand = {
                 case 'ellipse':
                     (0, ellipse_1.drawEllipsePixels)(base, width, height, op.from.x, op.from.y, op.to.x, op.to.y, op.size ?? 1, c, op.filled ?? false, op.mirrorX ?? false);
                     break;
+                case 'polygon':
+                    (0, craft_1.drawPolygonPixels)(base, width, height, op.points, c, op.filled ?? true, op.mirrorX ?? false);
+                    break;
                 case 'fill':
                     (0, ops_1.floodFill)(base, width, height, op.x, op.y, c, op.mirrorX ?? false);
                     break;
@@ -190,7 +210,7 @@ exports.applyPixelOpsCommand = {
                     const scope = rect ? (0, region_1.clampRect)(rect, width, height) : { x: 0, y: 0, w: width, h: height };
                     if (!scope)
                         break; // rect fully outside the canvas → visual no-op
-                    (0, region_1.scaleRegionInPlace)(base, width, height, scope, op.factor);
+                    (0, region_1.scaleRegionInPlace)(base, width, height, scope, op.factor, op.anchor ?? 'top-left');
                     break;
                 }
                 case 'scaleTo':

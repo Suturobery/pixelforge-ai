@@ -26,8 +26,9 @@ The product has since changed how the "generate" part works. See [The AI model](
 ## The AI model
 
 PixelForge has **no in-app image generation and no API-key settings**. The code calls this a
-"subscription-only product": reasoning happens in the artist's own IDE (for example Z.AI IDE or
-ZCode) and reaches the editor through MCP. Concretely, the "AI" side is three pieces:
+"subscription-only product": reasoning happens in the artist's own IDE (**Cursor, Claude Code,
+Codex, Windsurf, Antigravity**, or any MCP client) and reaches the editor through local MCP.
+Concretely, the "AI" side is three pieces:
 
 1. **External IDE agents over MCP.** The agent reasons; PixelForge executes. Every tool call
    runs on the editor's CommandBus, so agent edits are visible on the canvas and undoable with
@@ -38,8 +39,9 @@ ZCode) and reaches the editor through MCP. Concretely, the "AI" side is three pi
 3. **Knowledge base.** Pixel-art craft guidance shipped with the MCP server, which agents read
    with `get_knowledge` before drawing.
 
-Images made elsewhere can still come in: the Reference panel cleans an imported PNG offline
-(grid snap, background removal, palette mapping) and adds it as an editable layer.
+Images made elsewhere can still come in: the Reference panel cleans imported images
+(**PNG, JPG/JPEG, WebP, GIF, BMP, or AVIF**) offline (grid snap, background removal, OKLab
+palette mapping, auto-centering to any canvas size 16×16–256×256) and adds them as editable layers.
 
 Details: [AI and agents](ai-agents.md), [Knowledge base](knowledge-base.md).
 
@@ -47,15 +49,24 @@ Details: [AI and agents](ai-agents.md), [Knowledge base](knowledge-base.md).
 
 ### Canvas and drawing
 
-- Canvas from 16×16 up to 256×256 pixels, zoom 25% to 6400%, pixel grid, checkerboard.
-- Tools: pencil, eraser, fill (with ordered dither option), line, rectangle, ellipse, marquee,
-  eyedropper, move.
+- Canvas from 16×16 up to 256×256 pixels, zoom 25% to 6400%, dynamic safe-area auto-fit &
+  auto-centering (`0` / `Ctrl+0`), viewport-bounded canvas rendering, pixel grid, checkerboard.
+- 13 tools: pencil (`B`), eraser (`E`), fill (`G`, with ordered dither option), shade brush (`H`),
+  Bayer dither gradient (`V`), line (`L`), rectangle (`R`), ellipse (`C`), pixel-perfect editable
+  vectors (`N`), marquee (`M`), magic wand (`U`), eyedropper (`I`), move (`K`).
 - Brush size, square or round brush, and a custom brush saved from a selection.
-- Symmetry drawing (mirror X and mirror Y), pixel-perfect strokes.
-- Tile snap and tile stamp with an 8, 16 or 32 pixel tile size.
+- Symmetry drawing (mirror X and mirror Y), 3×3 seamless tiled wrap (`W`), pixel-perfect strokes.
+- **Tileset Stamp Picker & 2-Layer Level Mockup Theater:** tile snap and tile stamp with
+  **6 tile sizes (`8, 16, 24, 32, 48, 64` px)**, Rotate 90° CW (`Q`), Flip H/V, live auto-sync
+  brush, 2-layer room (**Ground** + **Props Overlay**), 40-step room undo/redo, animated tiles,
+  Bake to Clip, and PNG export.
+- **Non-Destructive Live FX:** stackable per-layer 1px Solid / hue-shifted **Sel-Out** outlines,
+  drop shadows, and OKLab color/skin remaps.
 - Marquee selection with copy, cut, paste, delete, nudge, flip, rotate and scaling (free drag
   or to an exact width and height).
 - Onion skinning of up to 3 previous and 3 next frames, with tint and opacity.
+- **8 Starter Sprite Templates**, **1-Click Sprite Skins** (8 presets), **Automatic Hue Shifter**,
+  and **Clips Contact Sheet** (`Shift+C`).
 
 ### Layers
 
@@ -98,19 +109,24 @@ arcane, nature, UI, pickups…), rendered deterministically from a seed into a n
 
 ### Reference
 
-- A floating reference image you can draw under, with opacity, mirror and resize.
-- Offline PNG cleaning for 16×16 and 32×32 targets: grid snap, background removal, palette
-  mapping, with an original-versus-cleaned review and technical checks.
+- A floating reference image you can draw under, with opacity, mirror, palette quantization and resize.
+- Offline image cleaning (**PNG, JPG/JPEG, WebP, GIF, BMP, AVIF**) fitted & centered to **any**
+  canvas size (16×16–256×256): pixel-grid detection & snapping, background removal (preserving dark
+  outlines on transparent PNGs), OKLab palette mapping, with an original-versus-cleaned review and
+  technical checks.
 - A sketch pack export (`sketch.png`, `study.png`, `prompt.txt`, optional
   `style-reference.png`) for finishing a rough sketch with an external model.
 
 ### Export
 
-- PNG frames, sprite sheet (strip or grid layout) and animated GIF.
-- Nearest-neighbour scale 1×, 2×, 4× or 8×; the source is never rescaled.
+- PNG frames, sprite sheet (strip or grid layout), **Master Atlas** (all clips packed together),
+  animated GIF, **Speedpaint Timelapse (`GIF` & `WebM`)**, **Aseprite JSON** (Unity / Phaser /
+  PixiJS), and **Godot 4 `SpriteFrames` (`.tres`)**.
+- Nearest-neighbour scale `1×`, `2×`, `4×`, `8×`, or `16×`; the source document is never rescaled.
 - A JSON metadata sidecar per sheet (version 2) with frame rectangles, playback order and a
   Godot-friendly block. See [Export metadata schema](export-metadata.md).
 - Deterministic: the same document and options produce byte-identical output.
+- **Aseprite import:** drag-and-drop `.ase` / `.aseprite` files with layers, timings, tags, and palettes preserved.
 
 ### Files
 
@@ -121,10 +137,15 @@ arcane, nature, UI, pickups…), rendered deterministically from a seed into a n
 
 ### Agents
 
-- A loopback-only MCP server with pairing codes, four permission tiers, rate limits and an
-  audit log.
-- 90 tools: reading, painting, animation, motion, VFX, palettes, imports, export, macros and
-  batch transactions.
+- A loopback-only MCP server with **1-Click IDE Auto-Setup** (**Cursor, Claude Code, Codex,
+  Windsurf, Antigravity**), 6-word pairing codes, permission tiers (`L0`/`L1`/`L2`), rate limits
+  and an audit log.
+- **111 Full Studio tools** / **28 Compact ("Token-Saver") tools** with live profile switching
+  (`notifications/tools/list_changed`) and **Auto-Eyes** (`Full` & `Eco` modes): reading,
+  painting, pixel-accurate auto-centered image import, animation, motion, VFX, tilesets, level
+  mockups, vectors, palettes, Aseprite import, Godot/Atlas export, macros and batch transactions.
+- Live AI brush cursor, progressive pixel reveal, **Hold `Before`**, and draggable **Before/After
+  Wipe Slider (`Split`)** directly on the canvas.
 - An Agent Console to run the same tools by hand in the app.
 - A task board for handing work to IDE agents, gated to the project it was queued for.
 - Human artwork review in the Brain panel: native-size and animated proof, craft checks,
@@ -133,32 +154,31 @@ arcane, nature, UI, pickups…), rendered deterministically from a seed into a n
 
 ### Desktop shell
 
-- Electron app with a sandboxed renderer, a bundled renderer server and a supervised MCP
-  sidecar — no terminal needed.
-- Versioned settings file, native file dialogs, optional in-app updates.
+- Cross-platform Electron app (**Windows `.exe`, macOS `.dmg`/`.zip`, Linux `.AppImage`**) with a
+  sandboxed renderer, a bundled renderer server and a supervised MCP sidecar — no terminal needed.
+- Versioned settings file, native file dialogs, and in-app GitHub Release update checks & manual download.
 
 ## What is not included
 
 These are absent from the code today, not merely turned off:
 
 - Image generation from a prompt, paid tools, API-key settings, spend limits.
-- Accounts, cloud sync, marketplace or collaboration (the rail has an "Accounts — coming soon"
-  placeholder).
+- Accounts, cloud sync, marketplace or collaboration.
 - Skeleton rigging, interpolation or 3D-to-pixel workflows.
-- Code signing and a configured update feed for the installer.
+- Commercial code signing for installers (see [`CODE_SIGNING.md`](../CODE_SIGNING.md)).
 
 ## Components and versions
 
 | Component | Path | Stack | Version |
 | --- | --- | --- | --- |
-| Desktop shell | `apps/desktop` | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11 | `0.4.1` |
-| Editor UI (renderer) | `src/` | Next.js 16.4.6, React 19, Tailwind CSS 4, Zustand 5, Radix UI | `0.4.1` (root `package.json`) |
-| Editor core | `packages/core` | Pure TypeScript, zero dependencies | `@pixelforge/core` `0.4.1` |
+| Desktop shell | `apps/desktop` | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11 | `0.9.7` |
+| Editor UI (renderer) | `src/` | Next.js 16.4.6, React 19, Tailwind CSS 4, Zustand 5, Radix UI | `0.9.7` (root `package.json`) |
+| Editor core | `packages/core` | Pure TypeScript, zero dependencies | `@pixelforge/core` `0.9.7` |
 | MCP server | `mini-services/mcp-server` | Bun, `@modelcontextprotocol/server` 2.4.0, zod 4 | `@pixelforge/mcp-server` `1.0.0` |
 | Database | `prisma/schema.prisma` | SQLite through Prisma 6.11 | — |
 
-The desktop, renderer, and core package manifests currently say `0.4.1`. The core's
-`CORE_VERSION` constant still says `0.3.0`; the MCP server has its own `1.0.0` package version.
+The desktop, renderer, and core package manifests (plus `CORE_VERSION`) are unified at `0.9.7`;
+the MCP server package has its own `1.0.0` manifest version.
 
 ## Quick start
 
@@ -194,55 +214,45 @@ npm run dist
 ```
 
 This compiles the shell, builds and stages the renderer, compiles the MCP sidecar from current
-source and runs electron-builder. The NSIS installer lands in `apps/desktop/release/` as
-`PixelForge AI-Setup-<version>.exe`. See [Desktop app](desktop-app.md#packaging-and-release).
+source and runs electron-builder. Installers land in `apps/desktop/release/` as
+`PixelForge-AI-Setup-<version>.exe` (Windows), `PixelForge-AI-<version>-<arch>.dmg`/`.zip`
+(macOS), or `PixelForge-AI-<version>-<arch>.AppImage` (Linux). See
+[Desktop app](desktop-app.md#packaging-and-release).
 
 ## Repository map
 
 | Path | Contents |
 | --- | --- |
-| `apps/desktop` | Electron main, preload, shared bridge types, settings store, MCP supervisor, embedded renderer server, packaging config |
+| `apps/desktop` | Electron main, preload, shared bridge types, settings store, 1-click IDE installer, MCP supervisor, embedded renderer server, packaging config |
 | `src` | The Next.js editor: `app` (page and API routes), `components/pixelforge`, `lib/pixelforge` |
-| `packages/core` | `@pixelforge/core`: document model, CommandBus, pixel ops, history, persistence, export, motion, AI helpers, tests |
-| `mini-services/mcp-server` | MCP server source, its tests, the knowledge base, live client test scripts |
+| `packages/core` | `@pixelforge/core`: document model, CommandBus, pixel ops, vectors, Live FX, tilesets, history, persistence, Aseprite import, export, motion, normalize-v2, tests |
+| `mini-services/mcp-server` | MCP server source, its tests, the knowledge base, stdio proxy, live client test scripts |
 | `prisma`, `src/lib/db.ts` | SQLite schema and Prisma client |
 | `scripts` | Seed, audit and benchmark scripts, CI and smoke orchestrators, packaging helpers |
-| `tests` | Root-level tests (web persistence, hardening, Brain, IDE guide, MCP review) and deploy-script tests |
+| `tests` | Root-level tests (web persistence, hardening, viewport/pixel conversion, Brain, IDE guide, MCP review) |
 | `.github/workflows` | CI (`ci.yml`) and multi-OS release automation (`release.yml`) |
 | `db` | Local runtime data in development: SQLite database, MCP data, task board |
 | `sprite-review` | Sample projects and review images (straw hat, watering farmer) |
-| `artifacts` | Test and verification output; most files are deleted in the working tree |
 
 Three dependency trees are installed separately: root (bun), `mini-services/mcp-server` (bun)
 and `apps/desktop` (npm). They are not a workspace.
 
 ## History
 
+For the complete release history through `v0.9.7`, see [`CHANGELOG.md`](../CHANGELOG.md). Major milestones:
+
 | Version | What landed |
 | --- | --- |
-| `0.1.10` | Embedded knowledge skill system (`get_knowledge`, `study_reference`), palette library UI, packaged build |
-| `0.1.11` | `save_project` (L2), contract tests, renderer bundle |
-| `0.2.1` | Web and desktop version unified, MCP TypeScript SDK v1 to v2 migration, Brain tools docs |
-| `0.2.3` | Character kit, Create from Reference, removal of the legacy AI panel |
-| `0.2.4` | Installer rebuilds `mcp-server.exe` from current source; tier-accurate IDE guide |
-| `0.2.5` | Task-board project gating, ZCode pairing verification, Brain/Agent workflow routing, live Review Result capture |
+| `0.1.x`–`0.2.x` | Embedded knowledge skill system, palette library, MCP SDK v2 migration, removal of legacy in-app AI providers, task-board project gating |
+| `0.3.x`–`0.5.x` | Starter Sprite Templates, 1-Click Sprite Skins, Hero Style Anchor, Pixel-Perfect Editable Vectors, Non-Destructive Live FX, Tileset Picker & Level Mockup, Clips Contact Sheet, Aseprite import, Godot 4 `.tres` & Master Atlas export |
+| `0.6.x`–`0.8.x` | Live AI Co-Pilot brush cursor & progressive reveal, Before/After Wipe Slider, Auto-Eyes & Surgical Vision, 1-Click IDE Auto-Setup, Full Studio 111-tool MCP catalog |
+| `0.9.x` | Universal Token-Saver Compact Mode (28 vs 111 tools), Auto-Eyes Eco Mode, Speedpaint Timelapse (`GIF`/`WebM`), multi-OS GitHub Releases, CPU/GPU/RAM & single-canvas tile optimizations, pixel-conversion & dynamic safe-area viewport auto-centering |
 
-## Status and known gaps
+## Status and known notes
 
-- The working tree has uncommitted changes, including new core modules (`grid-detect`,
-  `reference-candidate`, `reference-mock`) and the `sketch-pack` module.
-- Installers are unsigned, so Windows SmartScreen will warn. `publish` is `null` in
-  `electron-builder.yml`, so in-app updates report "no feed" until one is configured.
-- Only a Windows target is configured.
-- Several helper scripts still name removed tools. `benchmark/run-benchmark.mjs` describes a
-  paid `generate_sprite` mode, and the `brain_get_status` result carries a note about
-  `brain_ask` / `brain_plan_goal`, none of which exist in the tool catalog.
-- Some scripts under `mini-services/mcp-server/` hard-code a machine-specific token path
-  (`C:/Users/Client/AppData/Local/Temp/pf-mcp-token.txt`).
-- `apps/desktop/resources/renderer/.env` is untracked and holds a local `DATABASE_URL`. It is
-  not filtered out by `electron-builder.yml`, so it is likely copied into the installer. The
-  renderer server sets `DATABASE_URL` explicitly at launch, so the file is inert at runtime.
-- Layer paint lock and blend mode are not written to `.pixelforgeproj` files, so they reset when
-  a desktop project file is reopened. See
-  [Project and file formats](project-format.md#known-gaps).
-- [Development and testing](development.md) still describes removed AI-generation test suites.
+- Official releases are built automatically for **Windows, macOS, and Linux** via
+  `.github/workflows/release.yml` with GitHub auto-update manifests attached. Installers are
+  currently unsigned (see [`CODE_SIGNING.md`](../CODE_SIGNING.md)); local `npm run dist` runs
+  without `GH_REPO` set `publish: null`.
+- `apps/desktop/resources/renderer/.env` (if present locally in dev) is inert at runtime because
+  the packaged renderer server sets `DATABASE_URL` explicitly at launch.

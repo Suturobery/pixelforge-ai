@@ -10,11 +10,13 @@
  * All commands are pure: (document in) → (new document out).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.settingsSetStyleProfile = exports.settingsSetOnion = exports.canvasResize = exports.trashPurge = exports.trashRestore = exports.paletteReplaceAll = exports.paletteRemoveColor = exports.paletteAddColor = exports.layerSetLinked = exports.layerReorder = exports.layerSetProps = exports.layerMove = exports.layerMergeDown = exports.layerDuplicate = exports.layerDelete = exports.layerAdd = exports.frameSetDuration = exports.frameMove = exports.frameDelete = exports.frameAdd = exports.clipSetProps = exports.clipDelete = exports.clipAdd = exports.projectRename = void 0;
+exports.celBakeVectors = exports.celSetVectors = exports.settingsSetStyleProfile = exports.settingsSetOnion = exports.canvasResize = exports.trashPurge = exports.trashRestore = exports.paletteReplaceAll = exports.paletteRemoveColor = exports.paletteAddColor = exports.layerSetLinked = exports.layerReorder = exports.layerSetProps = exports.layerMove = exports.layerMergeDown = exports.layerDuplicate = exports.layerDelete = exports.layerAdd = exports.frameSetDuration = exports.frameMove = exports.frameDelete = exports.frameAdd = exports.clipSetTags = exports.clipSetProps = exports.clipDelete = exports.clipAdd = exports.projectRename = void 0;
 exports.blendChannel = blendChannel;
 exports.builtinCommands = builtinCommands;
 const document_1 = require("../types/document");
 const style_profile_1 = require("../style-profile");
+const modifiers_1 = require("../pixels/modifiers");
+const vectors_1 = require("../pixels/vectors");
 const access_1 = require("../doc/access");
 const factory_1 = require("../doc/factory");
 const buffers_1 = require("../util/buffers");
@@ -111,7 +113,8 @@ exports.clipSetProps = {
     validate(payload, ctx) {
         const p = (0, validate_1.assertObject)(payload, 'clip.setProps');
         const { clipId } = parseRef(p);
-        if (!(0, access_1.findClip)(ctx.project, clipId))
+        const clip = (0, access_1.findClip)(ctx.project, clipId);
+        if (!clip)
             (0, errors_1.failNotFound)(`clip.setProps: clip "${clipId}" not found`);
         const patch = (0, validate_1.assertObject)(p.patch, 'clip.setProps patch');
         const name = (0, validate_1.getOptionalString)(patch, 'name', 'clip.setProps');
@@ -119,6 +122,21 @@ exports.clipSetProps = {
             (0, errors_1.fail)('clip.setProps: name too long');
         (0, validate_1.getOptionalInt)(patch, 'fps', 'clip.setProps', 1, 60);
         (0, validate_1.getOptionalLoopMode)(patch, 'loopMode', 'clip.setProps');
+        if (patch.tags !== undefined) {
+            if (!Array.isArray(patch.tags))
+                (0, errors_1.fail)('clip.setProps: tags must be an array');
+            const maxIndex = Math.max(0, clip.frames.length - 1);
+            for (const [i, tag] of patch.tags.entries()) {
+                const t = (0, validate_1.assertObject)(tag, `clip.setProps tags[${i}]`);
+                const tagName = (0, validate_1.getString)(t, 'name', `clip.setProps tags[${i}]`).trim();
+                if (!tagName)
+                    (0, errors_1.fail)(`clip.setProps tags[${i}]: name cannot be empty`);
+                if (tagName.length > 64)
+                    (0, errors_1.fail)(`clip.setProps tags[${i}]: name too long`);
+                const from = (0, validate_1.getInt)(t, 'from', `clip.setProps tags[${i}]`, 0, maxIndex);
+                (0, validate_1.getInt)(t, 'to', `clip.setProps tags[${i}]`, from, maxIndex);
+            }
+        }
     },
     apply(payload, ctx) {
         const { clipId, patch } = payload;
@@ -129,8 +147,45 @@ exports.clipSetProps = {
                 ...(patch.fps !== undefined ? { fps: Math.min(60, Math.max(1, Math.round(patch.fps))) } : {}),
                 ...(patch.loop !== undefined ? { loop: patch.loop } : {}),
                 ...(patch.loopMode !== undefined ? { loopMode: patch.loopMode } : {}),
+                ...(patch.tags !== undefined
+                    ? { tags: patch.tags.map((t) => ({ name: t.name.trim(), from: t.from, to: t.to })) }
+                    : {}),
             })),
             label: 'Clip properties',
+        };
+    },
+};
+exports.clipSetTags = {
+    type: 'clip.setTags',
+    defaultLabel: 'Set animation tags',
+    validate(payload, ctx) {
+        const p = (0, validate_1.assertObject)(payload, 'clip.setTags');
+        const { clipId } = parseRef(p);
+        const clip = (0, access_1.findClip)(ctx.project, clipId);
+        if (!clip)
+            (0, errors_1.failNotFound)(`clip.setTags: clip "${clipId}" not found`);
+        if (!Array.isArray(p.tags))
+            (0, errors_1.fail)('clip.setTags: tags must be an array');
+        const maxIndex = Math.max(0, clip.frames.length - 1);
+        for (const [i, tag] of p.tags.entries()) {
+            const t = (0, validate_1.assertObject)(tag, `clip.setTags tags[${i}]`);
+            const name = (0, validate_1.getString)(t, 'name', `clip.setTags tags[${i}]`).trim();
+            if (!name)
+                (0, errors_1.fail)(`clip.setTags tags[${i}]: name cannot be empty`);
+            if (name.length > 64)
+                (0, errors_1.fail)(`clip.setTags tags[${i}]: name too long`);
+            const from = (0, validate_1.getInt)(t, 'from', `clip.setTags tags[${i}]`, 0, maxIndex);
+            (0, validate_1.getInt)(t, 'to', `clip.setTags tags[${i}]`, from, maxIndex);
+        }
+    },
+    apply(payload, ctx) {
+        const { clipId, tags } = payload;
+        return {
+            project: (0, access_1.mapClip)(ctx.project, clipId, (c) => ({
+                ...c,
+                tags: tags.map((t) => ({ name: t.name.trim(), from: t.from, to: t.to })),
+            })),
+            label: 'Set animation tags',
         };
     },
 };
@@ -355,6 +410,7 @@ exports.layerDuplicate = {
                             // Duplicate of a linked layer → independent per-frame copies.
                             buffer: new Uint8ClampedArray(src.buffer),
                             linked: false,
+                            ...(src.vectors && src.vectors.length > 0 ? { vectors: (0, vectors_1.cloneVectorShapes)(src.vectors) } : {}),
                         },
                     },
                 };
@@ -426,14 +482,17 @@ exports.layerMergeDown = {
                     ? new Uint8ClampedArray(bottom.buffer)
                     : new Uint8ClampedArray(width * height * 4);
                 if (top) {
-                    const mode = c.layers[index]?.blend;
+                    const topLayer = c.layers[index];
+                    const mode = topLayer?.blend;
+                    const topWithVecs = (0, vectors_1.renderCelWithVectors)(top, width, height);
+                    const topBuf = (0, modifiers_1.applyLayerModifiers)(topWithVecs, width, height, topLayer?.modifiers);
                     for (let i = 0; i < width * height; i++) {
-                        const ta = (top.buffer[i * 4 + 3] / 255) * (top.linked ? 1 : (c.layers[index]?.opacity ?? 1));
+                        const ta = (topBuf[i * 4 + 3] / 255) * (top.linked ? 1 : (topLayer?.opacity ?? 1));
                         if (ta >= 1) {
                             for (let ch = 0; ch < 3; ch++) {
-                                merged[i * 4 + ch] = blendChannel(mode, top.buffer[i * 4 + ch], merged[i * 4 + ch]);
+                                merged[i * 4 + ch] = blendChannel(mode, topBuf[i * 4 + ch], merged[i * 4 + ch]);
                             }
-                            merged[i * 4 + 3] = top.buffer[i * 4 + 3];
+                            merged[i * 4 + 3] = topBuf[i * 4 + 3];
                         }
                         else if (ta > 0) {
                             const ba = merged[i * 4 + 3] / 255;
@@ -441,14 +500,24 @@ exports.layerMergeDown = {
                             if (outA === 0)
                                 continue;
                             for (let ch = 0; ch < 3; ch++) {
-                                const blended = blendChannel(mode, top.buffer[i * 4 + ch], merged[i * 4 + ch]);
+                                const blended = blendChannel(mode, topBuf[i * 4 + ch], merged[i * 4 + ch]);
                                 merged[i * 4 + ch] = Math.round((blended * ta + merged[i * 4 + ch] * ba * (1 - ta)) / outA);
                             }
                             merged[i * 4 + 3] = Math.round(outA * 255);
                         }
                     }
                 }
-                return { ...f, cels: { ...f.cels, [bottomLayer.id]: { buffer: merged, linked: false } } };
+                return {
+                    ...f,
+                    cels: {
+                        ...f.cels,
+                        [bottomLayer.id]: {
+                            buffer: merged,
+                            linked: false,
+                            ...(bottom?.vectors && bottom.vectors.length > 0 ? { vectors: (0, vectors_1.cloneVectorShapes)(bottom.vectors) } : {}),
+                        },
+                    },
+                };
             }),
         }));
         // Remove the top layer's cels everywhere.
@@ -520,22 +589,36 @@ exports.layerSetProps = {
             !['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'].includes(patch.blend)) {
             (0, errors_1.fail)('layer.setProps: unknown blend mode');
         }
+        if (patch.modifiers !== undefined && patch.modifiers !== null) {
+            const modErr = (0, modifiers_1.validateLayerModifiers)(patch.modifiers);
+            if (modErr)
+                (0, errors_1.fail)(`layer.setProps: invalid modifiers (${modErr})`);
+        }
     },
     apply(payload, ctx) {
         const { clipId, layerId, patch } = payload;
         return {
             project: (0, access_1.mapClip)(ctx.project, clipId, (c) => ({
                 ...c,
-                layers: c.layers.map((l) => l.id === layerId
-                    ? {
+                layers: c.layers.map((l) => {
+                    if (l.id !== layerId)
+                        return l;
+                    const next = {
                         ...l,
                         ...(patch.name !== undefined ? { name: patch.name } : {}),
                         ...(patch.visible !== undefined ? { visible: patch.visible } : {}),
                         ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
                         ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
                         ...(patch.blend !== undefined ? { blend: patch.blend } : {}),
+                    };
+                    if (patch.modifiers === null) {
+                        delete next.modifiers;
                     }
-                    : l),
+                    else if (patch.modifiers !== undefined) {
+                        next.modifiers = (0, modifiers_1.cloneLayerModifiers)(patch.modifiers);
+                    }
+                    return next;
+                }),
             })),
             label: 'Layer properties',
         };
@@ -835,10 +918,17 @@ exports.canvasResize = {
             ...clip,
             frames: clip.frames.map((frame) => ({
                 ...frame,
-                cels: Object.fromEntries(Object.entries(frame.cels).map(([layerId, cel]) => [
-                    layerId,
-                    { ...cel, buffer: remap(cel.buffer) },
-                ])),
+                cels: Object.fromEntries(Object.entries(frame.cels).map(([layerId, cel]) => {
+                    const shiftedVecs = (0, vectors_1.shiftVectorShapes)(cel.vectors, offsetX, offsetY);
+                    return [
+                        layerId,
+                        {
+                            ...cel,
+                            buffer: remap(cel.buffer),
+                            ...(shiftedVecs ? { vectors: shiftedVecs } : {}),
+                        },
+                    ];
+                })),
             })),
         }));
         return {
@@ -899,6 +989,91 @@ exports.settingsSetStyleProfile = {
     },
 };
 // ---------------------------------------------------------------------------
+// non-destructive cel vectors (pixel-perfect editable lines/curves/shapes)
+// ---------------------------------------------------------------------------
+exports.celSetVectors = {
+    type: 'cel.setVectors',
+    defaultLabel: 'Edit vectors',
+    validate(payload, ctx) {
+        const p = (0, validate_1.assertObject)(payload, 'cel.setVectors');
+        const clipId = (0, validate_1.getString)(p, 'clipId', 'cel.setVectors');
+        const frameId = (0, validate_1.getString)(p, 'frameId', 'cel.setVectors');
+        const layerId = (0, validate_1.getString)(p, 'layerId', 'cel.setVectors');
+        const clip = (0, access_1.findClip)(ctx.project, clipId);
+        if (!clip)
+            (0, errors_1.failNotFound)(`cel.setVectors: clip "${clipId}" not found`);
+        if (!(0, access_1.findFrame)(clip, frameId))
+            (0, errors_1.failNotFound)(`cel.setVectors: frame "${frameId}" not found`);
+        const found = (0, access_1.findLayer)(clip, layerId);
+        if (!found)
+            (0, errors_1.failNotFound)(`cel.setVectors: layer "${layerId}" not found`);
+        if (found.layer.locked)
+            (0, errors_1.fail)('cel.setVectors: layer is locked');
+        const err = (0, vectors_1.validateVectorShapes)(p.vectors);
+        if (err)
+            (0, errors_1.fail)(`cel.setVectors: ${err}`);
+    },
+    apply(payload, ctx) {
+        const { clipId, frameId, layerId, vectors } = payload;
+        const clip = (0, access_1.findClip)(ctx.project, clipId);
+        const found = (0, access_1.findLayer)(clip, layerId);
+        const frame = (0, access_1.findFrame)(clip, frameId);
+        const existing = frame.cels[layerId];
+        const cloned = (0, vectors_1.cloneVectorShapes)(vectors);
+        const nextCel = {
+            buffer: existing ? existing.buffer : new Uint8ClampedArray(ctx.project.width * ctx.project.height * 4),
+            linked: found.layer.linked,
+            ...(cloned ? { vectors: cloned } : {}),
+        };
+        const project = found.layer.linked
+            ? (0, access_1.setCelEverywhere)(ctx.project, clipId, layerId, nextCel)
+            : (0, access_1.mapClip)(ctx.project, clipId, (c) => ({
+                ...c,
+                frames: c.frames.map((f) => f.id === frameId ? { ...f, cels: { ...f.cels, [layerId]: nextCel } } : f),
+            }));
+        return { project, label: 'Edit vectors' };
+    },
+};
+exports.celBakeVectors = {
+    type: 'cel.bakeVectors',
+    defaultLabel: 'Bake vectors to pixels',
+    validate(payload, ctx) {
+        const p = (0, validate_1.assertObject)(payload, 'cel.bakeVectors');
+        const clipId = (0, validate_1.getString)(p, 'clipId', 'cel.bakeVectors');
+        const frameId = (0, validate_1.getString)(p, 'frameId', 'cel.bakeVectors');
+        const layerId = (0, validate_1.getString)(p, 'layerId', 'cel.bakeVectors');
+        const clip = (0, access_1.findClip)(ctx.project, clipId);
+        if (!clip)
+            (0, errors_1.failNotFound)(`cel.bakeVectors: clip "${clipId}" not found`);
+        if (!(0, access_1.findFrame)(clip, frameId))
+            (0, errors_1.failNotFound)(`cel.bakeVectors: frame "${frameId}" not found`);
+        const found = (0, access_1.findLayer)(clip, layerId);
+        if (!found)
+            (0, errors_1.failNotFound)(`cel.bakeVectors: layer "${layerId}" not found`);
+        if (found.layer.locked)
+            (0, errors_1.fail)('cel.bakeVectors: layer is locked');
+    },
+    apply(payload, ctx) {
+        const { clipId, frameId, layerId } = payload;
+        const clip = (0, access_1.findClip)(ctx.project, clipId);
+        const found = (0, access_1.findLayer)(clip, layerId);
+        const frame = (0, access_1.findFrame)(clip, frameId);
+        const existing = frame.cels[layerId];
+        if (!existing || !existing.vectors || existing.vectors.length === 0) {
+            return { project: ctx.project, label: 'Bake vectors to pixels' };
+        }
+        const baked = new Uint8ClampedArray((0, vectors_1.renderCelWithVectors)(existing, ctx.project.width, ctx.project.height));
+        const nextCel = { buffer: baked, linked: found.layer.linked };
+        const project = found.layer.linked
+            ? (0, access_1.setCelEverywhere)(ctx.project, clipId, layerId, nextCel)
+            : (0, access_1.mapClip)(ctx.project, clipId, (c) => ({
+                ...c,
+                frames: c.frames.map((f) => f.id === frameId ? { ...f, cels: { ...f.cels, [layerId]: nextCel } } : f),
+            }));
+        return { project, label: 'Bake vectors to pixels' };
+    },
+};
+// ---------------------------------------------------------------------------
 // registry
 // ---------------------------------------------------------------------------
 function builtinCommands() {
@@ -907,6 +1082,7 @@ function builtinCommands() {
         exports.clipAdd,
         exports.clipDelete,
         exports.clipSetProps,
+        exports.clipSetTags,
         exports.frameAdd,
         exports.frameDelete,
         exports.frameMove,
@@ -919,6 +1095,8 @@ function builtinCommands() {
         exports.layerReorder,
         exports.layerSetProps,
         exports.layerSetLinked,
+        exports.celSetVectors,
+        exports.celBakeVectors,
         exports.paletteAddColor,
         exports.paletteRemoveColor,
         exports.paletteReplaceAll,

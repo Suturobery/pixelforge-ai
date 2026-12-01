@@ -1,6 +1,6 @@
 # PixelForge AI — Documentation
 
-PixelForge AI is a Windows-first pixel-art and frame-by-frame animation studio with a
+PixelForge AI is a cross-platform (Windows, macOS, Linux) pixel-art and frame-by-frame animation studio with a
 local MCP server, so AI assistants running in your own IDE can inspect and edit the same
 document you edit by hand — through the same command bus, with the same undo history.
 
@@ -20,8 +20,8 @@ manifests and tool catalog for the exact version and MCP count in your checkout.
 | [Core engine](core-engine.md) | `@pixelforge/core`: module map, public API, CommandBus, pixel ops, history, playback, export service, motion presets, AI helpers, persistence | Current |
 | [Desktop app](desktop-app.md) | Electron shell: startup, security posture, preload bridge contract, MCP supervisor, embedded renderer server, settings vault, updates, packaging and release | Current |
 | [Connecting AI agents](connect-agents.md) | Short agent-facing guide: pair, then the workflow agents are asked to follow | Current |
-| [Development and testing](development.md) | Install, run, test suites, CI, smoke tests, golden images | Partly stale — see its status note |
-| [Export metadata schema](export-metadata.md) | The JSON sidecar written with every sprite-sheet export (version 2) | Current, one stale note |
+| [Development and testing](development.md) | Install, run, test suites, CI, smoke tests, golden images | Current |
+| [Export metadata schema](export-metadata.md) | The JSON sidecar written with every sprite-sheet export (version 2) | Current |
 
 ## Where to start
 

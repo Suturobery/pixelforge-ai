@@ -178,7 +178,7 @@ export function renderCelScaled(
   ctx.drawImage(local, 0, 0, w, h, (dest.width - dw) / 2, (dest.height - dh) / 2, dw, dh)
 }
 
-/** Render a frame into a destination canvas at an arbitrary square-ish size (nearest neighbor). */
+/** Render a frame aspect-fitted and centered into a destination canvas (nearest neighbor). */
 export function renderFrameScaled(
   dest: HTMLCanvasElement,
   clip: Clip,
@@ -191,7 +191,10 @@ export function renderFrameScaled(
   ctx.imageSmoothingEnabled = false
   ctx.clearRect(0, 0, dest.width, dest.height)
   const local = compositeToCanvas(clip, frame, w, h)
-  ctx.drawImage(local, 0, 0, w, h, 0, 0, dest.width, dest.height)
+  const s = Math.min(dest.width / w, dest.height / h)
+  const dw = Math.max(1, Math.round(w * s))
+  const dh = Math.max(1, Math.round(h * s))
+  ctx.drawImage(local, 0, 0, w, h, Math.floor((dest.width - dw) / 2), Math.floor((dest.height - dh) / 2), dw, dh)
 }
 
 /** Encode a frame composite as a PNG data URL. */

@@ -24,6 +24,24 @@ export declare const STYLE_PALETTE_MODES: readonly ["enforce", "prefer", "none"]
 export type StylePaletteMode = (typeof STYLE_PALETTE_MODES)[number];
 export declare const STYLE_CAMERA_ANGLES: readonly ["side view", "front", "3/4 view", "top-down", "isometric"];
 export type StyleCameraAngle = (typeof STYLE_CAMERA_ANGLES)[number];
+export declare const STYLE_ANCHOR_OUTLINES: readonly ["dark-ink", "sel-out", "lineless"];
+export type StyleAnchorOutline = (typeof STYLE_ANCHOR_OUTLINES)[number];
+/** Measured hero-sprite consistency anchor pinned by the artist (v0.4.0). */
+export interface StyleAnchor {
+    label: string;
+    clipId: string;
+    frameIndex: number;
+    canvasWidth: number;
+    canvasHeight: number;
+    spriteWidth: number;
+    spriteHeight: number;
+    heightRatio: number;
+    bottomMargin: number;
+    outlineStyle: StyleAnchorOutline;
+    paletteUsed: string[];
+    craftScore: number;
+    pinnedAt: number;
+}
 /**
  * Reference sprite anchor. `clipId`/`frameId` point at an existing project
  * frame; an IMPORTED reference instead embeds its PNG (`pngBase64`) at its
@@ -69,6 +87,8 @@ export interface StyleProfile {
     references: StyleReference[];
     /** Short, artist-authored cues from candidate review. */
     feedback: StyleFeedback;
+    /** Measured hero sprite anchor (proportions, ground baseline, outline, palette). */
+    anchor?: StyleAnchor;
 }
 export declare const DEFAULT_STYLE_PROFILE: Readonly<StyleProfile>;
 export declare function defaultStyleProfile(): StyleProfile;

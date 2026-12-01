@@ -7,11 +7,11 @@ it runs identically in the renderer, in tests and in any Node or Bun process.
 
 | Fact | Value |
 | --- | --- |
-| Package | `@pixelforge/core`, version `0.3.0` (`CORE_VERSION` constant says `0.2.0`) |
+| Package | `@pixelforge/core`, version `0.9.7` (`CORE_VERSION = '0.9.7'`) |
 | Entry | `dist/index.js` (TypeScript build output) |
 | Schema version | `2` (`SCHEMA_VERSION`) |
 | Build | `tsc -p tsconfig.json` |
-| Tests | `bun test` inside `packages/core` — 28 test files |
+| Tests | `bun test` inside `packages/core` — 36 test files |
 
 The renderer does not use `dist`. `next.config.ts` aliases `@pixelforge/core` to
 `packages/core/src/index.ts` and compiles from source. The MCP server imports a few helpers from
@@ -33,14 +33,14 @@ source as well. Treat `dist` as a secondary artifact.
 | `doc/factory.ts` | `createProject`, `createClip`, `createFrame`, `createLayer`, `createCel`, `duplicateFrame`, `cloneProject` |
 | `doc/access.ts` | Look-up helpers (`findClip`, `findFrame`, `findLayer`, `locateCel`), cel writers, trash helpers |
 | `bus/` | The CommandBus and every command |
-| `pixels/` | Pixel operations: strokes and shapes, ellipses, region transforms, tile diffs |
+| `pixels/` | Pixel ops (`ops.ts`, `ellipse.ts`, `region.ts`, `tile.ts`), pixel-craft & shading (`craft.ts`), hue ramps (`hue-ramp.ts`), Live FX (`modifiers.ts`), editable vectors (`vectors.ts`), starter templates & style anchor (`templates.ts`), sprite skins (`skin-variants.ts`), tileset & level mockup (`tileset.ts`) |
 | `history/engine.ts` | The budgeted history engine |
 | `anim/clock.ts` | The playback clock |
-| `export/export.ts` | The export service |
+| `export/` | The export service (`export.ts` — sheets, Master Atlas, Aseprite JSON, nearest-neighbor upscaling) and Clips Contact Sheet (`contact-sheet.ts`) |
 | `motion/` | Motion types, presets, composer, QA and the preset suggester |
 | `ai/` | Pure image helpers: normalisation, grid detection, quality report, style checks, reference candidates |
 | `compat/` | The v1 importer |
-| `persist/` | PNG and ZIP codecs, the `.pixelforgeproj` container, journal, the save/load/recovery store |
+| `persist/` | PNG (1/2/4/8/16-bit + tRNS) and ZIP codecs, Aseprite importer (`aseprite.ts`), the `.pixelforgeproj` container, journal, the save/load/recovery store |
 | `util/buffers.ts` | `bufferEquals`, `cloneBuffer`, `isZeroBuffer` |
 
 ## Document model
@@ -85,40 +85,45 @@ snapshot.
 **Error codes:** `UNKNOWN_COMMAND`, `VALIDATION_FAILED`, `NOT_FOUND`, `INVALID_STATE`,
 `TRANSACTION_CONFLICT`.
 
-### Commands (27)
+### Commands (30)
 
 | Group | Command types |
 | --- | --- |
 | Project | `project.rename`, `canvas.resize`, `settings.setOnion`, `settings.setStyleProfile` |
-| Clips | `clip.add`, `clip.setProps`, `clip.delete` |
+| Clips | `clip.add`, `clip.setProps`, `clip.setTags`, `clip.delete` |
 | Frames | `frame.add`, `frame.delete`, `frame.move`, `frame.setDuration` |
 | Layers | `layer.add`, `layer.delete`, `layer.duplicate`, `layer.setProps`, `layer.reorder`, `layer.move`, `layer.mergeDown`, `layer.setLinked` |
+| Cels / Vectors | `cel.setVectors`, `cel.bakeVectors` |
 | Palette | `palette.addColor`, `palette.removeColor`, `palette.replaceAll` |
 | Trash | `trash.restore`, `trash.purge` |
 | Pixels | `pixels.applyOp` |
 | Motion | `part.set`, `motion.apply` |
 
-`canvasResize`, `paletteReplaceAll` and `settings.setStyleProfile` are defined in
-`bus/builtins.ts` but not re-exported from the package index.
+Six built-in commands (`clipSetTags`, `paletteReplaceAll`, `canvasResize`, `settingsSetStyleProfile`,
+`celSetVectors`, `celBakeVectors`) are registered automatically by `CommandBus` from `bus/builtins.ts`
+without separate package-root re-exports.
 
 ## Pixel operations
 
 **`pixels.applyOp`** takes a target (clip, frame, layer) and a list of ops, applied together in
 one history entry:
 
-`stamp`, `line`, `rect`, `ellipse`, `fill`, `shift`, `clear`, `flipH`, `flipV`, `rotateCW`,
-`rotateCCW`, `scale`, `scaleTo`, `setBuffer`.
+`stamp`, `line`, `rect`, `ellipse`, `polygon`, `fill`, `shift`, `clear`, `flipH`, `flipV`, `rotateCW`,
+`rotateCCW`, `scale` (with optional `anchor: 'top-left' | 'center'`), `scaleTo`, `setBuffer`.
 
-Transform ops accept an optional `rect` to restrict them to a region.
+Transform ops accept an optional `rect` to restrict them to a region. `replaceCelBuffer` and
+brush strokes preserve existing `cel.vectors`.
 
 **Standalone helpers**
 
 | Module | Functions |
 | --- | --- |
 | `pixels/ops.ts` | `pixelPerfectStroke`, `drawLinePixels`, `drawRectPixels`, `floodFill`, `floodFillDither`, `stampBrush`, `stampCustomBuffer`, `inBrushDisc`, `moveBuffer`, `clearBufferInPlace`, `beautifyLayer`, `getPixel`, `inBounds` |
-| `pixels/ellipse.ts` | `drawEllipsePixels`, `ellipseOutlinePoints`, `normalizeEllipseBox` |
-| `pixels/region.ts` | `extractRegion`, `pasteRegionInPlace`, `clearRegionInPlace`, `flipRegionHInPlace`, `flipRegionVInPlace`, `rotateRegionCWInPlace`, `rotateRegionCCWInPlace`, `scaleRegionInPlace`, `scaleRegionToInPlace`, `clampRect` |
+| `pixels/ellipse.ts` | `drawEllipsePixels` (true edge clipping), `ellipseOutlinePoints`, `normalizeEllipseBox` |
+| `pixels/region.ts` | `extractRegion`, `pasteRegionInPlace`, `clearRegionInPlace`, `flipRegionHInPlace`, `flipRegionVInPlace`, `rotateRegionCWInPlace`, `rotateRegionCCWInPlace`, `scaleRegionInPlace` (top-left or center anchor), `scaleRegionToInPlace`, `clampRect` |
 | `pixels/tile.ts` | `extractTileDiff`, `applyTileDiff`, `tileIndexAt`, `tilesPerRow`, `tilesPerColumn` |
+| `pixels/tileset.ts` | `TILE_SIZES` (`8, 16, 24, 32, 48, 64`), `extractTilesetGrid`, `transformTileBuffer`, `stampTileOntoBuffer`, `composeLevelMockup` (with optional `preSliced`), `patchLevelMockupCell` |
+| `pixels/craft.ts`, `hue-ramp.ts`, `modifiers.ts`, `vectors.ts`, `templates.ts`, `skin-variants.ts` | Pixel craft analysis, polygon/gradient/shade tools, OKLab hue-shifted ramps, non-destructive Live FX, pixel-perfect editable vectors, 8 starter templates & style anchor, 8 sprite skin presets |
 
 ## History
 
@@ -161,10 +166,11 @@ await writeExportPlan(fs, dir, artifacts, { overwrite })  // desktop; atomic
 | Export | Purpose |
 | --- | --- |
 | `planExport` | Validate everything up front and produce a list of artifacts |
-| `composeFrameRgba` | Composite one frame's visible layers with straight-alpha source-over |
-| `composeSheetRgba` | Lay frames out in a grid or strip |
-| `buildClipMetadata` | The version 2 JSON sidecar |
-| `resolveSheetLayout`, `sheetFrameOrigin` | Geometry |
+| `composeFrameRgba` | Composite one frame's visible layers (including vectors and Live FX modifiers) with straight-alpha source-over |
+| `composeSheetRgba`, `composeAtlasRgba` | Lay one clip's frames out in a grid/strip, or pack all clips into one Master Atlas |
+| `buildClipMetadata`, `buildAsepriteJson`, `buildAtlasAsepriteJson` | PixelForge v2 JSON and Aseprite JSON sidecars |
+| `resolveSheetLayout`, `resolveAtlasLayout`, `sheetFrameOrigin` | Geometry |
+| `upscaleRgbaNearest` | Deterministic integer nearest-neighbor scaling (`1×`, `2×`, `4×`, `8×`, `16×`) |
 | `encodeExportPng` | RGBA8, filter 0, non-interlaced PNG |
 | `slugify` | File name bases |
 
@@ -193,8 +199,6 @@ per-part translation curves, and the composer writes the frames.
 | `hurt` | 4 | 4 | Suggested |
 | `swim` | 6 | 6 | No |
 | `death` | 5 | 5 | Suggested |
-
-The `apply_motion_preset` tool description says "spin 6"; the preset definition says 4.
 
 **Parameters** (`MotionParams`): `amplitude` (0.25–3, default 1), `frameCount` (0 = preset
 default), `gapFill` (`none` or `edge-extend`, default `edge-extend`), `smear` (attack only).
@@ -316,20 +320,13 @@ type-check with `bun run core:test:typecheck`.
 | Document model and factories | `factory.test.ts`, `cel-model.test.ts`, `style-profile.test.ts` |
 | CommandBus | `bus-commands.test.ts`, `bus-pixel-tools.test.ts`, `bus-undo-redo.test.ts`, `motion-commands.test.ts` |
 | History | `history.test.ts` |
-| Pixel operations | `pixels-ellipse.test.ts`, `pixels-transform.test.ts`, `pixel-perfect.test.ts`, `blend-modes.test.ts`, `brush-shape.test.ts` |
+| Pixel operations | `pixels-ellipse.test.ts`, `pixels-transform.test.ts`, `pixel-perfect.test.ts`, `blend-modes.test.ts`, `brush-shape.test.ts`, `pixel-craft.test.ts`, `hue-ramp-modifiers.test.ts`, `vectors.test.ts`, `templates-anchor.test.ts`, `skin-variants.test.ts`, `tileset-contact-sheet.test.ts`, `pixel-conversion-fixes.test.ts` |
 | Playback | `anim-clock.test.ts` |
 | Export (25 golden-image tests) | `export-golden.test.ts` |
-| Persistence | `persist-format.test.ts`, `persist-store.test.ts`, `persist-journal.test.ts`, `persist-png.test.ts`, `persist-zip.test.ts` |
+| Persistence & Aseprite | `persist-format.test.ts`, `persist-store.test.ts`, `persist-journal.test.ts`, `persist-png.test.ts`, `persist-zip.test.ts`, `aseprite.test.ts` |
 | Compatibility | `compat.test.ts`, `import-v1.test.ts` |
 | Motion | `motion-composer.test.ts`, `motion-qa-suggest.test.ts` |
 | AI helpers | `ai-normalize-golden.test.ts` (25 golden tests), `ai-grid-detect.test.ts` (9 tests), `reference-candidate.test.ts`, `style-validation.test.ts` |
 
 Golden tests use small in-code fixtures and compare decoded pixels, never raw PNG bytes.
-
-## Related code outside the package
-
-`src/lib/pixelforge/` contains an earlier motion prototype (`presets.ts`, `rig.ts`, `animate.ts`,
-`composer.ts`, `qa.ts`, `fixtures.ts`) with its own five-preset `PresetId` type. It is not the
-code path behind the Motion panel, the `motion.apply` command or `apply_motion_preset`; those
-all use `planMotion` in this package. `scripts/motion-audit-core.ts` exercises the core
-composer; `scripts/motion-audit.ts` exercises the prototype.
+`scripts/motion-audit-core.ts` exercises the core composer across presets.

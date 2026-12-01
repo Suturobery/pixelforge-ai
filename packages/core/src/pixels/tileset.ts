@@ -249,6 +249,8 @@ export function composeLevelMockup(params: {
   /** Optional second layer (props, torches, trees, furniture) alpha-composited over Ground */
   overlayCells?: readonly (LevelMockupCell | null)[];
   frameIndex?: number;
+  /** Optional pre-sliced tileset grid for the chosen frame (avoids re-slicing on every render) */
+  preSliced?: SlicedTileset;
 }): { width: number; height: number; buffer: Uint8ClampedArray } {
   const t = Math.max(1, Math.floor(params.tileSize));
   const mapCols = Math.max(1, Math.floor(params.mapCols));
@@ -257,13 +259,18 @@ export function composeLevelMockup(params: {
   const outH = mapRows * t;
   const buffer = new Uint8ClampedArray(outW * outH * 4);
 
-  if (params.tilesetFrames.length === 0) {
+  if (params.tilesetFrames.length === 0 && !params.preSliced) {
     return { width: outW, height: outH, buffer };
   }
 
-  const fi = ((Math.floor(params.frameIndex ?? 0) % params.tilesetFrames.length) + params.tilesetFrames.length) % params.tilesetFrames.length;
-  const srcFrame = params.tilesetFrames[fi]!;
-  const sliced = extractTilesetGrid(srcFrame, params.srcW, params.srcH, t);
+  let sliced: SlicedTileset;
+  if (params.preSliced && params.preSliced.tileSize === t) {
+    sliced = params.preSliced;
+  } else {
+    const fi = ((Math.floor(params.frameIndex ?? 0) % params.tilesetFrames.length) + params.tilesetFrames.length) % params.tilesetFrames.length;
+    const srcFrame = params.tilesetFrames[fi]!;
+    sliced = extractTilesetGrid(srcFrame, params.srcW, params.srcH, t);
+  }
   const transformedCache = new Map<string, Uint8ClampedArray>();
 
   const stampLayer = (layerCells: readonly (LevelMockupCell | null)[], mode: 'replace' | 'over') => {
@@ -295,4 +302,45 @@ export function composeLevelMockup(params: {
   }
 
   return { width: outW, height: outH, buffer };
+}
+
+/**
+ * Incrementally update a single (col, row) tile cell inside an already-composed
+ * level mockup buffer in place — O(t²) instead of O(mapCols × mapRows × t²).
+ */
+export function patchLevelMockupCell(params: {
+  buffer: Uint8ClampedArray;
+  outW: number;
+  outH: number;
+  sliced: SlicedTileset;
+  col: number;
+  row: number;
+  groundCell: LevelMockupCell | null;
+  overlayCell?: LevelMockupCell | null;
+}): void {
+  const t = params.sliced.tileSize;
+  const ox = params.col * t;
+  const oy = params.row * t;
+  if (ox < 0 || oy < 0 || ox + t > params.outW || oy + t > params.outH) return;
+
+  // Clear cell to transparent first
+  for (let y = 0; y < t; y++) {
+    const start = ((oy + y) * params.outW + ox) * 4;
+    params.buffer.fill(0, start, start + t * 4);
+  }
+
+  const applyCell = (cell: LevelMockupCell | null | undefined, mode: 'replace' | 'over') => {
+    if (!cell) return;
+    const tile = params.sliced.tiles[cell.tileIndex];
+    if (!tile) return;
+    const transformed = transformTileBuffer(tile.buffer, t, {
+      rotation: cell.rotation ?? 0,
+      flipH: Boolean(cell.flipH),
+      flipV: Boolean(cell.flipV),
+    });
+    stampTileOntoBuffer(params.buffer, params.outW, params.outH, transformed, t, ox, oy, { mode });
+  };
+
+  applyCell(params.groundCell, 'replace');
+  applyCell(params.overlayCell, 'over');
 }

@@ -4,6 +4,25 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.7] — 2026-12-01
+- **Accurate Pixel Conversion & Auto-Centering (External AI Agents, IDEs & Imports):**
+  - **Transparent PNG Outline Preservation:** Added `detectOpaqueBorderColor()` in `normalizeV2` so already-transparent PNGs never fall back to `[0, 0, 0]` black and erase dark 1px pixel-art outlines; threaded `alphaThreshold` and true pre-removal `borderColor` end-to-end.
+  - **No More Slightly-Oversized Half-Size Cliff:** Fixed `normalizeV2` so sprites slightly exceeding canvas bounds (e.g. `34×34` on `32×32`) fit cleanly and centered instead of halving to `17×17`, and gated large downscale blocks against single-pixel silhouette bloat.
+  - **Auto-Fit & Center on AI/IDE Imports & Transforms:** `import_image_as_layer` now defaults to `fit="auto"` (1:1 verbatim on exact match; automatic pixel conversion + aspect-preserving centering on mismatched dimensions; `fit="exact"` rejects mismatches). `import_and_normalize_image` enables `strayCleanup="normal"` by default and exposes `alphaThreshold`/`strayCleanup`. `resize_canvas`, UI `resizeCanvas` (now undoable via `canvas.resize`), and `scale_sprite` all default to `anchor="center"`. `center_content` also shifts editable `cel.vectors`.
+  - **Full PNG & VFX Conversion Reliability:** Upgraded `decodePng` to support 1/2/4/8/16-bit indexed/grayscale PNGs and RGB/grayscale `tRNS` chunks; upgraded drag-and-drop image import to use `normalizeV2`; upgraded VFX resampling to preserve aspect ratio, center cleanly, and use premultiplied-alpha soft downsampling.
+- **Dynamic Viewport Scaling & Safe-Area Centering (`0` / `Ctrl+0`):**
+  - Added pure viewport math (`src/lib/pixelforge/viewport.ts`) with unobstructed safe-area centering (clearing `PalettePanel` and HUD bars) inside `useLayoutEffect` (zero 1-frame flash).
+  - Removed the `Math.floor(< 1) === 0 → 0.25×` zoom collapse on large canvases (`256×256` / `512×512`) and added quarter-step zoom (`1×–2×`) alongside crisp integer zoom (`≥ 2×`).
+  - Preserved manual zoom/pan on dock/window resizes, anchored keyboard `+`/`-` and touch pinch-zoom cleanly, added `0`/`Ctrl+0` Fit & Center shortcut, and upgraded Smart AI Auto-Pan so centered canvases are never pushed off-screen.
+- **High-Performance Canvas, Tile Management & AI Drawing:**
+  - **Viewport-Bounded Canvas Backing Store:** Clipped `CanvasStage` (`≤ 2048px` unclipped, viewport-bounded beyond) and capped `AiLiveCanvasOverlay` (`≤ 2048px`) so zooming `256×256` to `64×` stays `O(viewport)` instead of allocating multi-GB GPU textures. Culled grid lines to visible pixels, kept tile grid visible at low zoom, cached tile-stamp ghost canvases, and fixed Mirror X/Y tile alignment on non-multiple canvases.
+  - **100× Faster Tileset Picker & Level Mockup Room:** Replaced up to 1,024 individual `<TileThumb>` DOM `<canvas>` elements with a single-canvas `TilesetSheetCanvas`, paused background compositing/animation when hidden, switched to single-frame compositing + `preSliced` reuse, added `patchLevelMockupCell`, cached room base/ghost canvases, and removed nested `setState` in `applyRoomCell`.
+  - **Coalesced AI Batch Transactions & Fast Pixel Diff:** Coalesced `store`, `timelapse`, and `mcp-bridge` updates inside `bus.inTransaction`, skipped redundant per-step SHA-256/`buildCraftGate`/`localStorage` work on inner batch steps, reused composited `hit.afterBuffer` for Auto-Eyes PNGs, fixed async `finishToolReview` timing, and rewrote `diffChangedPixels` with a zero-allocation `Uint32Array` serpentine pass.
+- **Geometry & State Bug Fixes:**
+  - Preserved `cel.vectors` across `replaceCelBuffer` and brush strokes; fixed out-of-bounds ellipse squashing in `drawEllipsePixels`; fixed `selectionScaleTo` origin-only drags; fixed `mcp-follow` clip-switch frame index; fixed `renderFrameScaled` non-square thumbnail stretching.
+- **Complete Documentation & README Audit:**
+  - Synced `README.md` and all 10 guides in `docs/` to match `v0.9.7` (111 Full / 28 Compact tools, L0/L1/L2 tier counts, all 15 previously undocumented tools, 13 tools & full shortcuts, 6 tile sizes `8–64px`, multi-OS packaging, manual update downloads, `.pixelforgeproj` v2 parity, and current test suites).
+
 ## [0.9.6] — 2026-11-30
 - **Header `Timelapse` Label & Palette Clearance Polish:**
   - Kept the full **Timelapse** label visible from `md:` (`768px`+) upward with balanced left-header breakpoints so **GitHub, Settings, Timelapse, and Export** stay fully visible and unclipped on Windows/macOS desktop windows (`960px`+).

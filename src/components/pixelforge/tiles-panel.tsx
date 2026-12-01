@@ -20,6 +20,7 @@ import {
   extractTilesetGrid,
   transformTileBuffer,
   type LevelMockupCell,
+  type SlicedTile,
   type TileRotation,
 } from '@pixelforge/core'
 import { useEditor, type TileBrush } from '@/lib/pixelforge/store'
@@ -108,6 +109,157 @@ function TileThumb({
   )
 }
 
+/**
+ * High-performance single-canvas Tileset Sheet Picker.
+ * Renders up to 1,024+ tiles (e.g. 256×256 @ 8px tiles) in ONE canvas pass
+ * instead of mounting hundreds of individual DOM <canvas> elements + ImageData
+ * allocations on every brush stroke or tile-size change.
+ */
+function TilesetSheetCanvas({
+  tiles,
+  tileSize,
+  columns,
+  cellPx,
+  selectedTileIndex,
+  onPickTile,
+  maxHeightClass,
+}: {
+  tiles: readonly SlicedTile[]
+  tileSize: number
+  columns: number
+  cellPx: number
+  selectedTileIndex: number | null
+  onPickTile: (tileIndex: number) => void
+  maxHeightClass: string
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const tileScratchRef = useRef<{ canvas: HTMLCanvasElement; imgData: ImageData; size: number } | null>(null)
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+
+  const gap = 4
+  const pad = 4
+  const stride = cellPx + gap
+  const rows = Math.max(1, Math.ceil(tiles.length / columns))
+  const cssW = pad * 2 + columns * cellPx + Math.max(0, columns - 1) * gap
+  const cssH = pad * 2 + rows * cellPx + Math.max(0, rows - 1) * gap
+
+  useEffect(() => {
+    const cv = canvasRef.current
+    if (!cv) return
+    const ctx = cv.getContext('2d')
+    if (!ctx) return
+
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
+    const bw = Math.max(1, Math.round(cssW * dpr))
+    const bh = Math.max(1, Math.round(cssH * dpr))
+    if (cv.width !== bw || cv.height !== bh) {
+      cv.width = bw
+      cv.height = bh
+    }
+
+    let scratch = tileScratchRef.current
+    if (!scratch || scratch.size !== tileSize) {
+      const sc = scratch?.canvas ?? document.createElement('canvas')
+      sc.width = tileSize
+      sc.height = tileSize
+      const sctx = sc.getContext('2d')
+      if (!sctx) return
+      scratch = { canvas: sc, imgData: sctx.createImageData(tileSize, tileSize), size: tileSize }
+      tileScratchRef.current = scratch
+    }
+    const sctx = scratch.canvas.getContext('2d')
+    if (!sctx) return
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, cssW, cssH)
+    ctx.imageSmoothingEnabled = false
+
+    const chk = Math.max(4, Math.floor(cellPx / 6))
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i]!
+      const col = i % columns
+      const row = Math.floor(i / columns)
+      const x = pad + col * stride
+      const y = pad + row * stride
+
+      // Subtle checkerboard cell backdrop
+      ctx.fillStyle = '#18181b'
+      ctx.fillRect(x, y, cellPx, cellPx)
+      ctx.fillStyle = '#222227'
+      for (let cy = 0; cy < cellPx; cy += chk) {
+        for (let cx = 0; cx < cellPx; cx += chk) {
+          if ((((cx / chk) | 0) + ((cy / chk) | 0)) % 2 === 0) {
+            ctx.fillRect(x + cx, y + cy, Math.min(chk, cellPx - cx), Math.min(chk, cellPx - cy))
+          }
+        }
+      }
+
+      if (!tile.empty) {
+        scratch.imgData.data.set(tile.buffer)
+        sctx.putImageData(scratch.imgData, 0, 0)
+        ctx.drawImage(scratch.canvas, 0, 0, tileSize, tileSize, x + 2, y + 2, cellPx - 4, cellPx - 4)
+      }
+
+      const isSelected = selectedTileIndex === tile.index
+      const isHovered = hoverIdx === i
+      ctx.lineWidth = isSelected ? 1.5 : 1
+      ctx.strokeStyle = isSelected
+        ? '#2dd4bf'
+        : isHovered
+          ? '#71717a'
+          : 'rgba(63, 63, 70, 0.85)'
+      ctx.strokeRect(x + 0.5, y + 0.5, cellPx - 1, cellPx - 1)
+
+      // Compact index badge
+      const label = String(tile.index)
+      ctx.font = '600 8px monospace'
+      const tw = Math.ceil(ctx.measureText(label).width) + 4
+      ctx.fillStyle = isSelected ? 'rgba(13, 148, 136, 0.85)' : 'rgba(0, 0, 0, 0.72)'
+      ctx.fillRect(x + cellPx - tw - 1, y + cellPx - 11, tw, 10)
+      ctx.fillStyle = isSelected ? '#f0fdfa' : '#a1a1aa'
+      ctx.fillText(label, x + cellPx - tw + 1, y + cellPx - 3)
+    }
+  }, [tiles, tileSize, columns, cellPx, selectedTileIndex, hoverIdx, cssW, cssH, stride])
+
+  const slotAt = (e: React.MouseEvent<HTMLCanvasElement>): number | null => {
+    const cv = canvasRef.current
+    if (!cv) return null
+    const rect = cv.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    const lx = ((e.clientX - rect.left) / rect.width) * cssW - pad
+    const ly = ((e.clientY - rect.top) / rect.height) * cssH - pad
+    if (lx < 0 || ly < 0) return null
+    const col = Math.floor(lx / stride)
+    const row = Math.floor(ly / stride)
+    if (col < 0 || col >= columns || row < 0) return null
+    if (lx - col * stride > cellPx || ly - row * stride > cellPx) return null
+    const idx = row * columns + col
+    return idx >= 0 && idx < tiles.length ? idx : null
+  }
+
+  const hoveredTile = hoverIdx !== null ? tiles[hoverIdx] : null
+
+  return (
+    <div className={`pixelforge-scroll overflow-y-auto rounded border border-zinc-800/80 bg-zinc-950/70 p-1 ${maxHeightClass}`}>
+      <canvas
+        ref={canvasRef}
+        style={{ width: cssW, height: cssH, imageRendering: 'pixelated' }}
+        className="mx-auto block max-w-full cursor-pointer"
+        title={hoveredTile ? `Tile #${hoveredTile.index} (col ${hoveredTile.col}, row ${hoveredTile.row})` : undefined}
+        onMouseMove={(e) => {
+          const next = slotAt(e)
+          setHoverIdx((prev) => (prev === next ? prev : next))
+        }}
+        onMouseLeave={() => setHoverIdx(null)}
+        onClick={(e) => {
+          const idx = slotAt(e)
+          if (idx !== null && tiles[idx]) onPickTile(tiles[idx]!.index)
+        }}
+      />
+    </div>
+  )
+}
+
 function InteractiveRoomCanvas({
   mockup,
   cols,
@@ -132,32 +284,66 @@ function InteractiveRoomCanvas({
   className?: string
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const baseCanvasRef = useRef<{ canvas: HTMLCanvasElement; imgData: ImageData; w: number; h: number } | null>(null)
+  const ghostCanvasRef = useRef<{ canvas: HTMLCanvasElement; data: Uint8ClampedArray | null; size: number } | null>(null)
   const [hoverCell, setHoverCell] = useState<{ col: number; row: number } | null>(null)
 
+  // Step 1: Upload room RGBA into cached offscreen base canvas ONLY when mockup changes
+  useEffect(() => {
+    if (mockup.width <= 0 || mockup.height <= 0 || mockup.buffer.length < mockup.width * mockup.height * 4) return
+    let base = baseCanvasRef.current
+    if (!base || base.w !== mockup.width || base.h !== mockup.height) {
+      const bc = base?.canvas ?? document.createElement('canvas')
+      bc.width = mockup.width
+      bc.height = mockup.height
+      const bctx = bc.getContext('2d')
+      if (!bctx) return
+      base = { canvas: bc, imgData: bctx.createImageData(mockup.width, mockup.height), w: mockup.width, h: mockup.height }
+      baseCanvasRef.current = base
+    }
+    const bctx = base.canvas.getContext('2d')
+    if (!bctx) return
+    base.imgData.data.set(mockup.buffer)
+    bctx.putImageData(base.imgData, 0, 0)
+  }, [mockup])
+
+  // Step 2: Blit cached base + cached hover ghost (zero full-room ImageData copy or DOM canvas allocation on hover)
   useEffect(() => {
     const cv = canvasRef.current
-    if (!cv) return
+    const base = baseCanvasRef.current
+    if (!cv || !base) return
     const ctx = cv.getContext('2d')
     if (!ctx) return
-    cv.width = mockup.width
-    cv.height = mockup.height
+    if (cv.width !== mockup.width || cv.height !== mockup.height) {
+      cv.width = mockup.width
+      cv.height = mockup.height
+    }
+    ctx.imageSmoothingEnabled = false
     ctx.clearRect(0, 0, mockup.width, mockup.height)
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(mockup.buffer), mockup.width, mockup.height), 0, 0)
+    ctx.drawImage(base.canvas, 0, 0)
 
     // Crisp translucent hover ghost preview of the active rotated/flipped tile!
     if (hoverCell && tileBrush && tileBrush.tileSize === tileSize) {
-      const ghost = document.createElement('canvas')
-      ghost.width = tileSize
-      ghost.height = tileSize
-      const gctx = ghost.getContext('2d')
-      if (gctx) {
-        gctx.putImageData(new ImageData(new Uint8ClampedArray(tileBrush.data), tileSize, tileSize), 0, 0)
-        ctx.save()
-        ctx.globalAlpha = 0.72
-        ctx.imageSmoothingEnabled = false
-        ctx.drawImage(ghost, hoverCell.col * tileSize, hoverCell.row * tileSize)
-        ctx.restore()
+      let ghost = ghostCanvasRef.current
+      if (!ghost || ghost.size !== tileSize) {
+        const gc = ghost?.canvas ?? document.createElement('canvas')
+        gc.width = tileSize
+        gc.height = tileSize
+        ghost = { canvas: gc, data: null, size: tileSize }
+        ghostCanvasRef.current = ghost
       }
+      if (ghost.data !== tileBrush.data) {
+        const gctx = ghost.canvas.getContext('2d')
+        if (gctx) {
+          gctx.putImageData(new ImageData(new Uint8ClampedArray(tileBrush.data), tileSize, tileSize), 0, 0)
+          ghost.data = tileBrush.data
+        }
+      }
+      ctx.save()
+      ctx.globalAlpha = 0.72
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(ghost.canvas, hoverCell.col * tileSize, hoverCell.row * tileSize)
+      ctx.restore()
     }
   }, [mockup, hoverCell, tileBrush, tileSize])
 
@@ -180,13 +366,17 @@ function InteractiveRoomCanvas({
           e.preventDefault()
           const c = cellAt(e)
           if (!c) return
-          setHoverCell(c)
+          setHoverCell((prev) => (prev && prev.col === c.col && prev.row === c.row ? prev : c))
           e.currentTarget.setPointerCapture(e.pointerId)
           onPointerDown(e, c)
         }}
         onPointerMove={(e) => {
           const c = cellAt(e)
-          setHoverCell(c)
+          setHoverCell((prev) => {
+            if (!c && !prev) return prev
+            if (c && prev && prev.col === c.col && prev.row === c.row) return prev
+            return c
+          })
           if (c) onPointerMove(e, c)
         }}
         onPointerLeave={() => setHoverCell(null)}
@@ -230,7 +420,10 @@ export function TilesPanel() {
   const project = useEditor((s) => s.project)
   const activeClipId = useEditor((s) => s.activeClipId)
   const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  const docVersion = useEditor((s) => s.docVersion)
   const renderTick = useEditor((s) => s.renderTick)
+  const rightTab = useEditor((s) => s.rightTab)
+  const rightOpen = useEditor((s) => s.rightOpen)
   const tileSize = useEditor((s) => s.tileSize)
   const setTileSize = useEditor((s) => s.setTileSize)
   const tileSnap = useEditor((s) => s.tileSnap)
@@ -257,6 +450,11 @@ export function TilesPanel() {
     ground: new Array<LevelMockupCell | null>(8 * 6).fill(null),
     overlay: new Array<LevelMockupCell | null>(8 * 6).fill(null),
   }))
+  const roomRef = useRef<RoomSnapshot>(room)
+  useEffect(() => {
+    roomRef.current = room
+  }, [room])
+
   const [roomUndo, setRoomUndo] = useState<RoomSnapshot[]>([])
   const [roomRedo, setRoomRedo] = useState<RoomSnapshot[]>([])
   const [activeRoomLayer, setActiveRoomLayer] = useState<RoomLayerId>('ground')
@@ -269,29 +467,58 @@ export function TilesPanel() {
   const paintingRoomRef = useRef<'stamp' | 'erase' | null>(null)
   const strokeSavedRef = useRef(false)
 
+  const panelVisible = (rightOpen && rightTab === 'tiles') || theaterOpen
+  // Only subscribe to live stroke renderTick when panel is visible OR live tile stamp is active
+  const activeTick = panelVisible ? renderTick : tileBrush && tileStamp ? docVersion : 0
+
+  // Reset room state cleanly when switching/creating a new project (external store subscription)
+  const roomDimsRef = useRef(roomDims)
+  useEffect(() => {
+    roomDimsRef.current = roomDims
+  }, [roomDims])
+
+  useEffect(() => {
+    return useEditor.subscribe((state, prev) => {
+      if (state.loadEpoch === prev.loadEpoch) return
+      const dims = roomDimsRef.current
+      const empty: RoomSnapshot = {
+        ground: new Array<LevelMockupCell | null>(dims.cols * dims.rows).fill(null),
+        overlay: new Array<LevelMockupCell | null>(dims.cols * dims.rows).fill(null),
+      }
+      roomRef.current = empty
+      setRoom(empty)
+      setRoomUndo([])
+      setRoomRedo([])
+      setSourceClipId('')
+    })
+  }, [])
+
   const sourceClip = useMemo(() => {
     const found = project.clips.find((c) => c.id === sourceClipId)
     return found ?? project.clips.find((c) => c.id === activeClipId) ?? project.clips[0]!
   }, [project.clips, sourceClipId, activeClipId])
 
-  // Composite every frame of the source tileset clip so animated tiles play live
-  const tilesetFrames = useMemo(() => {
-    void renderTick
-    return sourceClip.frames.map((frame) => composeFrameRgba(project, sourceClip, frame))
-  }, [project, sourceClip, renderTick])
-
+  const frameCount = sourceClip.frames.length
   const previewFrameIdx =
     sourceClip.id === activeClipId
-      ? Math.min(activeFrameIndex, Math.max(0, tilesetFrames.length - 1))
+      ? Math.min(activeFrameIndex, Math.max(0, frameCount - 1))
       : 0
 
+  // Composite ONLY the single displayed picker frame (not all 64 frames on every pointermove!)
+  const pickerFrameRgba = useMemo(() => {
+    void activeTick
+    if (!panelVisible && !(tileBrush && tileStamp)) return null
+    const frame = sourceClip.frames[previewFrameIdx] ?? sourceClip.frames[0]
+    if (!frame) return null
+    return composeFrameRgba(project, sourceClip, frame)
+  }, [panelVisible, tileBrush, tileStamp, project, sourceClip, previewFrameIdx, activeTick])
+
   const sliced = useMemo(() => {
-    const buf = tilesetFrames[previewFrameIdx] ?? tilesetFrames[0]
-    if (!buf) {
+    if (!pickerFrameRgba) {
       return { tileSize, cols: 0, rows: 0, tiles: [], nonEmptyCount: 0 }
     }
-    return extractTilesetGrid(buf, project.width, project.height, tileSize)
-  }, [tilesetFrames, previewFrameIdx, project.width, project.height, tileSize])
+    return extractTilesetGrid(pickerFrameRgba, project.width, project.height, tileSize)
+  }, [pickerFrameRgba, project.width, project.height, tileSize])
 
   // Live auto-sync: when you paint pixels onto the tileset on the main canvas,
   // refresh the active TileBrush automatically so stamps never go stale!
@@ -310,16 +537,16 @@ export function TilesPanel() {
     setTileBrush({ ...tileBrush, rawData, data })
   }, [sliced, tileBrush, sourceClip.id, tileSize, setTileBrush])
 
-  // Keep animated tile mockup ticking when source clip has > 1 frame (paused while window is hidden)
+  // Keep animated tile mockup ticking ONLY when the Tiles panel or Theater modal is visible
   useEffect(() => {
-    if (!animPlaying || tilesetFrames.length <= 1) return
+    if (!panelVisible || !animPlaying || frameCount <= 1) return
     const ms = Math.max(50, Math.round(1000 / Math.max(1, sourceClip.fps || 8)))
     const id = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
-      setAnimFrame((f) => (f + 1) % tilesetFrames.length)
+      setAnimFrame((f) => (f + 1) % frameCount)
     }, ms)
     return () => window.clearInterval(id)
-  }, [animPlaying, tilesetFrames.length, sourceClip.fps])
+  }, [panelVisible, animPlaying, frameCount, sourceClip.fps])
 
   const pushRoomUndo = useCallback((snapshot: RoomSnapshot) => {
     setRoomUndo((prev) => [...prev.slice(-(ROOM_UNDO_CAP - 1)), cloneSnapshot(snapshot)])
@@ -398,10 +625,37 @@ export function TilesPanel() {
     setTool('pencil')
   }, [tileBrush, sliced.tiles, pickTile, setTileSnap, setTileStamp, setTool])
 
-  // Compose live 2-layer Level Mockup (Ground + optional alpha-composited Overlay/Props)
+  // Compose live 2-layer Level Mockup lazily ONLY when visible, reusing `sliced`
+  // when the animated mockup frame matches the picker frame (zero duplicate slicing!).
+  const mockupFrameIdx = frameCount > 1 ? animFrame % frameCount : 0
   const mockup = useMemo(() => {
+    const outW = roomDims.cols * tileSize
+    const outH = roomDims.rows * tileSize
+    if (!panelVisible) {
+      return { width: outW, height: outH, buffer: new Uint8ClampedArray(0) }
+    }
+    void activeTick
+    if (mockupFrameIdx === previewFrameIdx && pickerFrameRgba) {
+      return composeLevelMockup({
+        tilesetFrames: [pickerFrameRgba],
+        srcW: project.width,
+        srcH: project.height,
+        tileSize,
+        mapCols: roomDims.cols,
+        mapRows: roomDims.rows,
+        cells: room.ground,
+        overlayCells: showOverlay ? room.overlay : undefined,
+        frameIndex: 0,
+        preSliced: sliced,
+      })
+    }
+    const frame = sourceClip.frames[mockupFrameIdx] ?? sourceClip.frames[0]
+    if (!frame) {
+      return { width: outW, height: outH, buffer: new Uint8ClampedArray(outW * outH * 4) }
+    }
+    const frameBuf = composeFrameRgba(project, sourceClip, frame)
     return composeLevelMockup({
-      tilesetFrames,
+      tilesetFrames: [frameBuf],
       srcW: project.width,
       srcH: project.height,
       tileSize,
@@ -409,41 +663,56 @@ export function TilesPanel() {
       mapRows: roomDims.rows,
       cells: room.ground,
       overlayCells: showOverlay ? room.overlay : undefined,
-      frameIndex: tilesetFrames.length > 1 ? animFrame % tilesetFrames.length : 0,
+      frameIndex: 0,
     })
-  }, [tilesetFrames, project.width, project.height, tileSize, roomDims.cols, roomDims.rows, room, showOverlay, animFrame])
+  }, [
+    panelVisible,
+    activeTick,
+    mockupFrameIdx,
+    previewFrameIdx,
+    pickerFrameRgba,
+    sliced,
+    project,
+    sourceClip,
+    tileSize,
+    roomDims.cols,
+    roomDims.rows,
+    room,
+    showOverlay,
+  ])
 
   const applyRoomCell = useCallback(
     (col: number, row: number, action: 'stamp' | 'erase') => {
       const idx = row * roomDims.cols + col
-      setRoom((prev) => {
-        const layerArr = prev[activeRoomLayer]
-        const nextCell: LevelMockupCell | null =
-          action === 'erase' || !tileBrush
-            ? null
-            : {
-                tileIndex: tileBrush.tileIndex,
-                rotation: tileBrush.rotation,
-                flipH: tileBrush.flipH,
-                flipV: tileBrush.flipV,
-              }
-        const cur = layerArr[idx]
-        if (
-          cur?.tileIndex === nextCell?.tileIndex &&
-          cur?.rotation === nextCell?.rotation &&
-          cur?.flipH === nextCell?.flipH &&
-          cur?.flipV === nextCell?.flipV
-        ) {
-          return prev
-        }
-        if (!strokeSavedRef.current) {
-          strokeSavedRef.current = true
-          pushRoomUndo(prev)
-        }
-        const nextLayer = layerArr.slice()
-        nextLayer[idx] = nextCell
-        return { ...prev, [activeRoomLayer]: nextLayer }
-      })
+      const currentRoom = roomRef.current
+      const layerArr = currentRoom[activeRoomLayer]
+      const nextCell: LevelMockupCell | null =
+        action === 'erase' || !tileBrush
+          ? null
+          : {
+              tileIndex: tileBrush.tileIndex,
+              rotation: tileBrush.rotation,
+              flipH: tileBrush.flipH,
+              flipV: tileBrush.flipV,
+            }
+      const cur = layerArr[idx]
+      if (
+        cur?.tileIndex === nextCell?.tileIndex &&
+        cur?.rotation === nextCell?.rotation &&
+        cur?.flipH === nextCell?.flipH &&
+        cur?.flipV === nextCell?.flipV
+      ) {
+        return
+      }
+      if (!strokeSavedRef.current) {
+        strokeSavedRef.current = true
+        pushRoomUndo(currentRoom)
+      }
+      const nextLayer = layerArr.slice()
+      nextLayer[idx] = nextCell
+      const nextSnapshot: RoomSnapshot = { ...currentRoom, [activeRoomLayer]: nextLayer }
+      roomRef.current = nextSnapshot
+      setRoom(nextSnapshot)
     },
     [roomDims.cols, activeRoomLayer, tileBrush, pushRoomUndo],
   )
@@ -535,12 +804,13 @@ export function TilesPanel() {
       toast({ title: 'Test room is empty', description: 'Stamp at least one tile before baking to a clip.' })
       return
     }
-    const frameCount = Math.max(1, tilesetFrames.length)
+    const allTilesetFrames = sourceClip.frames.map((frame) => composeFrameRgba(project, sourceClip, frame))
+    const totalFrames = Math.max(1, allTilesetFrames.length)
     const frames: Uint8ClampedArray[] = []
-    for (let f = 0; f < frameCount; f++) {
+    for (let f = 0; f < totalFrames; f++) {
       frames.push(
         composeLevelMockup({
-          tilesetFrames,
+          tilesetFrames: allTilesetFrames,
           srcW: project.width,
           srcH: project.height,
           tileSize,
@@ -564,7 +834,7 @@ export function TilesPanel() {
       const pAfter = useEditor.getState().project
       toast({
         title: 'Baked test room to new clip',
-        description: `${frameCount} frame${frameCount === 1 ? '' : 's'} created (${mockup.width}×${mockup.height} onto ${pAfter.width}×${pAfter.height} canvas).`,
+        description: `${totalFrames} frame${totalFrames === 1 ? '' : 's'} created (${mockup.width}×${mockup.height} onto ${pAfter.width}×${pAfter.height} canvas).`,
       })
       setTheaterOpen(false)
     }
@@ -653,7 +923,7 @@ export function TilesPanel() {
         ))}
       </div>
 
-      {/* Tile Grid */}
+      {/* Tile Grid (single-canvas virtualized sheet: smooth even with 1,024 tiles on 256×256) */}
       {visibleTiles.length === 0 ? (
         <p className="rounded border border-dashed border-zinc-800 px-2 py-4 text-center font-mono text-[10px] text-zinc-500">
           {sliced.tiles.length === 0
@@ -661,34 +931,15 @@ export function TilesPanel() {
             : 'No drawn tiles yet — paint on the canvas or unhide empty tiles.'}
         </p>
       ) : (
-        <div
-          className={`pixelforge-scroll grid gap-1 overflow-y-auto rounded border border-zinc-800/80 bg-zinc-950/70 p-1.5 ${
-            compact ? 'max-h-40 grid-cols-5' : 'max-h-[46vh] grid-cols-4'
-          }`}
-        >
-          {visibleTiles.map((tile) => {
-            const selected =
-              tileBrush?.sourceClipId === sourceClip.id && tileBrush?.tileIndex === tile.index
-            return (
-              <button
-                key={tile.index}
-                type="button"
-                onClick={() => pickTile(tile.index)}
-                title={`Tile #${tile.index} (col ${tile.col}, row ${tile.row})`}
-                className={`group relative flex items-center justify-center rounded border p-0.5 transition ${
-                  selected
-                    ? 'border-teal-400 bg-teal-500/15 ring-1 ring-teal-400/50'
-                    : 'border-zinc-800/90 bg-zinc-900/60 hover:border-zinc-600'
-                }`}
-              >
-                <TileThumb buffer={tile.buffer} size={tileSize} displayPx={compact ? 36 : 48} />
-                <span className="pointer-events-none absolute bottom-0 right-0.5 rounded bg-black/70 px-0.5 font-mono text-[8px] text-zinc-400">
-                  {tile.index}
-                </span>
-              </button>
-            )
-          })}
-        </div>
+        <TilesetSheetCanvas
+          tiles={visibleTiles}
+          tileSize={tileSize}
+          columns={compact ? 5 : 4}
+          cellPx={compact ? 42 : 56}
+          selectedTileIndex={tileBrush?.sourceClipId === sourceClip.id ? tileBrush.tileIndex : null}
+          onPickTile={(idx) => pickTile(idx)}
+          maxHeightClass={compact ? 'max-h-44' : 'max-h-[46vh]'}
+        />
       )}
 
       {/* Active Stamp Transform Controls */}
@@ -813,7 +1064,7 @@ export function TilesPanel() {
         </div>
 
         <div className="flex items-center gap-1">
-          {tilesetFrames.length > 1 && (
+          {frameCount > 1 && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -827,7 +1078,7 @@ export function TilesPanel() {
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                Animated tiles ({tilesetFrames.length}f @ {sourceClip.fps}fps)
+                Animated tiles ({frameCount}f @ {sourceClip.fps}fps)
               </TooltipContent>
             </Tooltip>
           )}
@@ -949,7 +1200,7 @@ export function TilesPanel() {
         {activeRoomLayer === 'overlay'
           ? 'Overlay mode: transparent props composite cleanly over Ground! '
           : 'Left-drag stamps · Right-drag erases · Alt+click picks tile. '}
-        {tilesetFrames.length > 1 ? 'Animated tiles play live!' : ''}
+        {frameCount > 1 ? 'Animated tiles play live!' : ''}
       </p>
 
       {/* Interactive Room Stage */}
@@ -1051,8 +1302,16 @@ export function TilesPanel() {
   return (
     <TooltipProvider delayDuration={250}>
       <div className="pixelforge-scroll flex h-full flex-col gap-3 overflow-y-auto p-3">
-        {renderPickerControls(true)}
-        {renderRoomControls(false)}
+        {theaterOpen ? (
+          <p className="rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-4 text-center font-mono text-[10px] text-zinc-400">
+            Level Mockup Theater is open…
+          </p>
+        ) : (
+          <>
+            {renderPickerControls(true)}
+            {renderRoomControls(false)}
+          </>
+        )}
       </div>
 
       {/* Expandable Level Mockup Theater Modal */}

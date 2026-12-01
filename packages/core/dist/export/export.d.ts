@@ -86,6 +86,115 @@ export declare function composeSheetRgba(project: Project, clip: Clip, opts: She
     rgba: Uint8ClampedArray;
     layout: SheetLayout;
 };
+/** Crisp nearest-neighbor integer upscale (scale 1..8) — never blurs or mutates source. */
+export declare function upscaleRgbaNearest(src: Uint8ClampedArray, w: number, h: number, scale: number): Uint8ClampedArray;
+export interface AtlasOptions {
+    /** 0 (default) = one horizontal row per clip; >0 wraps long clips at N columns while starting each clip on a fresh row. */
+    columns?: number;
+    /** Outer margin around the atlas, px. Default 0. */
+    padding?: number;
+    /** Gap between neighbouring frames, px. Defaults to `padding`. */
+    spacing?: number;
+}
+export interface AtlasFrameEntry {
+    globalIndex: number;
+    clipId: string;
+    clipName: string;
+    clipFrameIndex: number;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    durationMs: number;
+}
+export interface AtlasClipSpan {
+    clipId: string;
+    name: string;
+    fps: number;
+    loop: boolean;
+    loopMode: 'forward' | 'reverse' | 'pingpong';
+    /** Inclusive global frame index range inside the master atlas. */
+    from: number;
+    to: number;
+    /** Clip sub-tags mapped into global atlas frame indices. */
+    tags: {
+        name: string;
+        from: number;
+        to: number;
+    }[];
+}
+export interface AtlasLayout {
+    columns: number;
+    rows: number;
+    padding: number;
+    spacing: number;
+    frameWidth: number;
+    frameHeight: number;
+    width: number;
+    height: number;
+    frames: AtlasFrameEntry[];
+    clips: AtlasClipSpan[];
+}
+/**
+ * Resolve deterministic master-atlas geometry combining EVERY clip in the project.
+ * Each clip begins on a fresh row so animations remain visually clean and inspectable.
+ */
+export declare function resolveAtlasLayout(project: Project, opts?: AtlasOptions): AtlasLayout;
+/** Composite ALL clips in the project into one deterministic master atlas RGBA buffer. */
+export declare function composeAtlasRgba(project: Project, opts?: AtlasOptions): {
+    rgba: Uint8ClampedArray;
+    layout: AtlasLayout;
+};
+export interface AsepriteFrameRect {
+    frame: {
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+    };
+    rotated: false;
+    trimmed: false;
+    spriteSourceSize: {
+        x: 0;
+        y: 0;
+        w: number;
+        h: number;
+    };
+    sourceSize: {
+        w: number;
+        h: number;
+    };
+    duration: number;
+}
+export interface AsepriteFrameTag {
+    name: string;
+    from: number;
+    to: number;
+    direction: 'forward' | 'reverse' | 'pingpong';
+}
+/**
+ * Standard Aseprite JSON hash format — directly supported by Unity Aseprite Importer,
+ * Godot Aseprite Wizard, Phaser 3 (`load.aseprite`), PixiJS, and Construct.
+ */
+export interface AsepriteJson {
+    frames: Record<string, AsepriteFrameRect>;
+    meta: {
+        app: 'PixelForge AI';
+        version: string;
+        image: string;
+        format: 'RGBA8888';
+        size: {
+            w: number;
+            h: number;
+        };
+        scale: string;
+        frameTags: AsepriteFrameTag[];
+    };
+}
+/** Build Aseprite-compatible JSON metadata for a single clip sprite sheet. */
+export declare function buildAsepriteJson(project: Project, clip: Clip, opts: SheetOptions, imageFilename: string, scale?: number): AsepriteJson;
+/** Build Aseprite-compatible JSON metadata for a multi-clip Master Atlas. */
+export declare function buildAtlasAsepriteJson(project: Project, opts: AtlasOptions, imageFilename: string, scale?: number): AsepriteJson;
 /** Metadata contract version (bumped only on breaking shape changes). */
 export declare const EXPORT_METADATA_VERSION = 2;
 export interface ClipExportMetadata {

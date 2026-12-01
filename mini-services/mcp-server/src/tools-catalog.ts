@@ -545,16 +545,16 @@ export const TOOL_CATALOG: ToolDef[] = [
     name: 'resize_canvas',
     title: 'Resize canvas',
     description:
-      'Change the canvas size (16–256 per side). Content is SHIFTED, never rescaled: anchor "top-left" keeps the ' +
-      'top-left corner fixed; "center" centers the old canvas in the new bounds. Pixels moved outside the new ' +
-      'bounds are cropped away. One undoable step.',
+      'Change the canvas size (16–256 per side). Content is SHIFTED, never rescaled: anchor "center" (default) ' +
+      'keeps existing artwork centered in the new bounds; "top-left" keeps the top-left corner fixed. Pixels moved ' +
+      'outside the new bounds are cropped away. One undoable step.',
     tier: 'L2',
     relay: true,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       width: z.number().int().min(16).max(256).describe('New canvas width in pixels.'),
       height: z.number().int().min(16).max(256).describe('New canvas height in pixels.'),
-      anchor: z.enum(['top-left', 'center']).optional().describe('Default top-left.'),
+      anchor: z.enum(['top-left', 'center']).optional().describe('Default "center".'),
       ...staleGuard,
     },
   },
@@ -1245,7 +1245,7 @@ export const TOOL_CATALOG: ToolDef[] = [
     name: 'brain_get_tasks',
     title: 'Get brain task board',
     description:
-      'Second-brain orchestration: read the task board the Groq planner queued. Pending items are work an IDE ' +
+      'Second-brain orchestration: read the task board queued for IDE agents. Pending items are work an IDE ' +
       'agent should claim (brain_claim_task), execute with the normal PixelForge workflow, then finish with ' +
       'brain_complete_task / brain_fail_task. Free (L0).',
     tier: 'L0',
@@ -1382,9 +1382,9 @@ export const TOOL_CATALOG: ToolDef[] = [
     name: 'import_image_as_layer',
     title: 'Import image as layer',
     description:
-      'Decode a base64 PNG (≤ 2 MB) and import it as a NEW layer on the target frame. The image dimensions ' +
-      'must match the canvas exactly — resize externally first. The import is one undoable step and never ' +
-      'replaces existing layers.',
+      'Decode a base64 PNG (≤ 2 MB) and import it as a NEW layer on the target frame. Matching canvas dimensions ' +
+      'import 1:1 verbatim; mismatched dimensions automatically pixel-convert, preserve aspect ratio, and center ' +
+      '(fit="auto", default). Pass fit="exact" to reject dimension mismatches instead. One undoable step.',
     tier: 'L1',
     relay: true,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -1393,6 +1393,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       ...frameRef,
       name: z.string().trim().min(1).max(120).optional().describe('Name for the new layer.'),
       pngBase64: z.string().min(8).max(2_800_000).describe('Base64-encoded PNG (raw base64 or a data URL).'),
+      fit: z.enum(['auto', 'exact', 'contain', 'fill']).optional().describe('"auto" (default): 1:1 if exact size else crisp centered contain-fit; "exact": reject size mismatch; "contain" / "fill": force conversion.'),
       ...staleGuard,
     },
   },
@@ -1588,7 +1589,7 @@ export const TOOL_CATALOG: ToolDef[] = [
       sourceClipId: z.string().min(1).optional().describe('Clip providing parts + anchor frame (default: active clip).'),
       sourceClipName: z.string().min(1).max(60).optional().describe('Source clip by exact name (used when sourceClipId is omitted).'),
       amplitude: z.number().min(0.25).max(3).optional().describe('Curve intensity multiplier before R10 canvas scaling (default 1).'),
-      frameCount: z.number().int().min(1).max(64).optional().describe('Frame count (preset-bounded: idle 4 · walk 4/6/8 · run 6 · attack 4–6 · jump 4–8 · spin 6 · duck 4 · hurt 4 · swim 6 · death 5).'),
+      frameCount: z.number().int().min(1).max(64).optional().describe('Frame count (preset-bounded: idle 4 · walk 4/6/8 · run 6 · attack 4–6 · jump 4–8 · spin 4 · duck 4 · hurt 4 · swim 6 · death 5).'),
       gapFill: z.enum(['none', 'edge-extend']).optional().describe('Vacated-pixel handling (R4; default "edge-extend" = seam holes refilled; "none" = honest transparent gaps).'),
       smear: z.boolean().optional().describe('attack only: add the 1-px smear trail on the swing frame.'),
       anchorFrameIndex: z.number().int().min(0).max(4095).optional().describe('Anchor frame index (0-based; default 0 = frame 1, R5).'),
@@ -1727,6 +1728,8 @@ export const TOOL_CATALOG: ToolDef[] = [
       fit: z.enum(['contain', 'fill']).optional().describe('"contain" preserves aspect ratio (default); "fill" stretches to canvas.'),
       gridSnap: z.enum(['auto', 'off']).optional().describe('Detect & snap fake-pixel grid blocks (default "auto").'),
       paddingPct: z.number().min(0).max(0.25).optional().describe('Margin fraction for contain fit (0–0.25, default 0.04).'),
+      alphaThreshold: z.number().int().min(1).max(255).optional().describe('Binary alpha cutoff 1–255 (default 128).'),
+      strayCleanup: z.enum(['off', 'normal', 'strong']).optional().describe('Remove isolated source dust before trimming so stray pixels never shrink or decenter the sprite (default "normal").'),
       ...staleGuard,
     },
   },
@@ -1902,6 +1905,7 @@ export const TOOL_CATALOG: ToolDef[] = [
         w: z.number().int().min(1).max(4096),
         h: z.number().int().min(1).max(4096),
       }).optional().describe('Optional sub-region to scale (defaults to full canvas).'),
+      anchor: z.enum(['center', 'top-left']).optional().describe('Scale anchor: "center" (default) keeps scaled artwork centered; "top-left" anchors to top-left.'),
       ...staleGuard,
     },
   },

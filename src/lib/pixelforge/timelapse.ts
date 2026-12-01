@@ -177,6 +177,8 @@ export function ensureTimelapseRecorderAttached(): void {
       return
     }
     if (ev.reason === 'executed' || ev.reason === 'stroke-committed') {
+      // Skip intermediate commands inside a batch/macro transaction — capture ONCE on commit
+      if (ev.reason === 'executed' && bus.inTransaction) return
       const origin: TimelapseOrigin = ev.origin === 'mcp' ? 'mcp' : 'ui'
       const label = ev.commandType ?? (ev.reason === 'stroke-committed' ? 'Brush stroke' : 'Edit')
       captureTimelapseKeyframe(label, origin)

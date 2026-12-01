@@ -50,6 +50,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.snapToDetectedGrid = exports.scaleSpriteWholeNumber = exports.detectPixelGrid = exports.computeEdgeProfiles = exports.DEFAULT_NORMALIZE2_OPTIONS = void 0;
+exports.detectOpaqueBorderColor = detectOpaqueBorderColor;
 exports.sampleBorderColorMedian = sampleBorderColorMedian;
 exports.trimContentBBox = trimContentBBox;
 exports.dominantColorDownscale = dominantColorDownscale;
@@ -100,13 +101,21 @@ exports.DEFAULT_NORMALIZE2_OPTIONS = {
  * transparent the corner-patch sampler is the fallback (same contract as
  * before), and a fully empty estimate falls back to white.
  */
-function sampleBorderColorMedian(buf, w, h) {
+/**
+ * Detect whether the 1px outer border ring has an opaque background color.
+ * Returns `null` when the image already has a predominantly transparent border
+ * (< 25% opaque border pixels) so transparent-background PNGs never fall back
+ * to `[0, 0, 0]` black and accidentally erase dark outlines.
+ */
+function detectOpaqueBorderColor(buf, w, h, alphaThreshold = 128) {
     const rs = [];
     const gs = [];
     const bs = [];
+    let ringTotal = 0;
     const push = (x, y) => {
+        ringTotal += 1;
         const i = (y * w + x) * 4;
-        if (buf[i + 3] >= 128) {
+        if (buf[i + 3] >= alphaThreshold) {
             rs.push(buf[i]);
             gs.push(buf[i + 1]);
             bs.push(buf[i + 2]);
@@ -114,33 +123,45 @@ function sampleBorderColorMedian(buf, w, h) {
     };
     for (let x = 0; x < w; x++) {
         push(x, 0);
-        push(x, h - 1);
+        if (h > 1)
+            push(x, h - 1);
     }
     for (let y = 1; y < h - 1; y++) {
         push(0, y);
-        push(w - 1, y);
+        if (w > 1)
+            push(w - 1, y);
     }
-    if (rs.length === 0)
-        return sampleBorderColor(buf, w, h);
+    if (rs.length === 0 || (ringTotal > 0 && rs.length / ringTotal < 0.25)) {
+        return null;
+    }
     const median = (arr) => {
         const sorted = [...arr].sort((a, b) => a - b);
         return sorted[Math.floor(sorted.length / 2)];
     };
     return [median(rs), median(gs), median(bs)];
 }
+function sampleBorderColorMedian(buf, w, h, alphaThreshold = 128) {
+    const detected = detectOpaqueBorderColor(buf, w, h, alphaThreshold);
+    return detected ?? sampleBorderColor(buf, w, h);
+}
 /**
  * Trim to the content bounding box: the smallest rectangle that contains all
  * pixels that differ from a "background" definition — fully transparent px
- * plus (when removeBg is on) px within tolerance of the sampled border color.
+ * plus (when removeBg is on and an opaque border color exists) px within
+ * tolerance of the sampled border color.
  * A fully empty or fully uniform image returns the full rect (no trim).
  */
-function trimContentBBox(buf, w, h, removeBg, bgTolerance) {
-    const border = sampleBorderColorMedian(buf, w, h);
+function trimContentBBox(buf, w, h, removeBg, bgTolerance, alphaThreshold = 128, borderColorOverride) {
+    const border = borderColorOverride !== undefined
+        ? borderColorOverride
+        : removeBg
+            ? detectOpaqueBorderColor(buf, w, h, alphaThreshold)
+            : null;
     const tol2 = bgTolerance * bgTolerance;
     const isBgLike = (i) => {
-        if (buf[i + 3] < 128)
+        if (buf[i + 3] < alphaThreshold)
             return true;
-        if (!removeBg)
+        if (!removeBg || !border)
             return false;
         const dr = buf[i] - border[0];
         const dg = buf[i + 1] - border[1];
@@ -171,15 +192,16 @@ function trimContentBBox(buf, w, h, removeBg, bgTolerance) {
  * Dominant-color grid downscale (§3.3 step 2). The source (already trimmed)
  * is covered by an exact targetW×targetH grid; per target cell the modal
  * color of the source block wins. Weights are center-weighted
- * (w = maxD + 1 − chebyshev(px, block center)), fully transparent px
- * (alpha < 128) only count when the whole block is transparent. Ties resolve
- * to the color closest to the block mean — never to scan order — so the
- * result is independent of iteration order and stable under future edits.
+ * (w = maxD + 1 − chebyshev(px, block center)). For large downscale blocks
+ * (> 4 source px), requires meaningful center-weighted opaque coverage (≥ 1/3)
+ * so silhouettes do not bloat on fractional downscales while small blocks
+ * (≤ 4 px) keep thin 1px outlines crisp. Ties resolve to the color closest to
+ * the block mean — never to scan order — so the result is deterministic.
  *
  * Returns a fresh buffer of exactly targetW×targetH. Output pixels are
  * either fully opaque (alpha 255) or fully transparent (alpha 0).
  */
-function dominantColorDownscale(src, sw, sh, targetW, targetH) {
+function dominantColorDownscale(src, sw, sh, targetW, targetH, alphaThreshold = 128) {
     const out = new Uint8ClampedArray(targetW * targetH * 4);
     // exact float grid; blocks may be fractional when upscaling a tiny trim
     const cellW = sw / targetW;
@@ -193,6 +215,8 @@ function dominantColorDownscale(src, sw, sh, targetW, targetH) {
             // center-weighted histogram of the block
             const counts = new Map();
             let opaqueWeight = 0;
+            let totalWeight = 0;
+            let blockPixels = 0;
             let sumR = 0, sumG = 0, sumB = 0;
             const cx = (x0 + x1 - 1) / 2;
             const cy = (y0 + y1 - 1) / 2;
@@ -201,7 +225,9 @@ function dominantColorDownscale(src, sw, sh, targetW, targetH) {
                 for (let x = x0; x < x1 && x < sw; x++) {
                     const i = (y * sw + x) * 4;
                     const weight = maxD + 1 - Math.max(Math.abs(x - cx), Math.abs(y - cy));
-                    if (src[i + 3] < 128) {
+                    totalWeight += weight;
+                    blockPixels += 1;
+                    if (src[i + 3] < alphaThreshold) {
                         continue;
                     }
                     const key = (src[i] << 16) | (src[i + 1] << 8) | src[i + 2];
@@ -213,7 +239,7 @@ function dominantColorDownscale(src, sw, sh, targetW, targetH) {
                 }
             }
             const o = (ty * targetW + tx) * 4;
-            if (opaqueWeight === 0) {
+            if (opaqueWeight === 0 || (blockPixels > 4 && opaqueWeight * 3 < totalWeight)) {
                 out[o + 3] = 0; // transparent cell
                 continue;
             }
@@ -723,13 +749,13 @@ function countColors(buf) {
  * target-sized buffer. 'fill' stretches the bbox to the full target (legacy
  * v2 behavior). Exact targetW×targetH output, deterministic.
  */
-function downscaleIntoTarget(trimmed, bboxW, bboxH, targetW, targetH, fit, paddingPct) {
+function downscaleIntoTarget(trimmed, bboxW, bboxH, targetW, targetH, fit, paddingPct, alphaThreshold = 128) {
     let dw = targetW;
     let dh = targetH;
     let dx = 0;
     let dy = 0;
     if (fit === 'contain') {
-        const pad = Math.min(Math.floor(Math.min(targetW, targetH) / 2) - 1, Math.round(Math.min(targetW, targetH) * paddingPct));
+        const pad = Math.max(0, Math.min(Math.floor(Math.min(targetW, targetH) / 2) - 1, Math.round(Math.min(targetW, targetH) * paddingPct)));
         const availW = Math.max(1, targetW - pad * 2);
         const availH = Math.max(1, targetH - pad * 2);
         const scale = Math.min(availW / bboxW, availH / bboxH);
@@ -738,7 +764,7 @@ function downscaleIntoTarget(trimmed, bboxW, bboxH, targetW, targetH, fit, paddi
         dx = Math.floor((targetW - dw) / 2);
         dy = Math.floor((targetH - dh) / 2);
     }
-    const grid = dominantColorDownscale(trimmed, bboxW, bboxH, dw, dh);
+    const grid = dominantColorDownscale(trimmed, bboxW, bboxH, dw, dh, alphaThreshold);
     const out = new Uint8ClampedArray(targetW * targetH * 4);
     for (let y = 0; y < dh; y++) {
         out.set(grid.subarray(y * dw * 4, (y + 1) * dw * 4), ((dy + y) * targetW + dx) * 4);
@@ -763,13 +789,14 @@ function normalizeV2(src, srcW, srcH, opts) {
     const strayCleanup = opts.strayCleanup ?? 'off';
     // 1. ONE background estimate, sampled from the SOURCE pre-removal (median
     //    border ring — robust against subjects touching corners and against
-    //    gradient backdrops), threaded through every downstream step.
-    const borderColor = sampleBorderColorMedian(src, srcW, srcH);
+    //    gradient backdrops). Returns null for already-transparent PNGs so we
+    //    never synthesize a fake [0,0,0] black background that eats dark outlines.
+    const borderColor = detectOpaqueBorderColor(src, srcW, srcH, alphaThreshold);
     // 2. source-resolution background removal (v2.1 — before trim/downscale,
     //    so bg between limbs becomes transparency instead of modal-color mix)
     const work = asClamped(src);
     let bgRemoved = 0;
-    if (opts.removeBg) {
+    if (opts.removeBg && borderColor) {
         bgRemoved += floodRemoveBackgroundWithColor(work, srcW, srcH, borderColor, opts.bgTolerance);
     }
     // 2b. optional source stray cleanup (dust/noise would inflate the bbox)
@@ -781,15 +808,17 @@ function normalizeV2(src, srcW, srcH, opts) {
             : Math.max(2, Math.round(area * 0.0001));
         sourceStrays = removeStrayComponents(work, srcW, srcH, minPx);
     }
-    // 3. trim (bbox computed on the flooded work buffer, source coordinates)
-    const bbox = trimContentBBox(work, srcW, srcH, opts.removeBg, opts.bgTolerance);
+    // 3. trim (bbox computed on the flooded work buffer, passing the TRUE
+    //    pre-removal borderColor so already-transparent borders never re-sample
+    //    to [0,0,0] black and clip dark pixel-art outlines)
+    const bbox = trimContentBBox(work, srcW, srcH, opts.removeBg && borderColor !== null, opts.bgTolerance, alphaThreshold, borderColor);
     const trimmed = new Uint8ClampedArray(bbox.w * bbox.h * 4);
     for (let y = 0; y < bbox.h; y++) {
         const srcRow = ((bbox.y + y) * srcW + bbox.x) * 4;
         trimmed.set(work.subarray(srcRow, srcRow + bbox.w * 4), y * bbox.w * 4);
     }
     // 4. pixel-grid detection & snapping (when enabled) → whole-number scale,
-    //    or legacy dominant-color downscale when no faux-pixel grid is present
+    //    or dominant-color downscale when no faux-pixel grid is present
     const gridSnap = opts.gridSnap ?? 'auto';
     const detectedGrid = gridSnap === 'auto' ? (0, grid_detect_1.detectPixelGrid)(trimmed, bbox.w, bbox.h) : null;
     let out;
@@ -797,7 +826,7 @@ function normalizeV2(src, srcW, srcH, opts) {
     if (detectedGrid && detectedGrid.detected) {
         const snapped = (0, grid_detect_1.snapToDetectedGrid)(trimmed, bbox.w, bbox.h, detectedGrid);
         if (fit === 'fill') {
-            out = dominantColorDownscale(snapped.buffer, snapped.width, snapped.height, opts.targetW, opts.targetH);
+            out = dominantColorDownscale(snapped.buffer, snapped.width, snapped.height, opts.targetW, opts.targetH, alphaThreshold);
             gridStats = {
                 detected: true,
                 stepX: detectedGrid.stepX,
@@ -814,24 +843,50 @@ function normalizeV2(src, srcW, srcH, opts) {
         }
         else {
             const scaled = (0, grid_detect_1.scaleSpriteWholeNumber)(snapped.buffer, snapped.width, snapped.height, opts.targetW, opts.targetH, paddingPct);
-            out = scaled.buffer;
-            gridStats = {
-                detected: true,
-                stepX: detectedGrid.stepX,
-                stepY: detectedGrid.stepY,
-                offsetX: detectedGrid.offsetX,
-                offsetY: detectedGrid.offsetY,
-                trueW: snapped.width,
-                trueH: snapped.height,
-                confidence: detectedGrid.confidence,
-                oversized: scaled.oversized,
-                scaleMode: scaled.scaleMode,
-                scaleFactor: scaled.scaleFactor,
-            };
+            // Avoid the "slightly oversized → halved" cliff: e.g. a 33×33 sprite on a
+            // 32×32 canvas would be halved to 17×17 by integer-down div=2 (~73% area
+            // loss). When the sprite exceeds the canvas by ≤35% on both axes, use
+            // aspect-preserving centered dominant-color contain fit instead.
+            const slightlyOversized = scaled.oversized &&
+                scaled.scaleMode === 'integer-down' &&
+                snapped.width <= opts.targetW * 1.35 &&
+                snapped.height <= opts.targetH * 1.35;
+            if (slightlyOversized) {
+                out = downscaleIntoTarget(snapped.buffer, snapped.width, snapped.height, opts.targetW, opts.targetH, 'contain', paddingPct, alphaThreshold);
+                gridStats = {
+                    detected: true,
+                    stepX: detectedGrid.stepX,
+                    stepY: detectedGrid.stepY,
+                    offsetX: detectedGrid.offsetX,
+                    offsetY: detectedGrid.offsetY,
+                    trueW: snapped.width,
+                    trueH: snapped.height,
+                    confidence: detectedGrid.confidence,
+                    oversized: true,
+                    scaleMode: 'fill',
+                    scaleFactor: 1,
+                };
+            }
+            else {
+                out = scaled.buffer;
+                gridStats = {
+                    detected: true,
+                    stepX: detectedGrid.stepX,
+                    stepY: detectedGrid.stepY,
+                    offsetX: detectedGrid.offsetX,
+                    offsetY: detectedGrid.offsetY,
+                    trueW: snapped.width,
+                    trueH: snapped.height,
+                    confidence: detectedGrid.confidence,
+                    oversized: scaled.oversized,
+                    scaleMode: scaled.scaleMode,
+                    scaleFactor: scaled.scaleFactor,
+                };
+            }
         }
     }
     else {
-        out = downscaleIntoTarget(trimmed, bbox.w, bbox.h, opts.targetW, opts.targetH, fit, paddingPct);
+        out = downscaleIntoTarget(trimmed, bbox.w, bbox.h, opts.targetW, opts.targetH, fit, paddingPct, alphaThreshold);
         gridStats = {
             detected: false,
             stepX: 1,
@@ -851,12 +906,12 @@ function normalizeV2(src, srcW, srcH, opts) {
     const speckles = despeckleIsolated(out, opts.targetW, opts.targetH);
     // 6. target-res flood with the SAME true bg color — safety net for
     //    border-connected residue created by mixed modal cells
-    if (opts.removeBg) {
+    if (opts.removeBg && borderColor) {
         bgRemoved += floodRemoveBackgroundWithColor(out, opts.targetW, opts.targetH, borderColor, opts.bgTolerance);
     }
     // 6b. optional enclosed-residue cleanup (user control, default off)
     let residueRemoved = 0;
-    if (opts.removeBg && opts.enclosedResidueCleanup) {
+    if (opts.removeBg && borderColor && opts.enclosedResidueCleanup) {
         residueRemoved = removeEnclosedBgResidue(out, opts.targetW, opts.targetH, borderColor, opts.bgTolerance);
     }
     // 7. palette quantization
@@ -877,7 +932,7 @@ function normalizeV2(src, srcW, srcH, opts) {
     }
     // 8. outline fringe cleanup (against the true pre-removal bg color)
     let fringeRemoved = 0;
-    if (opts.outlineCleanup && opts.removeBg) {
+    if (opts.outlineCleanup && opts.removeBg && borderColor) {
         fringeRemoved = cleanupOutlineFringeWithColor(out, opts.targetW, opts.targetH, borderColor, Math.min(64, opts.bgTolerance));
     }
     const hex = (v) => v.toString(16).padStart(2, '0');
@@ -895,7 +950,9 @@ function normalizeV2(src, srcW, srcH, opts) {
             fit,
             sourceStraysRemoved: sourceStrays,
             residueRemoved,
-            bgColor: `#${hex(Math.round(borderColor[0]))}${hex(Math.round(borderColor[1]))}${hex(Math.round(borderColor[2]))}`,
+            bgColor: borderColor
+                ? `#${hex(Math.round(borderColor[0]))}${hex(Math.round(borderColor[1]))}${hex(Math.round(borderColor[2]))}`
+                : 'transparent',
             grid: gridStats,
         },
     };

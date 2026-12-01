@@ -99,21 +99,26 @@ function luminance(hex: string): number {
   return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)
 }
 
-/** Nearest-center pixel-art resampling — preserves sharp pixels at any size ratio. */
+/** Aspect-preserving centered nearest-neighbor resampling — preserves sharp pixels & circular proportions on any canvas aspect ratio. */
 function nearestDownsample(src: Uint8ClampedArray, sw: number, sh: number, dw: number, dh: number): Uint8ClampedArray {
   const out = new Uint8ClampedArray(dw * dh * 4)
   if (sw === dw && sh === dh) {
     out.set(src)
     return out
   }
-  const sx = sw / dw
-  const sy = sh / dh
-  for (let dy = 0; dy < dh; dy++) {
+  const scale = Math.min(dw / sw, dh / sh)
+  const fw = Math.max(1, Math.min(dw, Math.round(sw * scale)))
+  const fh = Math.max(1, Math.min(dh, Math.round(sh * scale)))
+  const ox = Math.floor((dw - fw) / 2)
+  const oy = Math.floor((dh - fh) / 2)
+  const sx = sw / fw
+  const sy = sh / fh
+  for (let dy = 0; dy < fh; dy++) {
     const y = Math.min(sh - 1, Math.floor((dy + 0.5) * sy))
-    for (let dx = 0; dx < dw; dx++) {
+    for (let dx = 0; dx < fw; dx++) {
       const x = Math.min(sw - 1, Math.floor((dx + 0.5) * sx))
       const si = (y * sw + x) * 4
-      const di = (dy * dw + dx) * 4
+      const di = ((oy + dy) * dw + (ox + dx)) * 4
       out[di] = src[si]!
       out[di + 1] = src[si + 1]!
       out[di + 2] = src[si + 2]!
@@ -123,36 +128,53 @@ function nearestDownsample(src: Uint8ClampedArray, sw: number, sh: number, dw: n
   return out
 }
 
-/** Downsample: exact integer ratios use nearest-center sampling; others box-average (soft glow mode). */
+/** Aspect-preserving centered alpha-premultiplied box downsample (soft glow mode, zero dark edge fringes). */
 function boxDownsample(src: Uint8ClampedArray, sw: number, sh: number, dw: number, dh: number): Uint8ClampedArray {
   const out = new Uint8ClampedArray(dw * dh * 4)
   if (sw === dw && sh === dh) {
     out.set(src)
     return out
   }
-  if (sw % dw === 0 && sh % dh === 0) {
-    const rx = sw / dw, ry = sh / dh
-    for (let dy = 0; dy < dh; dy++) for (let dx = 0; dx < dw; dx++) {
+  const scale = Math.min(dw / sw, dh / sh)
+  const fw = Math.max(1, Math.min(dw, Math.round(sw * scale)))
+  const fh = Math.max(1, Math.min(dh, Math.round(sh * scale)))
+  const ox = Math.floor((dw - fw) / 2)
+  const oy = Math.floor((dh - fh) / 2)
+  if (sw % fw === 0 && sh % fh === 0) {
+    const rx = sw / fw, ry = sh / fh
+    for (let dy = 0; dy < fh; dy++) for (let dx = 0; dx < fw; dx++) {
       const si = ((dy * ry + (ry >> 1)) * sw + (dx * rx + (rx >> 1))) * 4
-      const di = (dy * dw + dx) * 4
+      const di = ((oy + dy) * dw + (ox + dx)) * 4
       out[di] = src[si]!; out[di + 1] = src[si + 1]!; out[di + 2] = src[si + 2]!; out[di + 3] = src[si + 3]!
     }
     return out
   }
-  const sx = sw / dw, sy = sh / dh
-  for (let dy = 0; dy < dh; dy++) {
-    for (let dx = 0; dx < dw; dx++) {
-      let r = 0, g = 0, b = 0, a = 0, n = 0
+  const sx = sw / fw, sy = sh / fh
+  for (let dy = 0; dy < fh; dy++) {
+    const y0 = Math.floor(dy * sy), y1 = Math.max(y0 + 1, Math.floor((dy + 1) * sy))
+    for (let dx = 0; dx < fw; dx++) {
+      let pr = 0, pg = 0, pb = 0, aSum = 0, n = 0
       const x0 = Math.floor(dx * sx), x1 = Math.max(x0 + 1, Math.floor((dx + 1) * sx))
-      const y0 = Math.floor(dy * sy), y1 = Math.max(y0 + 1, Math.floor((dy + 1) * sy))
       for (let y = y0; y < y1 && y < sh; y++) {
         for (let x = x0; x < x1 && x < sw; x++) {
           const i = (y * sw + x) * 4
-          r += src[i]!; g += src[i + 1]!; b += src[i + 2]!; a += src[i + 3]!; n++
+          const a = src[i + 3]!
+          if (a > 0) {
+            pr += src[i]! * a
+            pg += src[i + 1]! * a
+            pb += src[i + 2]! * a
+            aSum += a
+          }
+          n++
         }
       }
-      const o = (dy * dw + dx) * 4
-      out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n; out[o + 3] = a / n
+      const o = ((oy + dy) * dw + (ox + dx)) * 4
+      if (aSum > 0 && n > 0) {
+        out[o] = Math.round(pr / aSum)
+        out[o + 1] = Math.round(pg / aSum)
+        out[o + 2] = Math.round(pb / aSum)
+        out[o + 3] = Math.round(aSum / n)
+      }
     }
   }
   return out
@@ -508,7 +530,12 @@ export async function generateVfx(opts: VfxRenderOptions, beforeCommit?: () => v
     if (previewCel) {
       const { encodePng } = await import('@pixelforge/core')
       const png = await encodePng(project.width, project.height, previewCel)
-      previewPng = `data:image/png;base64,${btoa(String.fromCharCode(...png))}`
+      let bin = ''
+      const CHUNK = 0x8000
+      for (let i = 0; i < png.length; i += CHUNK) {
+        bin += String.fromCharCode(...png.subarray(i, i + CHUNK))
+      }
+      previewPng = `data:image/png;base64,${btoa(bin)}`
     }
     return {
       ok: true,

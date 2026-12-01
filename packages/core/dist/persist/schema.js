@@ -13,6 +13,8 @@ const document_1 = require("../types/document");
 const errors_1 = require("./errors");
 const paths_1 = require("./paths");
 const style_profile_1 = require("../style-profile");
+const modifiers_1 = require("../pixels/modifiers");
+const vectors_1 = require("../pixels/vectors");
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const LOOP_MODES = ['forward', 'reverse', 'pingpong'];
 const BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'];
@@ -156,6 +158,11 @@ function validateClip(clip, path, index, add, clipIds, opts = {}) {
         if (l.blend !== undefined && (typeof l.blend !== 'string' || !BLEND_MODES.includes(l.blend))) {
             add(`${lp}.blend`, 'must be a blend mode when present');
         }
+        if (l.modifiers !== undefined) {
+            const modErr = (0, modifiers_1.validateLayerModifiers)(l.modifiers);
+            if (modErr)
+                add(`${lp}.modifiers`, modErr);
+        }
         if (l.linked === true && l.id) {
             linkedLayers.set(l.id, opts.trashScoped ? null : `cels/${c.id}/shared/${l.id}.png`);
         }
@@ -248,6 +255,11 @@ function validateClip(clip, path, index, add, clipIds, opts = {}) {
             catch (err) {
                 add(`${cp}.src`, err instanceof Error ? err.message : 'unsafe cel path', 'UNSAFE_PATH');
                 continue;
+            }
+            if (celObj.vectors !== undefined) {
+                const vecErr = (0, vectors_1.validateVectorShapes)(celObj.vectors);
+                if (vecErr)
+                    add(`${cp}.vectors`, vecErr);
             }
             const expectedShared = linkedLayers.get(layerId);
             const celLinked = celObj.linked === true;

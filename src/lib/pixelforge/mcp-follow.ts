@@ -9,7 +9,7 @@ import { useEditor } from './store'
 
 export function followCommandTarget(payload: unknown, opts?: { force?: boolean }): void {
   if (!opts?.force && !isAiAutoFollow()) return
-  const p = payload as { clipId?: unknown; frameId?: unknown } | null
+  const p = payload as { clipId?: unknown; frameId?: unknown; frameIndex?: unknown } | null
   if (!p || typeof p.clipId !== 'string') return
   const st = useEditor.getState()
   const clip = st.project.clips.find((c) => c.id === p.clipId)
@@ -19,10 +19,12 @@ export function followCommandTarget(payload: unknown, opts?: { force?: boolean }
   // While the user is playing an animation the playhead owns the frame index.
   if (sameClip && st.playing) return
 
-  let frameIndex = sameClip ? st.activeFrameIndex : st.activeFrameIndex
+  let frameIndex = sameClip ? st.activeFrameIndex : 0
   if (typeof p.frameId === 'string') {
     const idx = clip.frames.findIndex((f) => f.id === p.frameId)
     if (idx >= 0) frameIndex = idx
+  } else if (typeof p.frameIndex === 'number' && Number.isInteger(p.frameIndex)) {
+    frameIndex = p.frameIndex
   }
   frameIndex = Math.min(Math.max(0, frameIndex), clip.frames.length - 1)
 

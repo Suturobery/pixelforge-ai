@@ -8,7 +8,7 @@
  *
  * All commands are pure: (document in) → (new document out).
  */
-import type { BlendMode, LoopMode } from '../types/document';
+import type { BlendMode, ClipTag, LayerModifiers, LoopMode, VectorShape } from '../types/document';
 import { type StyleProfile } from '../style-profile';
 import type { CommandDefinition } from '../types/commands';
 interface RenamePayload {
@@ -29,9 +29,14 @@ interface ClipSetPropsPayload {
         fps?: number;
         loop?: boolean;
         loopMode?: LoopMode;
+        tags?: ClipTag[];
     };
 }
 export declare const clipSetProps: CommandDefinition<ClipSetPropsPayload>;
+export declare const clipSetTags: CommandDefinition<{
+    clipId: string;
+    tags: ClipTag[];
+}>;
 export declare const frameAdd: CommandDefinition<{
     clipId: string;
     afterIndex?: number;
@@ -89,6 +94,7 @@ interface LayerSetPropsPayload {
         opacity?: number;
         locked?: boolean;
         blend?: BlendMode;
+        modifiers?: LayerModifiers | null;
     };
 }
 export declare const layerSetProps: CommandDefinition<LayerSetPropsPayload>;
@@ -136,6 +142,17 @@ export declare const settingsSetOnion: CommandDefinition<{
 /** Persist the shared AI/style contract as an undoable document setting. */
 export declare const settingsSetStyleProfile: CommandDefinition<{
     profile: StyleProfile;
+}>;
+export declare const celSetVectors: CommandDefinition<{
+    clipId: string;
+    frameId: string;
+    layerId: string;
+    vectors: VectorShape[];
+}>;
+export declare const celBakeVectors: CommandDefinition<{
+    clipId: string;
+    frameId: string;
+    layerId: string;
 }>;
 export declare function builtinCommands(): CommandDefinition<never>[];
 export {};

@@ -1,13 +1,9 @@
 # PixelForge AI — Development & Testing Guide
 
-> **Status (2026-11-25): partly stale.** The install, run, test and CI commands are current, but
-> this guide predates the removal of in-app AI generation. Ignore everything about Task 9 AI
-> suites, provider adapters, the AI job manager, candidate tools (`get_candidates`,
-> `accept_candidate`, `apply_normalize`), `PF_SMOKE_AI` / `PF_AI_MOCK`, and the "expected
-> baseline counts". Current test counts: core 28 files, desktop 37 tests in 3 files, MCP 3 files.
-> For the packaging and release pipeline, which this guide does not cover, see
-> [Desktop app](desktop-app.md#packaging-and-release). For the product as it is now, start at
-> [the documentation index](README.md).
+> **Status: current (`v0.9.7`).** Covers local setup, running the web studio, Electron desktop app,
+> and local MCP server, plus every automated test suite and CI check. For the packaging and release
+> pipeline, see [Desktop app](desktop-app.md#packaging-and-release). For the documentation index,
+> see [docs/README.md](README.md).
 
 Contributor guide for building, running, and testing PixelForge AI (web + Electron
 desktop). All commands are run from the repository root unless noted. CI is defined
@@ -55,23 +51,22 @@ bun run desktop:dev  # terminal 2 — compiles main+preload, launches Electron
 bun run mcp:dev      # mini-services/mcp-server, 127.0.0.1:3030
 ```
 
-Pair an MCP client in the app: **Settings → MCP → Connect AI Assistant**.
+Pair an MCP client in the app: **Settings → AI connection** (1-click setup for Cursor, Claude Code, Codex, Windsurf, and Antigravity, or manual 6-word pairing).
 
 ## 3. Test suites
 
 | Suite | Command | What it covers |
 | ----- | ------- | -------------- |
-| Core unit + golden | `bun run core:test` | project/clip models, CommandBus, undo/redo, tile-diff history, pixel tools, linked cels, playback clock, serialization, save/recovery, v1 import migration, export accuracy — **incl. 25 export golden-image tests**; plus the Task 9 AI suites: **23 normalize-v2 golden tests** (per-stage + full pipeline + A/B vs NN) and **20 generation-contract tests** (provider capabilities, prompt engineering, request planning/parsing, ESTIMATE pricing, cache keys) |
+| Core unit + golden | `bun run core:test` | **36 test files (412 tests)**: project/clip models, CommandBus, undo/redo, tile-diff history, pixel tools, editable vectors, Live FX modifiers, tileset & level mockup, contact sheet, starter templates & style anchor, skin variants, Aseprite import, linked cels, playback clock, `.pixelforgeproj` persistence & recovery, v1 migration, export goldens, normalize-v2 & grid-detect goldens, and pixel-conversion regression tests |
 | Core typecheck | `bun run core:typecheck` + `bun run core:test:typecheck` | strict TS for `packages/core/src` and tests |
-| Desktop security/settings | `cd apps/desktop && bun test tests/` | settings schema validation/migration (incl. the Task 9 `ai` spend-control section), atomic writes, corrupt-file recovery, credential encrypt/decrypt round-trip (test-double SecretBox), no-plaintext-on-disk grep gate, IPC secret-scan, session-only fallback — plus the Task 9 suites: **AI job manager** (queue, 1-per-provider concurrency, cancel queued/running, 120 s deadline, transient retry, result cache incl. `$0` hits inside spend caps, monthly hard stop + warning, usage records) and **provider adapters** (OpenAI-compatible b64/url parsing, https-only downloads, capability refusals, Z.AI SDK-absence degradation, deterministic offline mock) |
-| Desktop typecheck/build | `bun run desktop:typecheck` / `bun run desktop:build` | Electron main + preload compile |
-| MCP contract | `bun run mcp:test` | real SDK client ⇄ in-process server over the wire: transport security (401/403/413, loopback bind), pairing lifecycle, single-use codes, L0/L1 tiers, revocation, rate limits, brute-force throttle, audit log, session hygiene, restart persistence, pairing-token entropy — plus the Task 9 candidate tools (`get_candidates` L0; `accept_candidate` / `reject_candidate` / `apply_normalize` L1) and the proof that `generate_sprite` stays UNREGISTERED until the Task 11 approval center |
-| MCP typecheck | `bun run mcp:typecheck` | strict TS for the MCP service |
+| Desktop unit tests | `bun run desktop:test` (`cd apps/desktop && bun test tests/`) | **5 test files (32 tests)**: settings schema validation/migration & corrupt-file recovery, 1-click MCP IDE client installer (JSON + Codex TOML), MCP supervisor lifecycle, palette share codes, and desktop update release-notes helpers |
+| Desktop typecheck | `bun run desktop:typecheck` | Electron main + preload compile check (`tsc -p tsconfig.json --noEmit`) |
+| MCP contract | `bun run mcp:test` | **3 test files (82 tests)**: real SDK client ⇄ in-process server over HTTP+SSE, transport security (401/403/413, loopback bind), pairing lifecycle, single-use codes, L0/L1/L2 permission tiers, revocation, rate limits, brute-force throttle, Compact (28) vs Full (111) live profile switching, 4-hint boolean annotations, vision image blocks, stdio-proxy loopback lock, knowledge/palettes, and Second Brain task board |
+| MCP typecheck | `bun run mcp:typecheck` | strict TS for `mini-services/mcp-server` |
+| App / editor tests | `bun test tests/` | **20 test files**: MCP tool execution, viewport dynamic fitting & safe-area centering, pixel conversion, AI live activity, timelapse, export/import, and review contracts |
 | Renderer build | `bun run build` | `next build` production compile + standalone output |
 | Lint | `bun run lint` | ESLint (flat config) over the whole repo |
-| Electron smokes | see §5 | startup, preload bridge, canvas, file round-trip, export round-trip, MCP bridge + live E2E, credential vault, **AI pipeline (PF_SMOKE_AI+PF_AI_MOCK): renderer → bridge v5 → main job manager → deterministic mock adapter → candidate store → normalize v2 → CommandBus import → undo, with a no-key-material view check** |
-
-Expected baseline counts: **core 265 · desktop 46 · MCP contract 24 · MCP live E2E 19**.
+| Electron smokes | see §5 | startup, preload bridge, canvas, file round-trip, export round-trip, and MCP bridge + live E2E |
 
 ## 4. Running the complete CI pipeline locally
 
@@ -98,21 +93,13 @@ PF_REUSE_DEV_SERVER=1 bun run ci:smoke   # reuse an already-running dev server o
 It verifies: Electron startup + preload bridge (`shell`), editor canvas mount
 (`dev`), native save/reopen + corrupt-file rejection + autosave recovery (`file`),
 export byte round-trip + conflict preflight (`export`), MCP editor bridge + **the
-full live MCP E2E** (`mcp`, 19 checks), the credential vault end-to-end
-(`settings`, including the plaintext-on-disk grep gate), and the **AI generation
-pipeline** (`ai`, run with `PF_AI_MOCK=1` — a deterministic offline adapter, so
-CI never spends money or touches a real provider). Every smoke's exit code
-is authoritative; `[SMOKE:OK]` lines are evidence.
+full live MCP E2E** (`mcp`), and desktop settings persistence (`settings`). Every
+smoke's exit code is authoritative; `[SMOKE:OK]` lines are evidence.
 
 Isolation rules: CI mode writes only to a `mktemp -d` workspace (throwaway SQLite
 DB via `DATABASE_URL`, throwaway MCP data dir via `PF_MCP_DATA_DIR`); developer
 files (`db/custom.db`, `db/mcp-clients.json`) are never touched. Everything is
 stopped and removed on exit.
-
-**Credential restart-persistence** (`PF_SMOKE_KEY_SEED`/`PF_SMOKE_KEY_VERIFY`) is
-deliberately not part of CI: headless Linux has no OS keyring, so `safeStorage`
-takes the session-only path. Real DPAPI (Windows) / Keychain (macOS) persistence
-is verified by the mechanism tests plus manual desktop QA — never claimed from CI.
 
 ## 6. Golden-image fixtures (export + normalize regression)
 

@@ -472,8 +472,10 @@ export function initMcpBridge(): void {
     }
   })
   // document events (bus changes only — pointer strokes bump renderTick, not
-  // the bus; playhead moves never touch the bus)
-  unsubBus = getBus().onChange(() => pushProjectChanged())
+  // the bus; playhead moves never touch the bus; skip mid-transaction steps)
+  unsubBus = getBus().onChange(() => {
+    if (!getBus().inTransaction) pushProjectChanged()
+  })
   unsubIdentity = useEditor.subscribe((s, prev) => {
     if (s.loadEpoch !== prev.loadEpoch || s.filePath !== prev.filePath || s.projectId !== prev.projectId) {
       pushProjectChanged()

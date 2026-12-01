@@ -4,8 +4,9 @@
 
 'use client'
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  DEFAULT_NORMALIZE2_OPTIONS,
   ONION_MAX,
   applyShadeBrush,
   applyShadeLine,
@@ -14,6 +15,7 @@ import {
   floodFillDither,
   hitTestVectorShapes,
   magicWandBounds,
+  normalizeV2,
   pixelPerfectStroke,
   stampBrushWrapped,
   stampTileOntoBuffer,
@@ -24,6 +26,13 @@ import {
   type VectorShape,
 } from '@pixelforge/core'
 import { useEditor, getActiveClip, getActiveFrame, MIN_ZOOM, MAX_ZOOM } from '@/lib/pixelforge/store'
+import {
+  computeAnchoredZoom,
+  computeFitViewport,
+  computeSafeStageRect,
+  computeSmartPanForBBox,
+} from '@/lib/pixelforge/viewport'
+import { useIsMobile } from '@/components/pixelforge/use-is-mobile'
 import { useToast } from '@/hooks/use-toast'
 import { friendlyError } from '@/lib/utils'
 import { hexToRgba } from '@/lib/pixelforge/color'
@@ -152,12 +161,15 @@ export function CanvasStage() {
   const offRef = useRef<HTMLCanvasElement | null>(null)
   const revealOffRef = useRef<HTMLCanvasElement | null>(null)
   const revealImageDataRef = useRef<ImageData | null>(null)
+  const tileGhostRef = useRef<{ canvas: HTMLCanvasElement; data: Uint8ClampedArray | null; size: number } | null>(null)
+  const userMovedViewportRef = useRef(false)
   const paintBoardRef = useRef<((source: HTMLCanvasElement) => void) | null>(null)
   const aiDisplayOverrideRef = useRef(false)
   const lastAutoPannedPulseIdRef = useRef(0)
   const interactionRef = useRef<Interaction | null>(null)
   const wheelZoomRef = useRef<{ factor: number; cx: number; cy: number } | null>(null)
   const wheelZoomRafRef = useRef<number | null>(null)
+  const isMobile = useIsMobile()
 
   const project = useEditor((s) => s.project)
   const activeClipId = useEditor((s) => s.activeClipId)
@@ -198,6 +210,9 @@ export function CanvasStage() {
   const projectId = useEditor((s) => s.projectId)
   const filePath = useEditor((s) => s.filePath)
   const loadEpoch = useEditor((s) => s.loadEpoch)
+  const fitEpoch = useEditor((s) => s.fitEpoch)
+  const zoomByRequest = useEditor((s) => s.zoomByRequest)
+  const paletteOpen = useEditor((s) => s.paletteOpen)
   const [, forceRedraw] = useState(0)
   // marching-ants animation tick (only runs while a selection exists)
   const [antsTick, setAntsTick] = useState(0)
@@ -215,24 +230,42 @@ export function CanvasStage() {
   // pixel data (top user confusion after adding an empty frame)
   const [frameEmpty, setFrameEmpty] = useState(false)
 
-  // zoom anchored at the viewport center (buttons used to expand the canvas
-  // from its top-left corner, drifting it off-screen)
-  const zoomBy = useCallback((factor: number) => {
-    const st = useEditor.getState()
-    const container = containerRef.current
-    const nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, st.zoom * factor))
-    if (!container) {
-      st.setZoom(nz)
-      return
-    }
-    const rect = container.getBoundingClientRect()
-    const cx = rect.width / 2
-    const cy = rect.height / 2
-    const wx = (cx - st.panX) / st.zoom
-    const wy = (cy - st.panY) / st.zoom
-    // One atomic store update avoids a redundant intermediate canvas redraw.
-    useEditor.setState({ zoom: nz, panX: cx - wx * nz, panY: cy - wy * nz })
-  }, [])
+  // zoom anchored at the safe-area center (buttons & +/- shortcuts keep canvas centered)
+  const zoomBy = useCallback(
+    (factor: number) => {
+      userMovedViewportRef.current = true
+      const st = useEditor.getState()
+      const container = containerRef.current
+      if (!container) {
+        st.setZoom(st.zoom * factor)
+        return
+      }
+      const rect = container.getBoundingClientRect()
+      const safe = computeSafeStageRect({
+        stageW: rect.width,
+        stageH: rect.height,
+        paletteOpen: st.paletteOpen,
+        isMobile,
+      })
+      const next = computeAnchoredZoom({
+        zoom: st.zoom,
+        panX: st.panX,
+        panY: st.panY,
+        nextZoom: st.zoom * factor,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM,
+        anchorX: safe.left + safe.width / 2,
+        anchorY: safe.top + safe.height / 2,
+      })
+      useEditor.setState(next)
+    },
+    [isMobile],
+  )
+
+  useEffect(() => {
+    if (!zoomByRequest) return
+    zoomBy(zoomByRequest.factor)
+  }, [zoomByRequest, zoomBy])
 
   const { width: W, height: H } = project
   const activeClipForOverlay = getActiveClip({ project, activeClipId })
@@ -341,26 +374,53 @@ export function CanvasStage() {
     if (!canvas || !board || !offRef.current) return
 
     const paintFromSource = (source: HTMLCanvasElement) => {
-      const dpr = window.devicePixelRatio || 1
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
       const cw = W * zoom
       const ch = H * zoom
-      const bw = Math.max(1, Math.round(cw * dpr))
-      const bh = Math.max(1, Math.round(ch * dpr))
-      if (canvas.width !== bw || canvas.height !== bh) {
-        canvas.width = bw
-        canvas.height = bh
-      }
-      canvas.style.width = `${cw}px`
-      canvas.style.height = `${ch}px`
       board.style.width = `${cw}px`
       board.style.height = `${ch}px`
       board.style.transform = `translate(${panX}px, ${panY}px)`
 
+      // Viewport-bounded backing store: when the scaled canvas exceeds 2048px on
+      // either axis (e.g. 256×256 at 16×–64× zoom), clip the <canvas> element to
+      // the visible stage intersection so GPU memory stays O(viewport) instead of
+      // allocating multi-gigabyte textures that blank out or crash Chromium.
+      const MAX_UNCLIPPED_BACKING = 2048
+      let visX0 = 0
+      let visY0 = 0
+      let visW = cw
+      let visH = ch
+      const container = containerRef.current
+      if (container && (cw * dpr > MAX_UNCLIPPED_BACKING || ch * dpr > MAX_UNCLIPPED_BACKING)) {
+        const vw = container.clientWidth || window.innerWidth
+        const vh = container.clientHeight || window.innerHeight
+        const pad = 16
+        visX0 = Math.max(0, Math.floor(-panX - pad))
+        visY0 = Math.max(0, Math.floor(-panY - pad))
+        const visX1 = Math.min(cw, Math.ceil(vw - panX + pad))
+        const visY1 = Math.min(ch, Math.ceil(vh - panY + pad))
+        visW = Math.max(1, visX1 - visX0)
+        visH = Math.max(1, visY1 - visY0)
+      }
+
+      const bw = Math.max(1, Math.min(4096, Math.round(visW * dpr)))
+      const bh = Math.max(1, Math.min(4096, Math.round(visH * dpr)))
+      const scaleX = bw / Math.max(1e-6, visW)
+      const scaleY = bh / Math.max(1e-6, visH)
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw
+        canvas.height = bh
+      }
+      canvas.style.left = `${visX0}px`
+      canvas.style.top = `${visY0}px`
+      canvas.style.width = `${visW}px`
+      canvas.style.height = `${visH}px`
+
       const ctx = canvas.getContext('2d')
       if (!ctx) return
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.setTransform(scaleX, 0, 0, scaleY, -visX0 * scaleX, -visY0 * scaleY)
       ctx.imageSmoothingEnabled = false
-      ctx.clearRect(0, 0, cw, ch)
+      ctx.clearRect(visX0, visY0, visW, visH)
       ctx.drawImage(source, 0, 0, cw, ch)
 
       // 3×3 live seamless tile wrap preview (native 3W×3H backing store -> sharp at any zoom)
@@ -389,49 +449,51 @@ export function CanvasStage() {
         }
       }
 
-      // pixel grid
-      // The grid used to wait for 500% zoom, which made the enabled Grid
-      // control look broken at normal editing magnification. At 200% each
-      // cell still has enough room for a crisp one-pixel line.
+      // Visible pixel bounds for fast grid culling at high zoom
+      const minPxX = Math.max(0, Math.floor(visX0 / zoom))
+      const maxPxX = Math.min(W, Math.ceil((visX0 + visW) / zoom))
+      const minPxY = Math.max(0, Math.floor(visY0 / zoom))
+      const maxPxY = Math.min(H, Math.ceil((visY0 + visH) / zoom))
+
+      // pixel grid (only visible rows/columns)
       if (showGrid && zoom >= 2) {
         ctx.lineWidth = 1
-        // Draw each grid weight as ONE path. The previous implementation
-        // stroked every row and column independently (up to 512 strokes per
-        // redraw), which made wheel zoom stutter on larger canvases.
         for (const strong of [false, true]) {
           ctx.strokeStyle = strong ? 'rgba(25, 57, 61, 0.62)' : 'rgba(25, 57, 61, 0.28)'
           ctx.beginPath()
-          for (let x = 0; x <= W; x++) {
+          for (let x = minPxX; x <= maxPxX; x++) {
             if ((x % 8 === 0) !== strong) continue
             const px = Math.round(x * zoom * dpr) / dpr + 0.5 / dpr
-            ctx.moveTo(px, 0)
-            ctx.lineTo(px, ch)
+            ctx.moveTo(px, visY0)
+            ctx.lineTo(px, visY0 + visH)
           }
-          for (let y = 0; y <= H; y++) {
+          for (let y = minPxY; y <= maxPxY; y++) {
             if ((y % 8 === 0) !== strong) continue
             const py = Math.round(y * zoom * dpr) / dpr + 0.5 / dpr
-            ctx.moveTo(0, py)
-            ctx.lineTo(cw, py)
+            ctx.moveTo(visX0, py)
+            ctx.lineTo(visX0 + visW, py)
           }
           ctx.stroke()
         }
       }
 
-      // Task 10b tilemap grid: teal tile-boundary lines over the pixel grid so
-      // the snap grid is visible even at low zoom (where the pixel grid hides)
-      if (tileSnap && zoom >= 2) {
+      // Task 10b tilemap grid: teal tile-boundary lines over the pixel grid,
+      // visible even at low zoom whenever a tile cell spans >= 8 screen pixels.
+      if (tileSnap && zoom * tileSize >= 8) {
         ctx.lineWidth = 1
-        ctx.strokeStyle = 'rgba(45, 212, 191, 0.35)'
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.38)'
         ctx.beginPath()
-        for (let x = 0; x <= W; x += tileSize) {
+        const startTX = Math.floor(minPxX / tileSize) * tileSize
+        for (let x = startTX; x <= maxPxX; x += tileSize) {
           const px = Math.round(x * zoom * dpr) / dpr + 0.5 / dpr
-          ctx.moveTo(px, 0)
-          ctx.lineTo(px, ch)
+          ctx.moveTo(px, visY0)
+          ctx.lineTo(px, visY0 + visH)
         }
-        for (let y = 0; y <= H; y += tileSize) {
+        const startTY = Math.floor(minPxY / tileSize) * tileSize
+        for (let y = startTY; y <= maxPxY; y += tileSize) {
           const py = Math.round(y * zoom * dpr) / dpr + 0.5 / dpr
-          ctx.moveTo(0, py)
-          ctx.lineTo(cw, py)
+          ctx.moveTo(visX0, py)
+          ctx.lineTo(visX0 + visW, py)
         }
         ctx.stroke()
       }
@@ -528,22 +590,30 @@ export function CanvasStage() {
         if (tileSnap && tileStamp && tool === 'pencil' && tileBrush && tileBrush.tileSize === tileSize) {
           const tx = Math.floor(hover.x / tileSize) * tileSize
           const ty = Math.floor(hover.y / tileSize) * tileSize
-          const ghostCanvas = document.createElement('canvas')
-          ghostCanvas.width = tileSize
-          ghostCanvas.height = tileSize
-          const gctx = ghostCanvas.getContext('2d')
-          if (gctx) {
-            gctx.putImageData(new ImageData(new Uint8ClampedArray(tileBrush.data), tileSize, tileSize), 0, 0)
-            ctx.save()
-            ctx.globalAlpha = 0.72
-            ctx.imageSmoothingEnabled = false
-            ctx.drawImage(ghostCanvas, tx * zoom, ty * zoom, tileSize * zoom, tileSize * zoom)
-            ctx.globalAlpha = 1
-            ctx.strokeStyle = 'rgba(45, 212, 191, 0.95)'
-            ctx.lineWidth = 1.5
-            ctx.strokeRect(tx * zoom + 0.5, ty * zoom + 0.5, tileSize * zoom - 1, tileSize * zoom - 1)
-            ctx.restore()
+          let cached = tileGhostRef.current
+          if (!cached || cached.size !== tileSize) {
+            const ghostCanvas = cached?.canvas ?? document.createElement('canvas')
+            ghostCanvas.width = tileSize
+            ghostCanvas.height = tileSize
+            cached = { canvas: ghostCanvas, data: null, size: tileSize }
+            tileGhostRef.current = cached
           }
+          if (cached.data !== tileBrush.data) {
+            const gctx = cached.canvas.getContext('2d')
+            if (gctx) {
+              gctx.putImageData(new ImageData(new Uint8ClampedArray(tileBrush.data), tileSize, tileSize), 0, 0)
+              cached.data = tileBrush.data
+            }
+          }
+          ctx.save()
+          ctx.globalAlpha = 0.72
+          ctx.imageSmoothingEnabled = false
+          ctx.drawImage(cached.canvas, tx * zoom, ty * zoom, tileSize * zoom, tileSize * zoom)
+          ctx.globalAlpha = 1
+          ctx.strokeStyle = 'rgba(45, 212, 191, 0.95)'
+          ctx.lineWidth = 1.5
+          ctx.strokeRect(tx * zoom + 0.5, ty * zoom + 0.5, tileSize * zoom - 1, tileSize * zoom - 1)
+          ctx.restore()
         } else if (customBrush && tool !== 'shade') {
           ctx.strokeRect(
             (hover.x - Math.floor(customBrush.w / 2)) * zoom + 0.5,
@@ -754,8 +824,8 @@ export function CanvasStage() {
         return
       }
 
-      // 2. Smart Auto-Pan: if Auto-Follow is ON and a new AI draw pulse landed off-screen
-      //    (e.g. while zoomed into another corner), smoothly center the edited bbox in view.
+      // 2. Smart Auto-Pan: if Auto-Follow is ON and a new AI draw pulse landed off-screen,
+      //    bring the canvas (or edited bbox when deeply zoomed in) cleanly into the safe area.
       const newestDrawPulse = [...snap.pulses]
         .reverse()
         .find(
@@ -769,14 +839,20 @@ export function CanvasStage() {
         lastAutoPannedPulseIdRef.current = newestDrawPulse.id
         const rect = containerRef.current.getBoundingClientRect()
         const stNow = useEditor.getState()
-        const cx = stNow.panX + (newestDrawPulse.bbox.x + newestDrawPulse.bbox.w / 2) * stNow.zoom
-        const cy = stNow.panY + (newestDrawPulse.bbox.y + newestDrawPulse.bbox.h / 2) * stNow.zoom
-        const pad = 28
-        if (cx < pad || cx > rect.width - pad || cy < pad || cy > rect.height - pad) {
-          useEditor.setState({
-            panX: rect.width / 2 - (newestDrawPulse.bbox.x + newestDrawPulse.bbox.w / 2) * stNow.zoom,
-            panY: rect.height / 2 - (newestDrawPulse.bbox.y + newestDrawPulse.bbox.h / 2) * stNow.zoom,
-          })
+        const nextPan = computeSmartPanForBBox({
+          panX: stNow.panX,
+          panY: stNow.panY,
+          zoom: stNow.zoom,
+          stageW: rect.width,
+          stageH: rect.height,
+          canvasW: W,
+          canvasH: H,
+          bbox: newestDrawPulse.bbox,
+          paletteOpen: stNow.paletteOpen,
+          isMobile,
+        })
+        if (nextPan) {
+          useEditor.setState(nextPan)
         }
       }
 
@@ -840,18 +916,37 @@ export function CanvasStage() {
     const container = containerRef.current
     if (!container) return
     const rect = container.getBoundingClientRect()
-    const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.floor(Math.min((rect.width - 48) / W, (rect.height - 48) / H))))
     const st = useEditor.getState()
-    useEditor.setState({ zoom: z, panX: (rect.width - W * z) / 2, panY: (rect.height - H * z) / 2 })
-  }, [W, H])
+    const next = computeFitViewport({
+      stageW: rect.width,
+      stageH: rect.height,
+      canvasW: W,
+      canvasH: H,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
+      paletteOpen: st.paletteOpen,
+      isMobile,
+    })
+    if (!next) return
+    userMovedViewportRef.current = false
+    useEditor.setState(next)
+  }, [W, H, isMobile])
 
-  useEffect(() => {
+  // Run before paint so new/loaded/resized canvases never flash at stale zoom/pan
+  useLayoutEffect(() => {
     fitView()
-    // re-fit when a different project is loaded/newed (loadProject resets view state)
-  }, [W, H, projectId, filePath, loadEpoch])
+  }, [W, H, projectId, filePath, loadEpoch, fitEpoch, fitView])
 
-  // refit when the stage container is resized (device rotation, breakpoint
-  // flip desktop ↔ mobile, panel toggles) so the canvas stays centered
+  // When PalettePanel opens/closes while in auto-fit mode, re-center cleanly
+  useEffect(() => {
+    if (!userMovedViewportRef.current) {
+      fitView()
+    }
+  }, [paletteOpen, fitView])
+
+  // Keep canvas centered on stage resize: re-fit when in auto-fit mode, or
+  // shift pan proportionally when the user has manually zoomed/panned so
+  // dragging RightDock or toggling Timeline never wipes their zoom.
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
@@ -863,10 +958,18 @@ export function CanvasStage() {
       raf = requestAnimationFrame(() => {
         const w = container.clientWidth
         const h = container.clientHeight
+        if (w <= 0 || h <= 0) return
         if (Math.abs(w - lastW) > 2 || Math.abs(h - lastH) > 2) {
+          const dw = w - lastW
+          const dh = h - lastH
           lastW = w
           lastH = h
-          fitView()
+          if (!userMovedViewportRef.current) {
+            fitView()
+          } else {
+            const st = useEditor.getState()
+            useEditor.setState({ panX: st.panX + dw / 2, panY: st.panY + dh / 2 })
+          }
         }
       })
     }
@@ -884,6 +987,7 @@ export function CanvasStage() {
     if (!container) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      userMovedViewportRef.current = true
       const rect = container.getBoundingClientRect()
       const pending = wheelZoomRef.current
       wheelZoomRef.current = {
@@ -898,12 +1002,18 @@ export function CanvasStage() {
         wheelZoomRef.current = null
         if (!input) return
         const st = useEditor.getState()
-        const nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, st.zoom * input.factor))
-        const wx = (input.cx - st.panX) / st.zoom
-        const wy = (input.cy - st.panY) / st.zoom
-        // Store zoom + pan together. This caps wheel redraws to the display
-        // refresh rate while preserving the cursor anchor.
-        useEditor.setState({ zoom: nz, panX: input.cx - wx * nz, panY: input.cy - wy * nz })
+        useEditor.setState(
+          computeAnchoredZoom({
+            zoom: st.zoom,
+            panX: st.panX,
+            panY: st.panY,
+            nextZoom: st.zoom * input.factor,
+            minZoom: MIN_ZOOM,
+            maxZoom: MAX_ZOOM,
+            anchorX: input.cx,
+            anchorY: input.cy,
+          }),
+        )
       })
     }
     container.addEventListener('wheel', onWheel, { passive: false })
@@ -916,16 +1026,25 @@ export function CanvasStage() {
   }, [])
 
   // ------------------------------------------------------------- pointers
-  // pinch-zoom: track two touch pointers on the container; spread → zoom
+  // pinch-zoom: track two touch pointers on the container; spread → zoom anchored at midpoint
   const pinchRef = useRef<Map<number, { x: number; y: number }>>(new Map())
-  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null)
+  const pinchStartRef = useRef<{ dist: number; zoom: number; panX: number; panY: number; midX: number; midY: number } | null>(null)
 
   const onContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'touch') return
     pinchRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pinchRef.current.size === 2) {
       const [a, b] = Array.from(pinchRef.current.values())
-      pinchStartRef.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), zoom }
+      const rect = containerRef.current?.getBoundingClientRect()
+      const st = useEditor.getState()
+      pinchStartRef.current = {
+        dist: Math.hypot(a.x - b.x, a.y - b.y),
+        zoom: st.zoom,
+        panX: st.panX,
+        panY: st.panY,
+        midX: (a.x + b.x) / 2 - (rect?.left ?? 0),
+        midY: (a.y + b.y) / 2 - (rect?.top ?? 0),
+      }
       // cancel any in-progress paint when the second finger lands
       finishInteraction()
       interactionRef.current = null
@@ -940,7 +1059,19 @@ export function CanvasStage() {
     const [a, b] = Array.from(pinchRef.current.values())
     const dist = Math.hypot(a.x - b.x, a.y - b.y)
     if (start.dist > 0) {
-      useEditor.setState({ zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, start.zoom * (dist / start.dist))) })
+      userMovedViewportRef.current = true
+      useEditor.setState(
+        computeAnchoredZoom({
+          zoom: start.zoom,
+          panX: start.panX,
+          panY: start.panY,
+          nextZoom: start.zoom * (dist / start.dist),
+          minZoom: MIN_ZOOM,
+          maxZoom: MAX_ZOOM,
+          anchorX: start.midX,
+          anchorY: start.midY,
+        }),
+      )
     }
   }
 
@@ -1017,14 +1148,18 @@ export function CanvasStage() {
           tileData[i * 4 + 3] = color[3]
         }
       }
+      const tileCols = Math.floor(w / t)
+      const tileRows = Math.floor(h / t)
+      const mx = Math.max(0, (tileCols - 1) * t - tx)
+      const my = Math.max(0, (tileRows - 1) * t - ty)
       stampTileOntoBuffer(handle.buffer, w, h, tileData, t, tx, ty, { mode: 'replace' })
-      if (st.mirrorX) {
-        stampTileOntoBuffer(handle.buffer, w, h, tileData, t, w - t - tx, ty, { mode: 'replace' })
+      if (st.mirrorX && tileCols > 0) {
+        stampTileOntoBuffer(handle.buffer, w, h, tileData, t, mx, ty, { mode: 'replace' })
       }
-      if (st.mirrorY) {
-        stampTileOntoBuffer(handle.buffer, w, h, tileData, t, tx, h - t - ty, { mode: 'replace' })
-        if (st.mirrorX) {
-          stampTileOntoBuffer(handle.buffer, w, h, tileData, t, w - t - tx, h - t - ty, { mode: 'replace' })
+      if (st.mirrorY && tileRows > 0) {
+        stampTileOntoBuffer(handle.buffer, w, h, tileData, t, tx, my, { mode: 'replace' })
+        if (st.mirrorX && tileCols > 0) {
+          stampTileOntoBuffer(handle.buffer, w, h, tileData, t, mx, my, { mode: 'replace' })
         }
       }
       interactionRef.current = {
@@ -1375,6 +1510,7 @@ export function CanvasStage() {
     if (!it || playing) return
 
     if (it.mode === 'pan' && it.panStart) {
+      userMovedViewportRef.current = true
       st.setPan(it.panStart.panX + (e.clientX - it.panStart.cx), it.panStart.panY + (e.clientY - it.panStart.cy))
       return
     }
@@ -1526,14 +1662,18 @@ export function CanvasStage() {
             tileData[i * 4 + 3] = solid[3]
           }
         }
+        const tileCols = Math.floor(w / t)
+        const tileRows = Math.floor(h / t)
+        const mx = Math.max(0, (tileCols - 1) * t - tx)
+        const my = Math.max(0, (tileRows - 1) * t - ty)
         stampTileOntoBuffer(handle.buffer, w, h, tileData, t, tx, ty, { mode: 'replace' })
-        if (st.mirrorX) {
-          stampTileOntoBuffer(handle.buffer, w, h, tileData, t, w - t - tx, ty, { mode: 'replace' })
+        if (st.mirrorX && tileCols > 0) {
+          stampTileOntoBuffer(handle.buffer, w, h, tileData, t, mx, ty, { mode: 'replace' })
         }
-        if (st.mirrorY) {
-          stampTileOntoBuffer(handle.buffer, w, h, tileData, t, tx, h - t - ty, { mode: 'replace' })
-          if (st.mirrorX) {
-            stampTileOntoBuffer(handle.buffer, w, h, tileData, t, w - t - tx, h - t - ty, { mode: 'replace' })
+        if (st.mirrorY && tileRows > 0) {
+          stampTileOntoBuffer(handle.buffer, w, h, tileData, t, tx, my, { mode: 'replace' })
+          if (st.mirrorX && tileCols > 0) {
+            stampTileOntoBuffer(handle.buffer, w, h, tileData, t, mx, my, { mode: 'replace' })
           }
         }
         it.last = { x: tx, y: ty }
@@ -1840,20 +1980,37 @@ export function CanvasStage() {
           try {
             const bmp = await createImageBitmap(new Blob([buf], { type: f.type }))
             const project = useEditor.getState().project
-            // contain-fit the image inside the canvas, centered
-            const s = Math.min(project.width / bmp.width, project.height / bmp.height)
-            const dw = Math.max(1, Math.round(bmp.width * s))
-            const dh = Math.max(1, Math.round(bmp.height * s))
+            // Extract native source RGBA (capped to 2048px) and run deterministic
+            // pixel conversion + auto-centering via normalizeV2 instead of raw 2D resample.
+            const maxSrc = 2048
+            const preScale = bmp.width > maxSrc || bmp.height > maxSrc ? Math.min(maxSrc / bmp.width, maxSrc / bmp.height) : 1
+            const sw = Math.max(1, Math.round(bmp.width * preScale))
+            const sh = Math.max(1, Math.round(bmp.height * preScale))
             const off = document.createElement('canvas')
-            off.width = project.width
-            off.height = project.height
+            off.width = sw
+            off.height = sh
             const octx = off.getContext('2d')
             if (!octx) return
             octx.imageSmoothingEnabled = false
-            octx.drawImage(bmp, Math.floor((project.width - dw) / 2), Math.floor((project.height - dh) / 2), dw, dh)
-            const rgba = octx.getImageData(0, 0, project.width, project.height).data
+            octx.drawImage(bmp, 0, 0, sw, sh)
+            bmp.close()
+            const srcRgba = new Uint8ClampedArray(octx.getImageData(0, 0, sw, sh).data)
+            const finalBuf =
+              sw === project.width && sh === project.height
+                ? srcRgba
+                : normalizeV2(srcRgba, sw, sh, {
+                    ...DEFAULT_NORMALIZE2_OPTIONS,
+                    targetW: project.width,
+                    targetH: project.height,
+                    removeBg: false,
+                    paletteMode: 'off',
+                    outlineCleanup: false,
+                    gridSnap: 'auto',
+                    fit: 'contain',
+                    paddingPct: 0,
+                  }).buffer
             const ref = useEditor.getState().importCandidateAsLayer(
-              new Uint8ClampedArray(rgba),
+              finalBuf,
               `dropped: ${f.name.slice(0, 24)}`,
             )
             if (ref) toast({ title: 'Image imported as layer', description: f.name.slice(0, 40) })

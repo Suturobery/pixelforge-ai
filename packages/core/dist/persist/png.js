@@ -170,15 +170,18 @@ async function decodePng(bytes, entry) {
     }
     if (width <= 0 || height <= 0)
         throw new errors_1.PersistError('DECODE_FAILED', 'missing or invalid IHDR', { entry });
-    if (bitDepth !== 8) {
-        throw new errors_1.PersistError('DECODE_FAILED', `unsupported bit depth ${bitDepth} (only 8)`, { entry });
-    }
     if (interlace !== 0) {
         throw new errors_1.PersistError('DECODE_FAILED', 'interlaced PNG is not supported', { entry });
     }
     const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 6 ? 4 : colorType === 3 ? 1 : -1;
     if (channels < 0) {
         throw new errors_1.PersistError('DECODE_FAILED', `unsupported color type ${colorType}`, { entry });
+    }
+    const validBitDepth = (colorType === 0 && (bitDepth === 1 || bitDepth === 2 || bitDepth === 4 || bitDepth === 8 || bitDepth === 16)) ||
+        (colorType === 3 && (bitDepth === 1 || bitDepth === 2 || bitDepth === 4 || bitDepth === 8)) ||
+        ((colorType === 2 || colorType === 4 || colorType === 6) && (bitDepth === 8 || bitDepth === 16));
+    if (!validBitDepth) {
+        throw new errors_1.PersistError('DECODE_FAILED', `unsupported bit depth ${bitDepth} for color type ${colorType}`, { entry });
     }
     if (colorType === 3 && !palette) {
         throw new errors_1.PersistError('DECODE_FAILED', 'palette chunk missing for color type 3', { entry });
@@ -194,14 +197,15 @@ async function decodePng(bytes, entry) {
         o += p.length;
     }
     const raw = await inflate(idat, entry);
-    const stride = width * channels;
+    const bitsPerPixel = channels * bitDepth;
+    const stride = Math.ceil((width * bitsPerPixel) / 8);
     const expected = height * (1 + stride);
     if (raw.length < expected) {
         throw new errors_1.PersistError('DECODE_FAILED', `pixel data truncated (${raw.length} < ${expected})`, { entry });
     }
     // Un-filter into `lines` (filter-transformed rows share one flat buffer).
     const lines = new Uint8Array(height * stride);
-    const bpp = Math.max(1, channels); // bytes per pixel for filtering
+    const bpp = Math.max(1, Math.ceil(bitsPerPixel / 8)); // bytes per pixel for filtering
     for (let y = 0; y < height; y++) {
         const filter = raw[y * (1 + stride)];
         const srcRow = y * (1 + stride) + 1;
@@ -234,46 +238,113 @@ async function decodePng(bytes, entry) {
             lines[dstRow + x] = v & 0xff;
         }
     }
-    // Convert to RGBA.
+    // Optional single-color transparency keys from tRNS for grayscale (0) and RGB (2)
+    const trnsGray = colorType === 0 && trns && trns.length >= 2 ? ((trns[0] << 8) | trns[1]) : -1;
+    const trnsRgb = colorType === 2 && trns && trns.length >= 6
+        ? [((trns[0] << 8) | trns[1]), ((trns[2] << 8) | trns[3]), ((trns[4] << 8) | trns[5])]
+        : null;
+    // Convert to 8-bit RGBA.
     const rgba = new Uint8ClampedArray(width * height * 4);
+    const maxVal = (1 << bitDepth) - 1;
+    const readPackedSample = (rowOff, x) => {
+        const bitPos = x * bitDepth;
+        const byteIdx = rowOff + (bitPos >> 3);
+        const shift = 8 - bitDepth - (bitPos & 7);
+        return (lines[byteIdx] >> shift) & maxVal;
+    };
     for (let y = 0; y < height; y++) {
+        const rowOff = y * stride;
         for (let x = 0; x < width; x++) {
-            const si = y * stride + x * channels;
             const di = (y * width + x) * 4;
             switch (colorType) {
-                case 6:
-                    rgba[di] = lines[si];
-                    rgba[di + 1] = lines[si + 1];
-                    rgba[di + 2] = lines[si + 2];
-                    rgba[di + 3] = lines[si + 3];
+                case 6: {
+                    if (bitDepth === 16) {
+                        const si = rowOff + x * 8;
+                        rgba[di] = lines[si];
+                        rgba[di + 1] = lines[si + 2];
+                        rgba[di + 2] = lines[si + 4];
+                        rgba[di + 3] = lines[si + 6];
+                    }
+                    else {
+                        const si = rowOff + x * 4;
+                        rgba[di] = lines[si];
+                        rgba[di + 1] = lines[si + 1];
+                        rgba[di + 2] = lines[si + 2];
+                        rgba[di + 3] = lines[si + 3];
+                    }
                     break;
-                case 2:
-                    rgba[di] = lines[si];
-                    rgba[di + 1] = lines[si + 1];
-                    rgba[di + 2] = lines[si + 2];
-                    rgba[di + 3] = 255;
+                }
+                case 2: {
+                    if (bitDepth === 16) {
+                        const si = rowOff + x * 6;
+                        const r16 = (lines[si] << 8) | lines[si + 1];
+                        const g16 = (lines[si + 2] << 8) | lines[si + 3];
+                        const b16 = (lines[si + 4] << 8) | lines[si + 5];
+                        rgba[di] = lines[si];
+                        rgba[di + 1] = lines[si + 2];
+                        rgba[di + 2] = lines[si + 4];
+                        rgba[di + 3] = trnsRgb && r16 === trnsRgb[0] && g16 === trnsRgb[1] && b16 === trnsRgb[2] ? 0 : 255;
+                    }
+                    else {
+                        const si = rowOff + x * 3;
+                        const r = lines[si];
+                        const g = lines[si + 1];
+                        const b = lines[si + 2];
+                        rgba[di] = r;
+                        rgba[di + 1] = g;
+                        rgba[di + 2] = b;
+                        rgba[di + 3] = trnsRgb && r === trnsRgb[0] && g === trnsRgb[1] && b === trnsRgb[2] ? 0 : 255;
+                    }
                     break;
-                case 4:
-                    rgba[di] = lines[si];
-                    rgba[di + 1] = lines[si];
-                    rgba[di + 2] = lines[si];
-                    rgba[di + 3] = lines[si + 1];
+                }
+                case 4: {
+                    if (bitDepth === 16) {
+                        const si = rowOff + x * 4;
+                        rgba[di] = lines[si];
+                        rgba[di + 1] = lines[si];
+                        rgba[di + 2] = lines[si];
+                        rgba[di + 3] = lines[si + 2];
+                    }
+                    else {
+                        const si = rowOff + x * 2;
+                        rgba[di] = lines[si];
+                        rgba[di + 1] = lines[si];
+                        rgba[di + 2] = lines[si];
+                        rgba[di + 3] = lines[si + 1];
+                    }
                     break;
-                case 0:
-                    rgba[di] = lines[si];
-                    rgba[di + 1] = lines[si];
-                    rgba[di + 2] = lines[si];
-                    rgba[di + 3] = 255;
+                }
+                case 0: {
+                    let rawSample;
+                    let g8;
+                    if (bitDepth === 16) {
+                        const si = rowOff + x * 2;
+                        rawSample = (lines[si] << 8) | lines[si + 1];
+                        g8 = lines[si];
+                    }
+                    else if (bitDepth === 8) {
+                        rawSample = lines[rowOff + x];
+                        g8 = rawSample;
+                    }
+                    else {
+                        rawSample = readPackedSample(rowOff, x);
+                        g8 = Math.round((rawSample * 255) / maxVal);
+                    }
+                    rgba[di] = g8;
+                    rgba[di + 1] = g8;
+                    rgba[di + 2] = g8;
+                    rgba[di + 3] = trnsGray >= 0 && rawSample === trnsGray ? 0 : 255;
                     break;
+                }
                 case 3: {
                     if (!palette)
                         throw new errors_1.PersistError('DECODE_FAILED', 'palette chunk missing', { entry });
                     const tr = trns;
-                    const idx = lines[si];
+                    const idx = bitDepth === 8 ? lines[rowOff + x] : readPackedSample(rowOff, x);
                     const p = idx * 3;
-                    rgba[di] = palette[p];
-                    rgba[di + 1] = palette[p + 1];
-                    rgba[di + 2] = palette[p + 2];
+                    rgba[di] = palette[p] ?? 0;
+                    rgba[di + 1] = palette[p + 1] ?? 0;
+                    rgba[di + 2] = palette[p + 2] ?? 0;
                     rgba[di + 3] = tr && idx < tr.length ? tr[idx] : 255;
                     break;
                 }

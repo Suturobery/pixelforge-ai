@@ -117,7 +117,11 @@ export function replaceCelBuffer(
 ): Project | null {
   const loc = locateCel(project, clipId, frameId, layerId);
   if (!loc) return null;
-  const cel: Cel = { buffer, linked };
+  const cel: Cel = {
+    ...(loc.cel?.vectors?.length ? { vectors: loc.cel.vectors } : {}),
+    buffer,
+    linked,
+  };
   return loc.layer.linked
     ? setCelEverywhere(project, clipId, layerId, cel)
     : setCel(project, clipId, frameId, layerId, cel);

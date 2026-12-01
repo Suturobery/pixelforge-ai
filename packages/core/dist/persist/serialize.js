@@ -19,6 +19,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.serializeProjectV2 = serializeProjectV2;
 exports.projectFromSerialized = projectFromSerialized;
+const modifiers_1 = require("../pixels/modifiers");
+const vectors_1 = require("../pixels/vectors");
 const png_1 = require("./png");
 const errors_1 = require("./errors");
 const paths_1 = require("./paths");
@@ -59,21 +61,30 @@ async function serializeProjectV2(project) {
                     ? (0, paths_1.sharedCelSrc)(clip.id, layer.id)
                     : pathFor(clip.id, frame.id, layer.id);
                 const entry = await put(src, cel.buffer);
-                cels[layer.id] = layer.linked ? { ...entry, linked: true } : entry;
+                const vectors = (0, vectors_1.cloneVectorShapes)(cel.vectors);
+                cels[layer.id] = {
+                    ...entry,
+                    ...(layer.linked ? { linked: true } : {}),
+                    ...(vectors ? { vectors } : {}),
+                };
             }
             out.push(cels);
         }
         return out;
     };
-    const serializeLayer = (l) => ({
-        id: l.id,
-        name: l.name,
-        visible: l.visible,
-        opacity: l.opacity,
-        linked: l.linked,
-        ...(l.locked !== undefined ? { locked: l.locked } : {}),
-        ...(l.blend !== undefined ? { blend: l.blend } : {}),
-    });
+    const serializeLayer = (l) => {
+        const mods = (0, modifiers_1.cloneLayerModifiers)(l.modifiers);
+        return {
+            id: l.id,
+            name: l.name,
+            visible: l.visible,
+            opacity: l.opacity,
+            linked: l.linked,
+            ...(l.locked !== undefined ? { locked: l.locked } : {}),
+            ...(l.blend !== undefined ? { blend: l.blend } : {}),
+            ...(mods ? { modifiers: mods } : {}),
+        };
+    };
     const serializeClip = async (clip, pathFor) => ({
         id: clip.id,
         name: clip.name,
@@ -196,7 +207,8 @@ async function projectFromSerialized(doc, celBytes, opts = {}) {
             if (!entry)
                 continue;
             const buffer = await decode(entry.src, { buffer: new Uint8ClampedArray(0), linked: layer.linked });
-            cels[layer.id] = { buffer, linked: entry.linked === true };
+            const vectors = (0, vectors_1.cloneVectorShapes)(entry.vectors);
+            cels[layer.id] = { buffer, linked: entry.linked === true, ...(vectors ? { vectors } : {}) };
         }
         void clipId;
         void frameIndex;
@@ -248,7 +260,10 @@ async function projectFromSerialized(doc, celBytes, opts = {}) {
             fps: clipJson.fps,
             loop: clipJson.loop,
             loopMode: clipJson.loopMode,
-            layers: clipJson.layers.map((l) => ({ ...l })),
+            layers: clipJson.layers.map((l) => {
+                const mods = (0, modifiers_1.cloneLayerModifiers)(l.modifiers);
+                return { ...l, ...(mods ? { modifiers: mods } : {}) };
+            }),
             parts: clipJson.parts.map((p) => ({ ...p, ...(p.rect ? { rect: { ...p.rect } } : {}) })),
             frames,
             tags: clipJson.tags.map((t) => ({ ...t })),
@@ -361,7 +376,10 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
                 fps: clipJson.fps,
                 loop: clipJson.loop,
                 loopMode: clipJson.loopMode,
-                layers: clipJson.layers.map((l) => ({ ...l })),
+                layers: clipJson.layers.map((l) => {
+                    const mods = (0, modifiers_1.cloneLayerModifiers)(l.modifiers);
+                    return { ...l, ...(mods ? { modifiers: mods } : {}) };
+                }),
                 parts: clipJson.parts.map((p) => ({ ...p, ...(p.rect ? { rect: { ...p.rect } } : {}) })),
                 frames,
                 tags: clipJson.tags.map((t) => ({ ...t })),

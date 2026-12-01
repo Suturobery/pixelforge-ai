@@ -4,13 +4,15 @@
  * and the .pixelforgeproj ZIP container belong to Task 3; this module defines
  * the contract + structural validation only (pure, DOM-free).
  */
-import type { BlendMode, DocumentSettings, LoopMode, PartRect } from './document';
+import type { BlendMode, DocumentSettings, LayerModifiers, LoopMode, PartRect, VectorShape } from './document';
 export interface SerializedCelV2 {
     /** Path inside the .pixelforgeproj ZIP, e.g. "cels/cl1/fr1/ly1.png".
      * Linked cels point at "cels/<clipId>/shared/<layerId>.png" (C2). */
     src: string;
     /** True when this entry references the shared cel of a linked layer. */
     linked?: boolean;
+    /** Optional non-destructive pixel-perfect editable vector shapes on this cel. */
+    vectors?: VectorShape[];
 }
 export interface SerializedFrameV2 {
     id: string;
@@ -29,6 +31,8 @@ export interface SerializedLayerV2 {
     locked?: boolean;
     /** Compositing mode against the layers below; omitted = normal. */
     blend?: BlendMode;
+    /** Optional non-destructive live modifiers. */
+    modifiers?: LayerModifiers;
 }
 export interface SerializedPartV2 {
     id: string;
