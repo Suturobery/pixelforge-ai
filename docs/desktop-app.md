@@ -6,7 +6,7 @@ no editor logic: the editor is the Next.js page in `src/`, served to the window.
 
 | Fact | Value |
 | --- | --- |
-| Package | `@pixelforge/desktop`, version `0.9.8`, product name `PixelForge AI` |
+| Package | `@pixelforge/desktop`, version `0.9.9`, product name `PixelForge AI` |
 | App id | `ai.pixelforge.desktop` |
 | Entry | `dist/main/index.js`, compiled from `src/main/index.ts` |
 | Stack | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11, TypeScript 5 |

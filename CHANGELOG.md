@@ -4,6 +4,12 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.9] — 2026-12-01
+- **Built-in Settings → `Guide` Tab (Offline Studio Reference):**
+  - Added a searchable, collapsible **Guide** tab inside Settings (`src/components/pixelforge/settings-guide.tsx`) audited against all 36 studio components across 11 concise topics: Workspace & Viewport, 13 Drawing Tools & Selection Transforms, Palette & Color Studio, Layers / Live FX / Templates & Craft Audit, Timeline / Clips & Contact Sheet, Tiles & Level Mockup Room, VFX Studio (244 effects & Depth Layering), Motion Composer, Trace Overlay vs. Style Tab, Second Brain / Agent Console & MCP, and Export / Timelapse & File Formats.
+  - Includes instant offline keyword filtering, Expand/Collapse all controls, inline `<kbd>` shortcut chips, per-topic tips, and a direct link to the full GitHub documentation.
+  - Added `0` / `Ctrl+0` (`Fit & center canvas`) to the Settings → **Keys** shortcut cheat sheet.
+
 ## [0.9.8] — 2026-12-01
 - **VFX Studio Scaling & Complete Depth Layering:**
   - **Consistent Canvas-Size VFX Scaling (No Zoom-Out or Top-Left Drift):** Fixed `previewVfxFrames` so `Auto Fit` always renders effects at their authored `meta.size` and cleanly resamples (upscale or downscale, aspect-preserving and centered) onto any canvas size (`16×16` through `256×256+`). Centered `1:1 Crop` mode, added an **Effect Scale** slider (`50%–200%`), and expanded the live preview card (`max-h-[224px]`) with a live resolution badge.

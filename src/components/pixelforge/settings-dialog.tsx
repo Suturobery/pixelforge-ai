@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { SoftwareUpdatesCard } from '@/components/pixelforge/software-updates-card'
+import { SettingsGuide } from '@/components/pixelforge/settings-guide'
 import { Button } from '@/components/ui/button'
 import { isDesktop } from '@/lib/pixelforge/desktop-bridge'
 import { Bot, Brain, Cable, RotateCcw, ShieldCheck } from 'lucide-react'
@@ -149,11 +150,12 @@ export function SettingsDialog({
         </DialogHeader>
 
         <Tabs defaultValue="general" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <TabsList className="grid w-full shrink-0 grid-cols-4 bg-zinc-900">
+          <TabsList className="grid w-full shrink-0 grid-cols-5 bg-zinc-900">
             <TabsTrigger value="general" className="font-mono text-[11px]">General</TabsTrigger>
             <TabsTrigger value="canvas" className="font-mono text-[11px]">Canvas</TabsTrigger>
             <TabsTrigger value="ai" className="font-mono text-[11px]">AI connection</TabsTrigger>
             <TabsTrigger value="shortcuts" className="font-mono text-[11px]">Keys</TabsTrigger>
+            <TabsTrigger value="guide" className="font-mono text-[11px]">Guide</TabsTrigger>
           </TabsList>
 
           {/* ---------------------------------------------------- general */}
@@ -426,6 +428,7 @@ export function SettingsDialog({
                 <ShortcutItem action="Clips Contact Sheet (compare all)" keys={['Shift+C']} />
                 <ShortcutItem action="Collapse frames strip" keys={['T']} />
                 <ShortcutItem action="Zoom in / out" keys={['+', '–']} />
+                <ShortcutItem action="Fit &amp; center canvas" keys={['0', 'Ctrl+0']} />
                 <ShortcutItem action="Pan canvas" keys={['middle drag']} />
                 <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">Project &amp; Selection</p>
                 <ShortcutItem action="Undo / Redo" keys={['Ctrl+Z', 'Ctrl+Shift+Z / Ctrl+Y']} />
@@ -436,6 +439,11 @@ export function SettingsDialog({
                 <ShortcutItem action="Copy / Cut / Paste" keys={['Ctrl+C', 'Ctrl+X', 'Ctrl+V']} />
               </div>
             </div>
+          </TabsContent>
+
+          {/* ------------------------------------------------------ guide */}
+          <TabsContent value="guide" className="pixelforge-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pt-3">
+            <SettingsGuide />
           </TabsContent>
         </Tabs>
       </DialogContent>
