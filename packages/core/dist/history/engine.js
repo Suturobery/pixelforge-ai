@@ -68,8 +68,59 @@ function estimateProjectStructureBytes(p) {
     }
     return bytes;
 }
+function collectProjectBuffers(p) {
+    const bufs = new Set();
+    for (const clip of p.clips) {
+        for (const frame of clip.frames) {
+            for (const cel of Object.values(frame.cels)) {
+                if (cel?.buffer)
+                    bufs.add(cel.buffer);
+            }
+        }
+    }
+    for (const entry of p.trash) {
+        const item = entry.item;
+        if (item.kind === 'frame') {
+            for (const cel of Object.values(item.frame.cels)) {
+                if (cel?.buffer)
+                    bufs.add(cel.buffer);
+            }
+        }
+        else if (item.kind === 'layer') {
+            for (const cel of Object.values(item.celsByFrameId)) {
+                if (cel?.buffer)
+                    bufs.add(cel.buffer);
+            }
+        }
+        else if (item.kind === 'clip') {
+            for (const frame of item.clip.frames) {
+                for (const cel of Object.values(frame.cels)) {
+                    if (cel?.buffer)
+                        bufs.add(cel.buffer);
+                }
+            }
+        }
+    }
+    return bufs;
+}
 function estimateStructureEntryBytes(before, after) {
-    return ENTRY_OVERHEAD + estimateProjectStructureBytes(before) + estimateProjectStructureBytes(after);
+    let bytes = ENTRY_OVERHEAD + estimateProjectStructureBytes(before) + estimateProjectStructureBytes(after);
+    // Buffers shared by reference between `before` and `after` incur no extra
+    // allocation; account for non-shared cel buffers (retired buffers pinned by
+    // `before` for undo and newly allocated buffers in `after`, e.g. from
+    // canvas.resize, mergeDown, duplicate, frame.add(copy), motion.apply) so
+    // the undo memory budget evicts cleanly on heavy projects.
+    const beforeBufs = collectProjectBuffers(before);
+    const afterBufs = collectProjectBuffers(after);
+    for (const buf of beforeBufs) {
+        if (!afterBufs.has(buf))
+            bytes += buf.byteLength;
+    }
+    for (const buf of afterBufs) {
+        if (!beforeBufs.has(buf))
+            bytes += buf.byteLength;
+    }
+    return bytes;
 }
 function makePixelEntry(label, origin, data) {
     return {

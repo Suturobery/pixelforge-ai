@@ -2,7 +2,7 @@
 
 'use client'
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { useEditor, isUsableProject } from '@/lib/pixelforge/store'
 import { importLegacyProjectJson } from '@/lib/pixelforge/project-io'
@@ -199,6 +199,16 @@ function GitHubMark({ className }: { className?: string }) {
   )
 }
 
+const TimelapseCountBadge = memo(function TimelapseCountBadge() {
+  const timelapse = useSyncExternalStore(subscribeTimelapse, getTimelapseSnapshot, getTimelapseSnapshot)
+  if (timelapse.frames.length <= 1) return null
+  return (
+    <span className="rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9px] text-teal-300">
+      {timelapse.frames.length}
+    </span>
+  )
+})
+
 export function Header() {
   const name = useEditor((s) => s.project.name)
   const setName = useEditor((s) => s.setName)
@@ -216,7 +226,6 @@ export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const { status: updateStatus } = useAppUpdates()
   const showUpdateButton = hasPendingUpdate(updateStatus)
-  const timelapse = useSyncExternalStore(subscribeTimelapse, getTimelapseSnapshot, getTimelapseSnapshot)
   useEffect(() => {
     ensureTimelapseRecorderAttached()
   }, [])
@@ -402,11 +411,7 @@ export function Header() {
               >
                 <Film className="h-3.5 w-3.5 shrink-0 text-teal-400" />
                 <span className="hidden md:inline">Timelapse</span>
-                {timelapse.frames.length > 1 && (
-                  <span className="rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9px] text-teal-300">
-                    {timelapse.frames.length}
-                  </span>
-                )}
+                <TimelapseCountBadge />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Export Speedpaint Timelapse (GIF / WebM)</TooltipContent>
@@ -422,12 +427,12 @@ export function Header() {
         </div>
       </header>
 
-      <NewProjectDialog open={newOpen} onOpenChange={setNewOpen} />
-      <OpenProjectDialog open={openOpen} onOpenChange={setOpenOpen} />
-      <ResizeCanvasDialog open={resizeOpen} onOpenChange={setResizeOpen} />
-      <ExportDialog open={exportOpen} onOpenChange={setExportOpen} />
-      <TimelapseDialog open={timelapseOpen} onOpenChange={setTimelapseOpen} />
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      {newOpen && <NewProjectDialog open onOpenChange={setNewOpen} />}
+      {openOpen && <OpenProjectDialog open onOpenChange={setOpenOpen} />}
+      {resizeOpen && <ResizeCanvasDialog open onOpenChange={setResizeOpen} />}
+      {exportOpen && <ExportDialog open onOpenChange={setExportOpen} />}
+      {timelapseOpen && <TimelapseDialog open onOpenChange={setTimelapseOpen} />}
+      {settingsOpen && <SettingsDialog open onOpenChange={setSettingsOpen} />}
       <UpdateDialog />
     </TooltipProvider>
   )

@@ -370,11 +370,7 @@ export function ToolRail() {
           </TooltipContent>
         </Tooltip>
 
-        {/* bottom group: help & feedback + future account entry — mt-auto
-            pins them below the tools regardless of rail height */}
-
-        {/* bottom group: help & feedback + future account entry — mt-auto
-            pins them below the tools regardless of rail height */}
+        {/* bottom group: help & feedback — mt-auto pins it below the tools regardless of rail height */}
         <div className="mt-auto flex flex-col items-center gap-1 pt-1">
           <Separator className="mb-1 w-6 bg-zinc-800" />
           <Tooltip>

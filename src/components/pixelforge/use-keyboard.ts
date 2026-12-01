@@ -44,10 +44,33 @@ function isButtonLikeTarget(t: EventTarget | null): boolean {
   return role === 'button' || role === 'link' || role === 'option'
 }
 
+/** True when a modal dialog/alertdialog is currently open over the studio. */
+function hasOpenModal(): boolean {
+  if (typeof document === 'undefined') return false
+  return Boolean(
+    document.querySelector(
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [aria-modal="true"]',
+    ),
+  )
+}
+
+/** True when the user currently has a non-empty DOM text selection. */
+function hasTextSelection(): boolean {
+  if (typeof window === 'undefined') return false
+  const sel = window.getSelection()
+  return Boolean(sel && !sel.isCollapsed && sel.toString().length > 0)
+}
+
+/** True when the live AI Before/After wipe slider overlay is active. */
+function isAiLiveWipeActive(): boolean {
+  if (typeof document === 'undefined') return false
+  return Boolean(document.querySelector('[data-ai-live-wipe="true"]'))
+}
+
 export function useKeyboardShortcuts(onSave: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return
+      if (isTypingTarget(e.target) || hasOpenModal()) return
       const st = useEditor.getState()
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -74,16 +97,19 @@ export function useKeyboardShortcuts(onSave: () => void) {
 
       // --- selection clipboard & edit keys (Task 5a) ---
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        if (hasTextSelection() || st.selection === null) return
         e.preventDefault()
         st.selectionCopy()
         return
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        if (hasTextSelection() || st.selection === null) return
         e.preventDefault()
         st.selectionCut()
         return
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        if (hasTextSelection() || !st.clipboard) return
         e.preventDefault()
         st.selectionPaste()
         return
@@ -106,13 +132,18 @@ export function useKeyboardShortcuts(onSave: () => void) {
         return
       }
       if (e.key === 'Escape') {
+        if (isAiLiveWipeActive()) return
         e.preventDefault()
+        window.dispatchEvent(new CustomEvent('pixelforge:cancel-interaction'))
         st.cancelStroke() // no-op when no stroke is in progress
         if (st.selection) st.deselect()
         if (st.selectedVectorId) st.setSelectedVectorId(null)
         return
       }
       if (e.key.startsWith('Arrow') && st.selection) {
+        if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && isAiLiveWipeActive()) {
+          return
+        }
         e.preventDefault() // nudge the selection instead of scrolling
         const step = e.shiftKey ? 4 : 1
         if (e.key === 'ArrowLeft') st.selectionNudge(-step, 0)

@@ -183,7 +183,13 @@ async function serializeTrashEntry(
     const cels: Record<string, SerializedCelV2> = {};
     for (const layer of Object.keys(item.frame.cels)) {
       const cel = item.frame.cels[layer];
-      cels[layer] = await ctx.put(trashCelSrc(index, item.frame.id, layer), cel.buffer);
+      const celEntry = await ctx.put(trashCelSrc(index, item.frame.id, layer), cel.buffer);
+      const vectors = cloneVectorShapes(cel.vectors);
+      cels[layer] = {
+        ...celEntry,
+        ...(cel.linked ? { linked: true } : {}),
+        ...(vectors ? { vectors } : {}),
+      };
     }
     const frame: SerializedFrameV2 = {
       id: item.frame.id,
@@ -201,7 +207,13 @@ async function serializeTrashEntry(
   if (item.kind === 'layer') {
     const celsByFrameId: Record<string, SerializedCelV2> = {};
     for (const [frameId, cel] of Object.entries(item.celsByFrameId)) {
-      celsByFrameId[frameId] = await ctx.put(trashCelSrc(index, frameId, item.layer.id), cel.buffer);
+      const celEntry = await ctx.put(trashCelSrc(index, frameId, item.layer.id), cel.buffer);
+      const vectors = cloneVectorShapes(cel.vectors);
+      celsByFrameId[frameId] = {
+        ...celEntry,
+        ...(cel.linked ? { linked: true } : {}),
+        ...(vectors ? { vectors } : {}),
+      };
     }
     return {
       id: entry.id,
@@ -294,34 +306,44 @@ export async function projectFromSerialized(
       });
     }
 
-    // Linked re-share (C2): all frames of a linked layer must reference ONE
-    // shared src — decode it once and assign the SAME buffer object.
+    // Linked re-share (C2): all frames of a linked layer share ONE buffer and
+    // cel state. If the linked layer is sparse (some or all frames omitted its
+    // cel), reuse the decoded shared buffer or allocate a blank one instead of
+    // throwing MISSING_ENTRY.
     for (const layer of clipJson.layers) {
       if (!layer.linked) continue;
       const sharedSrc = sharedCelSrc(clipJson.id, layer.id);
-      const bytes = celBytes(sharedSrc);
-      if (!bytes) {
-        throw new PersistError(
-          'MISSING_ENTRY',
-          `linked layer "${layer.id}" of clip "${clipJson.id}" expects "${sharedSrc}" which is absent`,
-          { entry: sharedSrc }
-        );
-      }
-      const png = await decodePng(bytes, sharedSrc);
-      if (png.width !== doc.width || png.height !== doc.height) {
-        throw new PersistError('DECODE_FAILED', `shared cel "${sharedSrc}" dimensions mismatch`, {
-          entry: sharedSrc,
-        });
-      }
-      const sharedBuffer: CellBuffer = png.rgba;
+      let sharedBuffer: CellBuffer | undefined = decodeCache.get(sharedSrc);
+      let sharedVectors: Cel['vectors'] | undefined;
       for (const frame of frames) {
         const cel = frame.cels[layer.id];
         if (cel) {
-          cel.buffer = sharedBuffer;
-          cel.linked = true;
-        } else {
-          frame.cels[layer.id] = { buffer: sharedBuffer, linked: true };
+          if (!sharedBuffer) sharedBuffer = cel.buffer;
+          if (!sharedVectors && cel.vectors && cel.vectors.length > 0) sharedVectors = cel.vectors;
         }
+      }
+      if (!sharedBuffer) {
+        const bytes = celBytes(sharedSrc);
+        if (bytes) {
+          const png = await decodePng(bytes, sharedSrc);
+          if (png.width !== doc.width || png.height !== doc.height) {
+            throw new PersistError('DECODE_FAILED', `shared cel "${sharedSrc}" dimensions mismatch`, {
+              entry: sharedSrc,
+            });
+          }
+          sharedBuffer = png.rgba;
+          decodeCache.set(sharedSrc, sharedBuffer);
+        } else {
+          sharedBuffer = new Uint8ClampedArray(doc.width * doc.height * 4);
+        }
+      }
+      const sharedCel: Cel = {
+        buffer: sharedBuffer,
+        linked: true,
+        ...(sharedVectors ? { vectors: sharedVectors } : {}),
+      };
+      for (const frame of frames) {
+        frame.cels[layer.id] = sharedCel;
       }
     }
 
@@ -388,7 +410,12 @@ async function trashEntryFromSerialized(
   if (item.kind === 'frame') {
     const cels: Record<string, Cel> = {};
     for (const [layerId, celJson] of Object.entries(item.frame.cels)) {
-      cels[layerId] = { buffer: await decodeTrash(celJson.src), linked: celJson.linked === true };
+      const vectors = cloneVectorShapes(celJson.vectors);
+      cels[layerId] = {
+        buffer: await decodeTrash(celJson.src),
+        linked: celJson.linked === true,
+        ...(vectors ? { vectors } : {}),
+      };
     }
     return {
       id: entry.id,
@@ -406,8 +433,14 @@ async function trashEntryFromSerialized(
   if (item.kind === 'layer') {
     const celsByFrameId: Record<string, Cel> = {};
     for (const [frameId, celJson] of Object.entries(item.celsByFrameId)) {
-      celsByFrameId[frameId] = { buffer: await decodeTrash(celJson.src), linked: celJson.linked === true };
+      const vectors = cloneVectorShapes(celJson.vectors);
+      celsByFrameId[frameId] = {
+        buffer: await decodeTrash(celJson.src),
+        linked: celJson.linked === true,
+        ...(vectors ? { vectors } : {}),
+      };
     }
+    const mods = cloneLayerModifiers(item.layer.modifiers);
     return {
       id: entry.id,
       label: entry.label,
@@ -416,7 +449,7 @@ async function trashEntryFromSerialized(
         kind: 'layer',
         clipId: item.clipId,
         layerIndex: item.layerIndex,
-        layer: { ...item.layer },
+        layer: { ...item.layer, ...(mods ? { modifiers: mods } : {}) },
         celsByFrameId,
       },
     };
@@ -428,7 +461,12 @@ async function trashEntryFromSerialized(
   for (const frameJson of clipJson.frames) {
     const cels: Record<string, Cel> = {};
     for (const [layerId, celJson] of Object.entries(frameJson.cels)) {
-      cels[layerId] = { buffer: await decodeTrash(celJson.src), linked: celJson.linked === true };
+      const vectors = cloneVectorShapes(celJson.vectors);
+      cels[layerId] = {
+        buffer: await decodeTrash(celJson.src),
+        linked: celJson.linked === true,
+        ...(vectors ? { vectors } : {}),
+      };
     }
     frames.push({ id: frameJson.id, durationMs: frameJson.durationMs, cels });
   }
@@ -436,12 +474,22 @@ async function trashEntryFromSerialized(
   for (const layer of clipJson.layers) {
     if (!layer.linked) continue;
     let shared: CellBuffer | null = null;
+    let sharedVectors: Cel['vectors'] | undefined;
     for (const frame of frames) {
       const cel = frame.cels[layer.id];
       if (cel) {
         if (!shared) shared = cel.buffer;
-        cel.buffer = shared;
-        cel.linked = true;
+        if (!sharedVectors && cel.vectors && cel.vectors.length > 0) sharedVectors = cel.vectors;
+      }
+    }
+    if (shared) {
+      const sharedCel: Cel = {
+        buffer: shared,
+        linked: true,
+        ...(sharedVectors ? { vectors: sharedVectors } : {}),
+      };
+      for (const frame of frames) {
+        frame.cels[layer.id] = sharedCel;
       }
     }
   }

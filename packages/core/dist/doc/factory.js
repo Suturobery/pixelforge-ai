@@ -42,10 +42,21 @@ function createLayer(name, linked = false) {
         linked,
     };
 }
-/** A frame with a transparent cel per given layer (linked layers share later). */
-function createFrame(width, height, layers) {
+/**
+ * A frame with a transparent cel per given layer. When `existingFrames` is
+ * supplied, any linked layer reuses the clip's existing shared cel (same
+ * buffer + vectors reference) instead of allocating a separate blank cel.
+ */
+function createFrame(width, height, layers, existingFrames) {
     const cels = {};
     for (const layer of layers) {
+        if (layer.linked && existingFrames) {
+            const shared = existingFrames.find((f) => f.cels[layer.id])?.cels[layer.id];
+            if (shared) {
+                cels[layer.id] = shared.linked ? shared : { ...shared, linked: true };
+                continue;
+            }
+        }
         cels[layer.id] = createCel(width, height, layer.linked);
     }
     return { id: (0, id_1.uid)('fr'), durationMs: 0, cels };
@@ -81,7 +92,7 @@ function createClip(opts) {
     const frameCount = Math.max(1, Math.round(opts.frameCount ?? 1));
     const frames = [];
     for (let i = 0; i < frameCount; i++)
-        frames.push(createFrame(opts.width, opts.height, layers));
+        frames.push(createFrame(opts.width, opts.height, layers, frames));
     return {
         id: (0, id_1.uid)('cl'),
         name: opts.name,

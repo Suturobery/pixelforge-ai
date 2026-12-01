@@ -36,7 +36,7 @@ import {
   makePixelEntry,
   makeStructureEntry,
 } from '../history/engine';
-import { locateCel, setCel as setCelCompat, setCelEverywhere as setCelEverywhereCompat } from '../doc/access';
+import { findClip, findLayer, locateCel, setCel as setCelCompat, setCelEverywhere as setCelEverywhereCompat } from '../doc/access';
 import { cloneBuffer } from '../util/buffers';
 import { extractTileDiff } from '../pixels/tile';
 import { builtinCommands } from './builtins';
@@ -46,6 +46,7 @@ interface TxFrame {
   label: string;
   origin: CommandOrigin;
   start: Project;
+  wasDirty: boolean;
   children: HistoryEntry[];
 }
 
@@ -153,6 +154,20 @@ export class CommandBus {
     origin: CommandOrigin,
     opts: { label?: string } = {}
   ): ApplyOutcome {
+    if (this.stroke && type === 'pixels.applyOp' && payload && typeof payload === 'object') {
+      const p = payload as Record<string, unknown>;
+      const sp = this.stroke.params;
+      if (p.clipId === sp.clipId && p.layerId === sp.layerId) {
+        const activeClip = findClip(this.project, sp.clipId);
+        const activeLayer = activeClip ? findLayer(activeClip, sp.layerId)?.layer : undefined;
+        if (activeLayer?.linked || p.frameId === sp.frameId) {
+          throw new CommandError(
+            'INVALID_STATE',
+            'Cannot apply pixel ops to a cel while a stroke is active on it',
+          );
+        }
+      }
+    }
     const def = this.defs.get(type);
     if (!def) {
       throw new CommandError('UNKNOWN_COMMAND', `No command registered: "${type}"`);
@@ -227,7 +242,7 @@ export class CommandBus {
     if (this.stroke) {
       throw new CommandError('TRANSACTION_CONFLICT', 'Cannot open a transaction while a stroke is active');
     }
-    const tx: TxFrame = { label, origin, start: this.project, children: [] };
+    const tx: TxFrame = { label, origin, start: this.project, wasDirty: this.dirty, children: [] };
     this.txStack.push(tx);
     let result: T;
     try {
@@ -284,8 +299,9 @@ export class CommandBus {
 
   private rollbackTx(tx: TxFrame, label: string, origin: CommandOrigin): void {
     // Commands are pure and buffers copy-on-write → restoring the start
-    // document is an exact rollback.
+    // document and pre-transaction dirty flag is an exact rollback.
     this.project = tx.start;
+    this.dirty = tx.wasDirty;
     this.emit({
       reason: 'transaction-rolled-back',
       project: this.project,
@@ -448,20 +464,24 @@ export class CommandBus {
   // -------------------------------------------------------------------------
 
   canUndo(): boolean {
-    return this.engine.canUndo() && !this.stroke;
+    return this.engine.canUndo() && !this.stroke && this.txStack.length === 0;
   }
 
   canRedo(): boolean {
-    return this.engine.canRedo() && !this.stroke;
+    return this.engine.canRedo() && !this.stroke && this.txStack.length === 0;
   }
 
   /**
    * Undo one history entry. Stale pixel entries (cel deleted) are dropped
-   * and the walk continues to older entries. Throws when history is empty.
+   * and the walk continues to older entries. Throws when a stroke or
+   * transaction is active.
    */
   undo(): HistoryStepResult {
     if (this.stroke) {
       throw new CommandError('INVALID_STATE', 'Cannot undo while a stroke is active');
+    }
+    if (this.txStack.length > 0) {
+      throw new CommandError('INVALID_STATE', 'Cannot undo while a transaction is active');
     }
     const step = this.engine.undo(this.project);
     if (!step) return { ok: false };
@@ -480,6 +500,9 @@ export class CommandBus {
   redo(): HistoryStepResult {
     if (this.stroke) {
       throw new CommandError('INVALID_STATE', 'Cannot redo while a stroke is active');
+    }
+    if (this.txStack.length > 0) {
+      throw new CommandError('INVALID_STATE', 'Cannot redo while a transaction is active');
     }
     const step = this.engine.redo(this.project);
     if (!step) return { ok: false };

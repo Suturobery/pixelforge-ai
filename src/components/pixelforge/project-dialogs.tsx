@@ -312,6 +312,7 @@ export function OpenProjectDialog({
       if (!isUsableProject(project)) throw new Error('Snapshot has no usable content')
       useEditor.getState().loadProject(project, { projectId: id })
       rememberLastProject(id)
+      onOpenChange(false)
       toast({ title: 'Backup restored', description: `Snapshot from ${new Date(at).toLocaleString()}` })
     } catch (err) {
       toast({ title: 'Restore failed', description: friendlyError(err), variant: 'destructive' })
@@ -390,6 +391,7 @@ export function OpenProjectDialog({
       }))
     )
       return
+    setLoadingId(`delete:${id}`)
     try {
       const res = await fetch(`/api/projects/${id}`, { method: 'DELETE', headers: AGENT_FETCH_HEADERS })
       const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: unknown } | null
@@ -404,6 +406,8 @@ export function OpenProjectDialog({
         description: friendlyError(err),
         variant: 'destructive',
       })
+    } finally {
+      setLoadingId(null)
     }
   }
 
@@ -423,8 +427,14 @@ export function OpenProjectDialog({
             <Button
               variant="outline"
               className="h-8 w-full border-teal-700/60 font-mono text-xs text-teal-300 hover:bg-teal-900/30"
+              disabled={loadingId !== null}
               onClick={() => void (async () => {
-                if (await openProjectFileViaDialog()) onOpenChange(false)
+                setLoadingId('from-file')
+                try {
+                  if (await openProjectFileViaDialog()) onOpenChange(false)
+                } finally {
+                  setLoadingId(null)
+                }
               })()}
             >
               <FolderOpen className="mr-1.5 h-3.5 w-3.5" /> From file (.pixelforgeproj)…
@@ -526,15 +536,16 @@ export function OpenProjectDialog({
                   size="icon"
                   className="h-7 w-7 text-red-400/70 hover:text-red-300"
                   onClick={() => remove(p.id, p.name)}
+                  disabled={loadingId !== null}
                   aria-label={`Delete ${p.name}`}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  {loadingId === `delete:${p.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
                 </Button>
                 <Button
                   size="sm"
                   className="h-7 bg-teal-600 font-mono text-xs text-white hover:bg-teal-500"
                   onClick={() => load(p.id)}
-                  disabled={loadingId === p.id}
+                  disabled={loadingId !== null}
                 >
                   {loadingId === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Load'}
                 </Button>
@@ -579,6 +590,7 @@ export function ResizeCanvasDialog({
   const resizeCanvas = useEditor((s) => s.resizeCanvas)
   const [w, setW] = useState(project.width)
   const [h, setH] = useState(project.height)
+  const [anchor, setAnchor] = useState<'top-left' | 'center'>('top-left')
   // 'custom' whenever W×H isn't a square preset (e.g. 48×40) or steppers move
   const [size, setSize] = useState('custom')
   // re-sync steppers each time the dialog opens (sizes follow the open doc)
@@ -600,7 +612,7 @@ export function ResizeCanvasDialog({
   }
 
   const resize = () => {
-    resizeCanvas(w, h)
+    resizeCanvas(w, h, anchor)
     onOpenChange(false)
   }
 
@@ -610,7 +622,7 @@ export function ResizeCanvasDialog({
         <DialogHeader>
           <DialogTitle className="font-mono">Resize canvas</DialogTitle>
           <DialogDescription className="font-mono text-xs text-zinc-400">
-            Current {project.width}×{project.height} — artwork stays anchored top-left. Applies to every clip and frame.
+            Current {project.width}×{project.height} — artwork stays anchored {anchor === 'center' ? 'at center' : 'top-left'}. Applies to every clip and frame.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -655,6 +667,34 @@ export function ResizeCanvasDialog({
               ariaLabel="Canvas height"
               className="flex-1 justify-between"
             />
+          </div>
+          <div className="space-y-1">
+            <Label className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">Anchor</Label>
+            <div
+              className="grid grid-cols-2 gap-1 rounded-md border border-zinc-800 bg-zinc-900 p-0.5"
+              role="radiogroup"
+              aria-label="Resize anchor"
+            >
+              {([
+                ['top-left', 'Top-left'],
+                ['center', 'Center'],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={anchor === value}
+                  onClick={() => setAnchor(value)}
+                  className={`h-6 rounded font-mono text-[11px] transition-colors ${
+                    anchor === value
+                      ? 'bg-teal-500/20 text-teal-300 ring-1 ring-teal-500/40'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           <Button className="h-8 w-full bg-teal-600 font-mono text-xs text-white hover:bg-teal-500" onClick={resize}>
             Resize canvas

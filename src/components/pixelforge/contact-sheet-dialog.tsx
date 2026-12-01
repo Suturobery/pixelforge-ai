@@ -6,7 +6,7 @@
 
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildPlaybackCycle,
   composeClipsContactSheet,
@@ -33,7 +33,7 @@ import {
 
 type SheetBg = 'checker' | 'dark' | 'light'
 
-function ClipSheetCard({
+const ClipSheetCard = memo(function ClipSheetCard({
   project,
   clip,
   frameIndex,
@@ -45,7 +45,7 @@ function ClipSheetCard({
   refHeight,
   isActive,
   renderTick,
-  onSelect,
+  onSelectClip,
 }: {
   project: Project
   clip: Clip
@@ -58,7 +58,7 @@ function ClipSheetCard({
   refHeight: number | null
   isActive: boolean
   renderTick: number
-  onSelect: () => void
+  onSelectClip: (clipId: string) => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const w = project.width
@@ -74,8 +74,10 @@ function ClipSheetCard({
     if (!cv) return
     const ctx = cv.getContext('2d')
     if (!ctx) return
-    cv.width = w
-    cv.height = h
+    if (cv.width !== w || cv.height !== h) {
+      cv.width = w
+      cv.height = h
+    }
     ctx.clearRect(0, 0, w, h)
     ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer), w, h), 0, 0)
   }, [buffer, w, h])
@@ -103,7 +105,7 @@ function ClipSheetCard({
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={() => onSelectClip(clip.id)}
       className={`group flex flex-col overflow-hidden rounded-lg border text-left transition-colors ${
         isActive
           ? 'border-teal-400/80 bg-zinc-900/90 ring-1 ring-teal-400/40'
@@ -221,11 +223,56 @@ function ClipSheetCard({
       </div>
     </button>
   )
+})
+
+interface ClipCycleEntry {
+  id: string
+  frameCount: number
+  cycle: ReturnType<typeof buildPlaybackCycle> | null
+}
+
+function computeFrameByClip(cycles: ClipCycleEntry[], elapsedMs: number): Record<string, number> {
+  const map: Record<string, number> = {}
+  for (const item of cycles) {
+    if (!item.cycle || item.frameCount <= 1) {
+      map[item.id] = 0
+    } else {
+      const total = Math.max(1, item.cycle.totalMs)
+      map[item.id] = frameAtPosition(item.cycle, elapsedMs % total).frame
+    }
+  }
+  return map
+}
+
+function computeReferenceMetrics(project: Project, renderTick: number) {
+  void renderTick
+  const anchor = project.settings.styleProfile?.anchor ?? null
+  if (anchor) {
+    return { bottomMargin: anchor.bottomMargin, height: anchor.spriteHeight, label: `Anchor: ${anchor.label}` }
+  }
+  for (const c of project.clips) {
+    const { metrics } = measureClipContactMetrics(project, c, 0)
+    if (metrics.bounds) {
+      return { bottomMargin: metrics.bottomMargin, height: metrics.spriteHeight, label: `Ref: ${c.name}` }
+    }
+  }
+  return { bottomMargin: null, height: null, label: 'No sprites yet' }
 }
 
 export function ClipsContactSheetDialog() {
   const open = useEditor((s) => s.contactSheetOpen)
   const setOpen = useEditor((s) => s.setContactSheetOpen)
+  if (!open) return null
+  return <ClipsContactSheetBody open={open} onOpenChange={setOpen} />
+}
+
+function ClipsContactSheetBody({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+}) {
   const project = useEditor((s) => s.project)
   const activeClipId = useEditor((s) => s.activeClipId)
   const selectClip = useEditor((s) => s.selectClip)
@@ -242,52 +289,69 @@ export function ClipsContactSheetDialog() {
   const [showGroundLine, setShowGroundLine] = useState(true)
   const [showBounds, setShowBounds] = useState(false)
   const [playing, setPlaying] = useState(true)
-  const [elapsedMs, setElapsedMs] = useState(0)
 
-  // Synchronized animation clock across all clips while dialog is open
+  const cyclesByClip = useMemo<ClipCycleEntry[]>(
+    () =>
+      project.clips.map((c) => ({
+        id: c.id,
+        frameCount: c.frames.length,
+        cycle: c.frames.length > 1 ? buildPlaybackCycle(c) : null,
+      })),
+    [project.clips],
+  )
+
+  const elapsedMsRef = useRef(0)
+  const [frameByClip, setFrameByClip] = useState<Record<string, number>>(() =>
+    computeFrameByClip(cyclesByClip, 0),
+  )
+
+  // Synchronized animation clock across all clips while dialog is open.
+  // Pauses when the tab is hidden and only triggers a React update when at
+  // least one clip actually advances to a new frame index.
   useEffect(() => {
-    if (!open || !playing) return
+    if (!playing) return
+    if (!cyclesByClip.some((c) => c.cycle !== null)) return
     let raf = 0
     let last = performance.now()
     const step = (now: number) => {
-      const dt = Math.min(100, now - last)
-      last = now
-      setElapsedMs((t) => t + dt)
+      if (typeof document !== 'undefined' && document.hidden) {
+        last = now
+      } else {
+        const dt = Math.max(0, Math.min(100, now - last))
+        last = now
+        elapsedMsRef.current += dt
+        const next = computeFrameByClip(cyclesByClip, elapsedMsRef.current)
+        setFrameByClip((prev) => {
+          for (const item of cyclesByClip) {
+            if (prev[item.id] !== next[item.id]) return next
+          }
+          return prev
+        })
+      }
       raf = requestAnimationFrame(step)
     }
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
-  }, [open, playing])
+  }, [playing, cyclesByClip])
 
-  const frameByClip = useMemo(() => {
+  const clampedFrameByClip = useMemo(() => {
     const map: Record<string, number> = {}
     for (const c of project.clips) {
-      if (c.frames.length <= 1) {
-        map[c.id] = 0
-        continue
-      }
-      const cycle = buildPlaybackCycle(c)
-      const total = Math.max(1, cycle.totalMs)
-      map[c.id] = frameAtPosition(cycle, elapsedMs % total).frame
+      map[c.id] = Math.min(frameByClip[c.id] ?? 0, Math.max(0, c.frames.length - 1))
     }
     return map
-  }, [project.clips, elapsedMs])
+  }, [project.clips, frameByClip])
 
   // Reference ground line & sprite height (pinned Hero Style Anchor > first non-empty clip)
-  const reference = (() => {
-    if (!open) return { bottomMargin: null, height: null, label: '' }
-    const anchor = project.settings.styleProfile?.anchor ?? null
-    if (anchor) {
-      return { bottomMargin: anchor.bottomMargin, height: anchor.spriteHeight, label: `Anchor: ${anchor.label}` }
-    }
-    for (const c of project.clips) {
-      const { metrics } = measureClipContactMetrics(project, c, 0)
-      if (metrics.bounds) {
-        return { bottomMargin: metrics.bottomMargin, height: metrics.spriteHeight, label: `Ref: ${c.name}` }
-      }
-    }
-    return { bottomMargin: null, height: null, label: 'No sprites yet' }
-  })()
+  const reference = useMemo(() => computeReferenceMetrics(project, renderTick), [project, renderTick])
+
+  const handleSelectClip = useCallback(
+    (clipId: string) => {
+      selectClip(clipId)
+      onOpenChange(false)
+    },
+    [selectClip, onOpenChange],
+  )
 
   const handleExportPng = async () => {
     try {
@@ -296,7 +360,7 @@ export function ClipsContactSheetDialog() {
         columns: Math.min(4, Math.max(1, project.clips.length)),
         showGroundLine,
         showBounds,
-        frameByClip,
+        frameByClip: clampedFrameByClip,
         background: bg,
       })
       const png = await encodePng(composed.width, composed.height, composed.buffer)
@@ -306,7 +370,7 @@ export function ClipsContactSheetDialog() {
       a.href = url
       a.download = `${project.name || 'pixelforge'}-contact-sheet.png`
       a.click()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
       toast({
         title: 'Exported Clips Contact Sheet',
         description: `${project.clips.length} clips · ${composed.width}×${composed.height}px PNG downloaded.`,
@@ -319,7 +383,7 @@ export function ClipsContactSheetDialog() {
   const cardMinWidth = Math.max(240, project.width * scale + 48)
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[86vh] w-[94vw] max-w-[94vw] flex-col gap-3 border-zinc-800 bg-zinc-950 p-4 text-zinc-100 sm:max-w-6xl">
         <DialogHeader className="shrink-0 space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
@@ -431,7 +495,7 @@ export function ClipsContactSheetDialog() {
                 key={c.id}
                 project={project}
                 clip={c}
-                frameIndex={frameByClip[c.id] ?? 0}
+                frameIndex={clampedFrameByClip[c.id] ?? 0}
                 scale={scale}
                 bg={bg}
                 showGroundLine={showGroundLine}
@@ -440,10 +504,7 @@ export function ClipsContactSheetDialog() {
                 refHeight={reference.height}
                 isActive={c.id === activeClipId}
                 renderTick={renderTick}
-                onSelect={() => {
-                  selectClip(c.id)
-                  setOpen(false)
-                }}
+                onSelectClip={handleSelectClip}
               />
             ))}
           </div>

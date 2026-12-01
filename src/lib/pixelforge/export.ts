@@ -223,7 +223,14 @@ function toBlob(kind: ExportArtifactKind, bytes: Uint8Array): Blob {
 
 function dirnameOf(path: string): string {
   const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
-  return cut > 0 ? path.slice(0, cut) : path
+  if (cut > 0) return path.slice(0, cut)
+  if (cut === 0) return '/'
+  return path
+}
+
+function basenameOf(path: string): string {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return cut >= 0 ? path.slice(cut + 1) : path
 }
 
 /**
@@ -425,7 +432,8 @@ async function deliverExportArtifacts(files: ExportArtifact[], overwrite?: boole
       filters: file.kind === 'png' ? PNG_FILTERS : file.kind === 'tres' ? TRES_FILTERS : JSON_FILTERS,
     })
     if (save.canceled || !save.path) return { status: 'canceled' }
-    const written = [{ filename: file.filename, bytes: file.bytes }]
+    const targetFilename = basenameOf(save.path) || file.filename
+    const written = [{ filename: targetFilename, bytes: file.bytes }]
     const result = await writeExportPlan(makeBridgeFs(), dirnameOf(save.path), written, { overwrite: true })
     if (result.status === 'partial') {
       throw new ExportError('WRITE_FAILED', `could not write ${result.failures[0].filename}: ${result.failures[0].message}`)
@@ -548,10 +556,17 @@ export async function encodeGifBytes(
 ): Promise<Uint8Array> {
   const { GIFEncoder, quantize, applyPalette } = await import('gifenc')
   const scale = Math.max(1, Math.round(opts.scale ?? 1))
-  const bgHex = opts.bg && opts.bg !== 'transparent' ? opts.bg : '#101014'
-  const bgR = parseInt(bgHex.slice(1, 3), 16) || 16
-  const bgG = parseInt(bgHex.slice(3, 5), 16) || 16
-  const bgB = parseInt(bgHex.slice(5, 7), 16) || 20
+  const rawBg = opts.bg && opts.bg !== 'transparent' ? opts.bg.trim() : '#101014'
+  const bgHex = /^#[0-9a-fA-F]{3}$/.test(rawBg)
+    ? `#${rawBg[1]}${rawBg[1]}${rawBg[2]}${rawBg[2]}${rawBg[3]}${rawBg[3]}`
+    : rawBg
+  const parseHexByte = (s: string, fallback: number): number => {
+    const v = parseInt(s, 16)
+    return Number.isNaN(v) ? fallback : v
+  }
+  const bgR = parseHexByte(bgHex.slice(1, 3), 16)
+  const bgG = parseHexByte(bgHex.slice(3, 5), 16)
+  const bgB = parseHexByte(bgHex.slice(5, 7), 20)
   const transparent = opts.bg === 'transparent'
 
   const gif = GIFEncoder()

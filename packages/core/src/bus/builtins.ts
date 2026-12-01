@@ -271,7 +271,7 @@ export const frameAdd: CommandDefinition<{
         : clip.frames.length - 1;
     const frame: Frame = payload.copy && clip.frames[srcIndex]
       ? duplicateFrame(clip.frames[srcIndex], clip.layers) // duplicate preserves cels exactly (§2.7)
-      : createFrame(ctx.project.width, ctx.project.height, clip.layers);
+      : createFrame(ctx.project.width, ctx.project.height, clip.layers, clip.frames);
     const frames = [...clip.frames.slice(0, insertAt), frame, ...clip.frames.slice(insertAt)];
     return {
       project: mapClip(ctx.project, clip.id, (c) => ({ ...c, frames })),
@@ -296,13 +296,35 @@ export const frameDelete: CommandDefinition<{ clipId: string; frameIndex: number
     const clip = findClip(ctx.project, payload.clipId) as Clip;
     const frame = clip.frames[payload.frameIndex];
     const frames = clip.frames.filter((_, i) => i !== payload.frameIndex);
+    const maxIdx = frames.length - 1;
+    const adjustedTags = clip.tags
+      ? clip.tags.flatMap((tag) => {
+          if (tag.to < payload.frameIndex) return [tag];
+          if (tag.from > payload.frameIndex) {
+            return [{ ...tag, from: tag.from - 1, to: Math.min(maxIdx, tag.to - 1) }];
+          }
+          if (tag.from === payload.frameIndex && tag.to === payload.frameIndex) {
+            return [];
+          }
+          const nextTo = Math.min(maxIdx, tag.to - 1);
+          const nextFrom = Math.min(tag.from, nextTo);
+          return [{ ...tag, from: nextFrom, to: nextTo }];
+        })
+      : undefined;
     return {
-      project: pushTrash(mapClip(ctx.project, clip.id, (c) => ({ ...c, frames })), {
-        id: newTrashId(),
-        label: `Frame ${payload.frameIndex + 1} of "${clip.name}"`,
-        deletedAt: Date.now(),
-        item: { kind: 'frame', clipId: clip.id, frameIndex: payload.frameIndex, frame },
-      }),
+      project: pushTrash(
+        mapClip(ctx.project, clip.id, (c) => ({
+          ...c,
+          frames,
+          ...(adjustedTags !== undefined ? { tags: adjustedTags } : {}),
+        })),
+        {
+          id: newTrashId(),
+          label: `Frame ${payload.frameIndex + 1} of "${clip.name}"`,
+          deletedAt: Date.now(),
+          item: { kind: 'frame', clipId: clip.id, frameIndex: payload.frameIndex, frame },
+        },
+      ),
       label: 'Delete frame',
     };
   },
@@ -514,6 +536,10 @@ export const layerMergeDown: CommandDefinition<{ clipId: string; layerId: string
     if (found.layer.linked) {
       fail('layer.mergeDown: merging a linked layer is not supported (unlink first — C2)');
     }
+    const bottomLayer = clip.layers[found.index - 1];
+    if (bottomLayer?.linked) {
+      fail('layer.mergeDown: merging onto a linked layer is not supported (unlink target first — C2)');
+    }
   },
   apply(payload, ctx) {
     const clip = findClip(ctx.project, payload.clipId) as Clip;
@@ -539,23 +565,23 @@ export const layerMergeDown: CommandDefinition<{ clipId: string; layerId: string
           const topBuf = applyLayerModifiers(topWithVecs, width, height, topLayer?.modifiers);
           for (let i = 0; i < width * height; i++) {
             const ta = (topBuf[i * 4 + 3] / 255) * (top.linked ? 1 : (topLayer?.opacity ?? 1));
-            if (ta >= 1) {
-              for (let ch = 0; ch < 3; ch++) {
-                merged[i * 4 + ch] = blendChannel(mode, topBuf[i * 4 + ch], merged[i * 4 + ch]);
-              }
-              merged[i * 4 + 3] = topBuf[i * 4 + 3];
-            } else if (ta > 0) {
-              const ba = merged[i * 4 + 3] / 255;
-              const outA = ta + ba * (1 - ta);
-              if (outA === 0) continue;
-              for (let ch = 0; ch < 3; ch++) {
-                const blended = blendChannel(mode, topBuf[i * 4 + ch], merged[i * 4 + ch]);
+            if (ta <= 0) continue;
+            const ba = merged[i * 4 + 3] / 255;
+            const outA = ta + ba * (1 - ta);
+            if (outA <= 0) continue;
+            for (let ch = 0; ch < 3; ch++) {
+              const src = topBuf[i * 4 + ch];
+              if (ba === 0) {
+                merged[i * 4 + ch] = src;
+              } else {
+                const dst = merged[i * 4 + ch];
+                const blended = blendChannel(mode, src, dst);
                 merged[i * 4 + ch] = Math.round(
-                  (blended * ta + merged[i * 4 + ch] * ba * (1 - ta)) / outA
+                  ((1 - ba) * ta * src + ba * (1 - ta) * dst + ta * ba * blended) / outA,
                 );
               }
-              merged[i * 4 + 3] = Math.round(outA * 255);
             }
+            merged[i * 4 + 3] = Math.round(outA * 255);
           }
         }
         return {
@@ -740,7 +766,13 @@ export const layerSetLinked: CommandDefinition<{ clipId: string; layerId: string
       if (!anchorFrame) fail('layer.setLinked: clip has no frames');
       const existing = anchorFrame.cels[layer.id];
       const shared: Cel = existing
-        ? { buffer: existing.buffer, linked: true }
+        ? {
+            buffer: existing.buffer,
+            linked: true,
+            ...(existing.vectors && existing.vectors.length > 0
+              ? { vectors: cloneVectorShapes(existing.vectors) }
+              : {}),
+          }
         : { buffer: new Uint8ClampedArray(ctx.project.width * ctx.project.height * 4), linked: true };
       const withFlag = mapClip(ctx.project, clip.id, (c) => ({
         ...c,
@@ -761,7 +793,19 @@ export const layerSetLinked: CommandDefinition<{ clipId: string; layerId: string
       frames: c.frames.map((f) => {
         const cel = f.cels[layer.id];
         if (!cel) return f;
-        return { ...f, cels: { ...f.cels, [layer.id]: { buffer: cloneBuffer(cel.buffer), linked: false } } };
+        return {
+          ...f,
+          cels: {
+            ...f.cels,
+            [layer.id]: {
+              buffer: cloneBuffer(cel.buffer),
+              linked: false,
+              ...(cel.vectors && cel.vectors.length > 0
+                ? { vectors: cloneVectorShapes(cel.vectors) }
+                : {}),
+            },
+          },
+        };
       }),
     }));
     return { project: withCopies, label: 'Unlink cel' };
@@ -847,6 +891,14 @@ export const paletteReplaceAll: CommandDefinition<{ colors: string[] }> = {
 // trash
 // ---------------------------------------------------------------------------
 
+function fitCelBufferToCanvas(cel: Cel, width: number, height: number): Cel {
+  const expected = width * height * 4;
+  if (cel.buffer.length === expected) return cel;
+  const out = new Uint8ClampedArray(expected);
+  out.set(cel.buffer.subarray(0, Math.min(cel.buffer.length, expected)));
+  return { ...cel, buffer: out };
+}
+
 export const trashRestore: CommandDefinition<{ entryId: string }> = {
   type: 'trash.restore',
   defaultLabel: 'Restore from trash',
@@ -861,15 +913,25 @@ export const trashRestore: CommandDefinition<{ entryId: string }> = {
     const taken = takeTrash(ctx.project, payload.entryId);
     if (!taken) failNotFound('trash.restore: entry vanished');
     const { entry, project: without } = taken;
+    const { width, height } = without;
     const item = entry.item;
     if (item.kind === 'frame') {
       const clip = findClip(without, item.clipId);
       if (!clip) failNotFound('trash.restore: owning clip no longer exists');
       const index = Math.min(Math.max(0, item.frameIndex), clip.frames.length);
+      const restoredFrame: Frame = {
+        ...item.frame,
+        cels: Object.fromEntries(
+          Object.entries(item.frame.cels).map(([layerId, cel]) => [
+            layerId,
+            fitCelBufferToCanvas(cel, width, height),
+          ]),
+        ),
+      };
       return {
         project: mapClip(without, clip.id, (c) => ({
           ...c,
-          frames: [...c.frames.slice(0, index), item.frame, ...c.frames.slice(index)],
+          frames: [...c.frames.slice(0, index), restoredFrame, ...c.frames.slice(index)],
         })),
         label: 'Restore frame',
       };
@@ -886,13 +948,25 @@ export const trashRestore: CommandDefinition<{ entryId: string }> = {
         frames: c.frames.map((f) => {
           const cel = item.celsByFrameId[f.id];
           if (!cel) return f;
-          return { ...f, cels: { ...f.cels, [item.layer.id]: cel } };
+          return { ...f, cels: { ...f.cels, [item.layer.id]: fitCelBufferToCanvas(cel, width, height) } };
         }),
       }));
       return { project: withCels, label: 'Restore layer' };
     }
     const index = Math.min(Math.max(0, item.clipIndex), without.clips.length);
-    const clips = [...without.clips.slice(0, index), item.clip, ...without.clips.slice(index)];
+    const restoredClip: Clip = {
+      ...item.clip,
+      frames: item.clip.frames.map((frame) => ({
+        ...frame,
+        cels: Object.fromEntries(
+          Object.entries(frame.cels).map(([layerId, cel]) => [
+            layerId,
+            fitCelBufferToCanvas(cel, width, height),
+          ]),
+        ),
+      })),
+    };
+    const clips = [...without.clips.slice(0, index), restoredClip, ...without.clips.slice(index)];
     return { project: { ...without, clips }, label: 'Restore clip' };
   },
 };
@@ -973,27 +1047,50 @@ export const canvasResize: CommandDefinition<{
       seen.set(buf, out);
       return out;
     };
+    const remapCel = (cel: Cel): Cel => {
+      const shiftedVecs = shiftVectorShapes(cel.vectors, offsetX, offsetY);
+      return {
+        ...cel,
+        buffer: remap(cel.buffer),
+        ...(shiftedVecs ? { vectors: shiftedVecs } : {}),
+      };
+    };
+    const remapFrame = (frame: Frame): Frame => ({
+      ...frame,
+      cels: Object.fromEntries(
+        Object.entries(frame.cels).map(([layerId, cel]) => [layerId, remapCel(cel)]),
+      ),
+    });
     const clips = from.clips.map((clip) => ({
       ...clip,
-      frames: clip.frames.map((frame) => ({
-        ...frame,
-        cels: Object.fromEntries(
-          Object.entries(frame.cels).map(([layerId, cel]) => {
-            const shiftedVecs = shiftVectorShapes(cel.vectors, offsetX, offsetY);
-            return [
-              layerId,
-              {
-                ...cel,
-                buffer: remap(cel.buffer),
-                ...(shiftedVecs ? { vectors: shiftedVecs } : {}),
-              },
-            ];
-          }),
-        ),
-      })),
+      frames: clip.frames.map(remapFrame),
     }));
+    const trash = from.trash.map((entry) => {
+      const item = entry.item;
+      if (item.kind === 'frame') {
+        return { ...entry, item: { ...item, frame: remapFrame(item.frame) } };
+      }
+      if (item.kind === 'layer') {
+        return {
+          ...entry,
+          item: {
+            ...item,
+            celsByFrameId: Object.fromEntries(
+              Object.entries(item.celsByFrameId).map(([fid, cel]) => [fid, remapCel(cel)]),
+            ),
+          },
+        };
+      }
+      return {
+        ...entry,
+        item: {
+          ...item,
+          clip: { ...item.clip, frames: item.clip.frames.map(remapFrame) },
+        },
+      };
+    });
     return {
-      project: { ...from, width, height, clips },
+      project: { ...from, width, height, clips, trash },
       label: `Resize canvas to ${width}×${height} (${anchor})`,
     };
   },

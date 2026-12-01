@@ -149,6 +149,11 @@ export function createMainWindow(
     win.show();
     logger.info('window.shown');
   });
+  win.on('close', () => {
+    // On Windows/Linux, closing via the titlebar X destroys the window before
+    // app `before-quit` fires — persist bounds here while the window is live.
+    if (settings) persistWindowLayout(settings, logger);
+  });
   win.on('closed', () => {
     mainWindow = null;
   });

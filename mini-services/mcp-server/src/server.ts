@@ -30,6 +30,10 @@ export interface HostDeps {
   isEnabled: () => boolean;
   endpointUrl: string;
   startedAt: string;
+  /** Maximum concurrent MCP sessions before oldest idle sessions are evicted (default 64). */
+  maxSessions?: number;
+  /** Idle session TTL in ms before automatic cleanup (default 30 min). */
+  sessionIdleTtlMs?: number;
 }
 
 /** The editor already encodes previews as PNGs. Expose those same bytes to vision clients. */
@@ -91,9 +95,15 @@ type RegisteredToolHandle = ReturnType<McpServer['registerTool']>;
 interface SessionEntry {
   transport: WebStandardStreamableHTTPServerTransport;
   server: McpServer;
-  identity: RequestIdentity | null;
+  identity: RequestIdentity;
   tools: Map<string, RegisteredToolHandle>;
+  lastActivityAt: number;
+  closed: boolean;
 }
+
+const DEFAULT_MAX_SESSIONS = 64;
+const DEFAULT_SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
+const SESSION_SWEEP_INTERVAL_MS = 60 * 1000;
 
 export const ERROR_CODES = {
   UNAUTHORIZED: 'unauthorized',
@@ -110,8 +120,9 @@ export class McpHost {
   readonly store: McpStore;
   private readonly deps: HostDeps;
   private readonly sessions = new Map<string, SessionEntry>();
-  /** identity resolved from the CURRENTLY-processed HTTP request. */
-  private initializing: RequestIdentity | null = null;
+  private readonly maxSessions: number;
+  private readonly sessionIdleTtlMs: number;
+  private sessionSweepTimer: ReturnType<typeof setInterval> | null = null;
   private unsubEvents: (() => void) | null = null;
   private readonly rate = new RateLimiter();
   private toolProfile: ToolProfile = 'full';
@@ -120,7 +131,12 @@ export class McpHost {
     this.deps = deps;
     this.link = deps.link;
     this.store = deps.store;
+    this.maxSessions = Math.max(1, deps.maxSessions ?? DEFAULT_MAX_SESSIONS);
+    this.sessionIdleTtlMs = Math.max(1_000, deps.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS);
     this.unsubEvents = this.link.onEvent((evt) => this.broadcastEvent(evt));
+    const sweepInterval = Math.min(SESSION_SWEEP_INTERVAL_MS, Math.max(1_000, Math.floor(this.sessionIdleTtlMs / 2)));
+    this.sessionSweepTimer = setInterval(() => this.pruneSessions(), sweepInterval);
+    this.sessionSweepTimer.unref?.();
   }
 
   get sessionCount(): number {
@@ -194,6 +210,7 @@ export class McpHost {
   async handleHttp(request: Request, identity: RequestIdentity): Promise<Response> {
     const sessionId = request.headers.get('mcp-session-id');
     if (sessionId) {
+      this.pruneSessions();
       const entry = this.sessions.get(sessionId);
       if (!entry) {
         return this.jsonError(404, 'session_not_found', 'Unknown MCP session — re-initialize.');
@@ -204,26 +221,49 @@ export class McpHost {
         this.auditSecurity('session_identity_mismatch', identity);
         return this.jsonError(401, ERROR_CODES.UNAUTHORIZED, 'Session/token mismatch — re-initialize with the current token.');
       }
+      entry.lastActivityAt = Date.now();
       return entry.transport.handleRequest(request);
     }
 
     // No session id → initialize (or a malformed call the SDK will reject).
-    this.initializing = identity;
+    // Bind `identity` strictly in this per-request closure so concurrent
+    // initialize calls can never overwrite each other's identity or tier.
     let createdSid: string | null = null;
+    const { server, tools } = this.buildServer(identity);
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: (sid) => {
+        createdSid = sid;
+        this.pruneSessions(Date.now(), true);
+        const entry: SessionEntry = {
+          transport,
+          server,
+          identity,
+          tools,
+          lastActivityAt: Date.now(),
+          closed: false,
+        };
+        this.sessions.set(sid, entry);
+      },
+      onsessionclosed: (sid) => {
+        const existing = this.sessions.get(sid);
+        if (existing && existing.transport === transport) {
+          this.removeAndCloseSession(sid, existing);
+        }
+      },
+    });
     try {
-      // Stateful pattern: one transport + one McpServer PER SESSION so
-      // projectChanged notifications reach exactly the connected clients.
-      const { server, tools } = this.buildServer();
-      const transport = new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: () => randomUUID(),
-        onsessioninitialized: (sid) => {
-          if (this.initializing) {
-            createdSid = sid;
-            this.sessions.set(sid, { transport, server, identity: this.initializing, tools });
-          }
-        },
-      });
       await server.connect(transport);
+      const prevOnClose = transport.onclose;
+      transport.onclose = () => {
+        prevOnClose?.();
+        if (createdSid) {
+          const existing = this.sessions.get(createdSid);
+          if (existing && existing.transport === transport) {
+            this.removeAndCloseSession(createdSid, existing);
+          }
+        }
+      };
       const res = await transport.handleRequest(request);
       if (!createdSid) {
         // not an initialize (or it failed) → nothing registered, clean up
@@ -231,36 +271,87 @@ export class McpHost {
         await server.close().catch(() => {});
       }
       return res;
-    } finally {
-      // clear the per-request identity binding
-      queueMicrotask(() => (this.initializing = null));
+    } catch (err) {
+      if (createdSid) {
+        const existing = this.sessions.get(createdSid);
+        if (existing && existing.transport === transport) {
+          this.removeAndCloseSession(createdSid, existing);
+        }
+      } else {
+        await transport.close().catch(() => {});
+        await server.close().catch(() => {});
+      }
+      throw err;
     }
   }
 
-  /** DELETE /mcp → client-driven session teardown. */
-  async handleDelete(request: Request): Promise<Response> {
+  private removeAndCloseSession(sid: string, entry: SessionEntry): void {
+    this.sessions.delete(sid);
+    if (entry.closed) return;
+    entry.closed = true;
+    void entry.transport.close().catch(() => {});
+    void entry.server.close().catch(() => {});
+  }
+
+  private pruneSessions(now = Date.now(), makeRoom = false): void {
+    for (const [sid, entry] of this.sessions) {
+      if (now - entry.lastActivityAt > this.sessionIdleTtlMs) {
+        this.removeAndCloseSession(sid, entry);
+      }
+    }
+    const limit = makeRoom ? this.maxSessions - 1 : this.maxSessions;
+    while (this.sessions.size > Math.max(0, limit)) {
+      let oldestSid: string | null = null;
+      let oldestEntry: SessionEntry | null = null;
+      for (const [sid, entry] of this.sessions) {
+        if (!oldestEntry || entry.lastActivityAt < oldestEntry.lastActivityAt) {
+          oldestSid = sid;
+          oldestEntry = entry;
+        }
+      }
+      if (!oldestSid || !oldestEntry) break;
+      this.removeAndCloseSession(oldestSid, oldestEntry);
+    }
+  }
+
+  /** DELETE /mcp → authenticated client-driven session teardown. */
+  async handleDelete(request: Request, identity?: RequestIdentity): Promise<Response> {
     const sessionId = request.headers.get('mcp-session-id');
     if (!sessionId) return this.jsonError(400, 'bad_request', 'mcp-session-id header required');
     const entry = this.sessions.get(sessionId);
     if (!entry) return this.jsonError(404, 'session_not_found', 'Unknown MCP session');
+    if (identity && !identitiesMatch(entry.identity, identity)) {
+      this.auditSecurity('session_identity_mismatch', identity);
+      return this.jsonError(401, ERROR_CODES.UNAUTHORIZED, 'Session/token mismatch — cannot terminate another client session.');
+    }
     this.sessions.delete(sessionId);
-    await entry.transport.close().catch(() => {});
-    await entry.server.close().catch(() => {});
+    if (!entry.closed) {
+      entry.closed = true;
+      await entry.transport.close().catch(() => {});
+      await entry.server.close().catch(() => {});
+    }
     return new Response(null, { status: 204 });
   }
 
   async shutdown(): Promise<void> {
+    if (this.sessionSweepTimer) {
+      clearInterval(this.sessionSweepTimer);
+      this.sessionSweepTimer = null;
+    }
     this.unsubEvents?.();
     for (const [, entry] of this.sessions) {
+      if (entry.closed) continue;
+      entry.closed = true;
       await entry.transport.close().catch(() => {});
       await entry.server.close().catch(() => {});
     }
     this.sessions.clear();
+    this.store.flush();
   }
 
   // ----------------------------------------------------------------- server
 
-  private buildServer(): { server: McpServer; tools: Map<string, RegisteredToolHandle> } {
+  private buildServer(sessionIdentity: RequestIdentity): { server: McpServer; tools: Map<string, RegisteredToolHandle> } {
     const server = new McpServer(
       { name: 'pixelforge-ai', version: '1.0.0' },
       {
@@ -289,7 +380,8 @@ export class McpHost {
           const started = Date.now();
           const sid = ctx.sessionId;
           const entry = sid ? this.sessions.get(sid) : undefined;
-          const identity = entry?.identity ?? this.initializing;
+          if (entry) entry.lastActivityAt = started;
+          const identity = entry?.identity ?? sessionIdentity;
           const envelope = await this.runTool(def, args, identity);
           this.auditTool(def, args, identity, envelope, Date.now() - started);
           if (!envelope.ok) {
@@ -321,7 +413,9 @@ export class McpHost {
       { title: 'PixelForge capability catalog', description: 'Every MCP tool PixelForge exposes, filtered to the reader tier and active profile', mimeType: 'application/json' },
       async (uri, ctx) => {
         const entry = ctx.sessionId ? this.sessions.get(ctx.sessionId) : undefined;
-        const tier: Tier = entry?.identity && entry.identity.kind === 'client' ? entry.identity.tier : 'L0';
+        if (entry) entry.lastActivityAt = Date.now();
+        const activeIdentity = entry?.identity ?? sessionIdentity;
+        const tier: Tier = activeIdentity.kind === 'client' ? activeIdentity.tier : 'L0';
         const activeCatalog = getActiveToolCatalog(this.toolProfile);
         const granted = activeCatalog.filter((d) => tierGrants(tier, d.tier) && d.name !== 'pair_client');
         return {
@@ -350,7 +444,9 @@ export class McpHost {
       { title: 'Active project summary', description: 'Live summary of the open PixelForge project (get_project_state relay)', mimeType: 'application/json' },
       async (uri, ctx) => {
         const entry = ctx.sessionId ? this.sessions.get(ctx.sessionId) : undefined;
-        const identity = entry?.identity && entry.identity.kind === 'client' ? entry.identity : null;
+        if (entry) entry.lastActivityAt = Date.now();
+        const activeIdentity = entry?.identity ?? sessionIdentity;
+        const identity = activeIdentity.kind === 'client' ? activeIdentity : null;
         const envelope = await this.link.requestTool({
           tool: 'get_project_state',
           args: {},

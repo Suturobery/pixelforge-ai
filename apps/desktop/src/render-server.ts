@@ -29,6 +29,7 @@ export interface RenderServerOptions {
 export class RenderServer {
   private child: ChildProcess | null = null;
   private childExited = false;
+  private wakeStartupWait: (() => void) | null = null;
   private readonly port: number;
   private readonly healthTimeoutMs: number;
 
@@ -49,7 +50,7 @@ export class RenderServer {
       const res = await fetch(`${this.url()}/`, { signal: AbortSignal.timeout(1500) });
       // 2xx only: a 4xx/redirect from an unrelated loopback service is not
       // the Next renderer we spawned
-      return res.status >= 200 && res.status < 300;
+      return !this.childExited && res.status >= 200 && res.status < 300;
     } catch {
       return false;
     }
@@ -102,7 +103,8 @@ export class RenderServer {
       }
     }
     this.childExited = false;
-    this.child = spawn(process.execPath, [serverJs], {
+    let spawnError: Error | null = null;
+    const child = spawn(this.options.execPath || process.execPath, [serverJs], {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: '1',
@@ -115,19 +117,57 @@ export class RenderServer {
       stdio: 'ignore',
       windowsHide: true,
     });
-    this.child.on('exit', (code) => {
-      this.options.logger.warn('render-server.exit', { code });
+    this.child = child;
+    child.on('error', (err) => {
+      spawnError = err;
+      this.options.logger.error('render-server.spawn-error', { err: String(err) });
+      if (this.child === child) {
+        this.childExited = true;
+        this.wakeStartupWait?.();
+      }
+    });
+    child.on('exit', (code, signal) => {
+      this.options.logger.warn('render-server.exit', { code, signal });
       // a crash mid-wait must fail fast instead of burning the health timeout
-      this.childExited = true;
+      if (this.child === child) {
+        this.childExited = true;
+        this.wakeStartupWait?.();
+      }
     });
 
     const deadline = Date.now() + this.healthTimeoutMs;
     while (Date.now() < deadline) {
+      if (this.childExited) {
+        this.options.logger.error('render-server.exited-during-startup', {
+          url: this.url(),
+          error: spawnError ? String(spawnError) : undefined,
+        });
+        this.stop();
+        return false;
+      }
       if (await this.healthy()) {
-        this.options.logger.info('render-server.ready', { url: this.url(), pid: this.child.pid });
+        this.options.logger.info('render-server.ready', { url: this.url(), pid: child.pid });
         return true;
       }
-      await new Promise((r) => setTimeout(r, 400));
+      if (this.childExited) {
+        this.options.logger.error('render-server.exited-during-startup', {
+          url: this.url(),
+          error: spawnError ? String(spawnError) : undefined,
+        });
+        this.stop();
+        return false;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          this.wakeStartupWait = null;
+          resolve();
+        }, 400);
+        this.wakeStartupWait = () => {
+          clearTimeout(timer);
+          this.wakeStartupWait = null;
+          resolve();
+        };
+      });
     }
     this.options.logger.error('render-server.health-timeout', { url: this.url() });
     this.stop();
@@ -136,7 +176,13 @@ export class RenderServer {
 
   stop(): void {
     this.childExited = true;
-    this.child?.kill();
+    this.wakeStartupWait?.();
+    const owned = this.child;
     this.child = null;
+    try {
+      owned?.kill();
+    } catch {
+      /* already exited */
+    }
   }
 }

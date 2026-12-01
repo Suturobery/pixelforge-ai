@@ -14,7 +14,7 @@
 
 'use client'
 
-import { PlaybackClock, buildPlaybackCycle } from '@pixelforge/core'
+import { PlaybackClock, buildPlaybackCycle, type Clip } from '@pixelforge/core'
 import { useEditor, getActiveClip } from '@/lib/pixelforge/store'
 
 type PositionListener = (posMs: number, totalMs: number) => void
@@ -27,6 +27,9 @@ class EditorPlaybackController {
   private listeners = new Set<PositionListener>()
   /** Signature of the schedule the clock was last built from. */
   private sig = ''
+  /** Cached clip reference to skip per-update schedule string building on hover/paint. */
+  private lastClipRef: Clip | null = null
+  private lastClipId = ''
 
   constructor() {
     if (typeof window !== 'undefined') this.attach()
@@ -42,27 +45,39 @@ class EditorPlaybackController {
   private attach(): void {
     this.unsubscribe = useEditor.subscribe((s) => {
       const clip = getActiveClip(s)
-      const nextSig = [
-        s.activeClipId,
-        clip.fps,
-        clip.loop ? 1 : 0,
-        clip.loopMode,
-        clip.frames.length,
-        clip.frames.map((f) => f.durationMs).join(','),
-      ].join('|')
-      if (nextSig !== this.sig) {
-        this.sig = nextSig
-        if (this.clock) this.clock.setCycle(buildPlaybackCycle(clip))
-        else this.clock = new PlaybackClock(buildPlaybackCycle(clip))
-        this.emitPosition() // scrub marker follows clip edits/switches
+      if (clip !== this.lastClipRef || s.activeClipId !== this.lastClipId) {
+        this.lastClipRef = clip
+        this.lastClipId = s.activeClipId
+        const nextSig = [
+          s.activeClipId,
+          clip.fps,
+          clip.loop ? 1 : 0,
+          clip.loopMode,
+          clip.frames.length,
+          clip.frames.map((f) => f.durationMs).join(','),
+        ].join('|')
+        if (nextSig !== this.sig) {
+          this.sig = nextSig
+          if (this.clock) this.clock.setCycle(buildPlaybackCycle(clip))
+          else this.clock = new PlaybackClock(buildPlaybackCycle(clip))
+          this.emitPosition() // scrub marker follows clip edits/switches
+        }
       }
       // The store's `playing` flag is the single source of truth: ANY path
-      // that flips it true (transport, keyboard, tests) starts the rAF
-      // driver; flipping false lets the loop self-terminate on its next tick.
-      if (s.playing && this.raf === 0) {
+      // that flips it false cancels rAF immediately so a same-frame resume
+      // always re-anchors cleanly instead of reusing a stale rAF timestamp.
+      if (!s.playing) {
+        if (this.raf !== 0) this.stopRaf()
+        return
+      }
+      if (this.raf === 0) {
         // Re-anchor the clock to the current playhead first — the position
         // may be stale after manual setPlayhead / a finished play-once pass.
-        this.clock?.scrubToFrame(s.activeFrameIndex)
+        if (!this.clock) {
+          this.clock = new PlaybackClock(buildPlaybackCycle(clip))
+        }
+        const clampedFrame = Math.min(s.activeFrameIndex, Math.max(0, clip.frames.length - 1))
+        this.clock.scrubToFrame(clampedFrame)
         this.startRaf()
       }
     })
@@ -82,13 +97,16 @@ class EditorPlaybackController {
     // Start the clock at the current playhead's position in the schedule.
     if (!this.clock) {
       this.sig = '' // force rebuild on next subscription fire
+      this.lastClipRef = null
       this.clock = new PlaybackClock(buildPlaybackCycle(clip))
     }
     this.clock.scrubToFrame(Math.min(st.activeFrameIndex, clip.frames.length - 1))
     st.setSelection(null) // ghosts/ants off during playback
     st.setPlaying(true)
-    this.last = performance.now()
-    this.startRaf()
+    if (this.raf === 0) {
+      this.last = performance.now()
+      this.startRaf()
+    }
   }
 
   pause(): void {

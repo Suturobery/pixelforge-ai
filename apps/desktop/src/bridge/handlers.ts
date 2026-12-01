@@ -106,11 +106,17 @@ function registerRootForFile(filePath: string): string | null {
   return dir;
 }
 
+export function isWithinRoot(candidate: string, root: string): boolean {
+  const rel = path.relative(root, candidate);
+  if (rel === '') return true;
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
 function isAllowed(filePath: unknown): string | null {
   if (typeof filePath !== 'string' || filePath.length === 0 || filePath.length > MAX_PATH_LEN) return null;
   const resolved = path.resolve(filePath);
   for (const root of allowedRoots) {
-    if (resolved === root || resolved.startsWith(root + path.sep)) return resolved;
+    if (isWithinRoot(resolved, root)) return resolved;
   }
   return null;
 }
@@ -154,7 +160,7 @@ async function assertAllowed(filePath: unknown): Promise<string> {
     } catch {
       continue;
     }
-    if (realResolved === realRoot || realResolved.startsWith(realRoot + path.sep)) return realResolved;
+    if (isWithinRoot(realResolved, realRoot)) return realResolved;
   }
   throw new Error(`path is outside the session-allowed directories: ${String(filePath).slice(0, 128)}`);
 }

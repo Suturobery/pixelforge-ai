@@ -33,7 +33,7 @@ import {
   type PixelRect,
 } from '../pixels/region';
 import { extractTileDiff } from '../pixels/tile';
-import { fail, failNotFound } from './errors';
+import { CommandError, fail, failNotFound } from './errors';
 import { assertObject, getOptionalBool, getRgba, getString, getOptionalInt, getInt } from './validate';
 
 export interface PixelPoint {
@@ -206,9 +206,9 @@ export const applyPixelOpsCommand: CommandDefinition<ApplyPixelOpsPayload> = {
 
   validate(payload, ctx) {
     const p = assertObject(payload, 'pixels.applyOp payload');
-    getString(p, 'clipId', 'pixels.applyOp');
-    getString(p, 'frameId', 'pixels.applyOp');
-    getString(p, 'layerId', 'pixels.applyOp');
+    const clipId = getString(p, 'clipId', 'pixels.applyOp');
+    const frameId = getString(p, 'frameId', 'pixels.applyOp');
+    const layerId = getString(p, 'layerId', 'pixels.applyOp');
     let hasColor = false;
     let color: RGBA | undefined;
     if (p.color !== undefined) {
@@ -222,6 +222,10 @@ export const applyPixelOpsCommand: CommandDefinition<ApplyPixelOpsPayload> = {
     for (let i = 0; i < p.ops.length; i++) {
       validateOp(p.ops[i] as PixelOp, hasColor, ctx, i);
     }
+    const loc = locateCel(ctx.project, clipId, frameId, layerId);
+    if (loc?.layer.locked) {
+      throw new CommandError('LAYER_LOCKED', `pixels.applyOp: layer "${loc.layer.name}" is locked`);
+    }
     void color;
   },
 
@@ -229,6 +233,9 @@ export const applyPixelOpsCommand: CommandDefinition<ApplyPixelOpsPayload> = {
     const { clipId, frameId, layerId } = payload;
     const loc = locateCel(ctx.project, clipId, frameId, layerId);
     if (!loc) failNotFound(`pixels.applyOp: cel target ${clipId}/${frameId}/${layerId} not found`);
+    if (loc.layer.locked) {
+      throw new CommandError('LAYER_LOCKED', `pixels.applyOp: layer "${loc.layer.name}" is locked`);
+    }
     const { width, height } = ctx.project;
 
     // Missing cel = transparent (C2): painting creates the cel.

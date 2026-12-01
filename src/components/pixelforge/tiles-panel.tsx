@@ -11,13 +11,14 @@
 
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import {
   TILE_SIZES,
   composeFrameRgba,
   composeLevelMockup,
   encodePng,
   extractTilesetGrid,
+  patchLevelMockupCell,
   transformTileBuffer,
   type LevelMockupCell,
   type SlicedTile,
@@ -117,13 +118,17 @@ function TileThumb({
 }
 
 /**
- * High-performance single-canvas Tileset Sheet Picker.
- * Renders up to 1,024+ tiles (e.g. 256×256 @ 8px tiles) in ONE canvas pass and
- * dynamically adapts column count & cell size via ResizeObserver so the grid
- * fills 100% of the available panel width when the right dock is expanded.
+ * Zero-lag viewport-virtualized Tileset Sheet Picker.
+ * - Uploads the tileset frame ONCE to a tiny offscreen GPU canvas (<=256×256)
+ *   so scrolling does pure GPU-to-GPU drawImage blits with ZERO putImageData!
+ * - Draws ONLY the visible rows synchronously on scroll (zero 1-frame rAF rubber-band lag).
+ * - Updates the hover highlight box imperatively via DOM ref (zero React re-renders on mousemove/scroll).
  */
-function TilesetSheetCanvas({
+const TilesetSheetCanvas = memo(function TilesetSheetCanvas({
   tiles,
+  sourceRgba,
+  sourceW,
+  sourceH,
   tileSize,
   minCellPx,
   selectedTileIndex,
@@ -131,6 +136,9 @@ function TilesetSheetCanvas({
   maxHeightClass,
 }: {
   tiles: readonly SlicedTile[]
+  sourceRgba: Uint8ClampedArray | null
+  sourceW: number
+  sourceH: number
   tileSize: number
   minCellPx: number
   selectedTileIndex: number | null
@@ -139,9 +147,13 @@ function TilesetSheetCanvas({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const tileScratchRef = useRef<{ canvas: HTMLCanvasElement; imgData: ImageData; size: number } | null>(null)
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
-  const [containerW, setContainerW] = useState(250)
+  const hoverBoxRef = useRef<HTMLDivElement>(null)
+  const hitAreaRef = useRef<HTMLDivElement>(null)
+  const sourceSheetRef = useRef<{ canvas: HTMLCanvasElement; imgData: ImageData; w: number; h: number } | null>(null)
+  const checkerPatRef = useRef<{ chk: number; pattern: CanvasPattern | null } | null>(null)
+  const scrollTopRef = useRef(0)
+  const hoverIdxRef = useRef<number | null>(null)
+  const [viewport, setViewport] = useState<{ w: number; h: number }>({ w: 250, h: 220 })
 
   useEffect(() => {
     const el = wrapRef.current
@@ -149,7 +161,10 @@ function TilesetSheetCanvas({
     const measure = () => {
       // Subtract padding (p-1 = 8px) so the canvas never triggers horizontal scroll
       const w = Math.max(120, el.clientWidth - 8)
-      setContainerW((prev) => (Math.abs(prev - w) > 1 ? w : prev))
+      const h = Math.max(120, el.clientHeight || 220)
+      setViewport((prev) =>
+        Math.abs(prev.w - w) > 1 || Math.abs(prev.h - h) > 1 ? { w, h } : prev,
+      )
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -157,17 +172,37 @@ function TilesetSheetCanvas({
     return () => ro.disconnect()
   }, [])
 
+  // Upload the full tileset frame ONCE per sprite edit (not per tile, not per scroll!)
+  useEffect(() => {
+    if (!sourceRgba || sourceW <= 0 || sourceH <= 0 || sourceRgba.length < sourceW * sourceH * 4) return
+    let sheet = sourceSheetRef.current
+    if (!sheet || sheet.w !== sourceW || sheet.h !== sourceH) {
+      const sc = document.createElement('canvas')
+      sc.width = sourceW
+      sc.height = sourceH
+      const sctx = sc.getContext('2d')
+      if (!sctx) return
+      sheet = { canvas: sc, imgData: sctx.createImageData(sourceW, sourceH), w: sourceW, h: sourceH }
+      sourceSheetRef.current = sheet
+    }
+    const sctx = sheet.canvas.getContext('2d')
+    if (!sctx) return
+    sheet.imgData.data.set(sourceRgba)
+    sctx.putImageData(sheet.imgData, 0, 0)
+  }, [sourceRgba, sourceW, sourceH])
+
   const gap = 4
   const pad = 4
-  const availW = Math.max(112, containerW - pad * 2)
+  const availW = Math.max(112, viewport.w - pad * 2)
   const columns = Math.max(3, Math.floor((availW + gap) / (minCellPx + gap)))
   const cellPx = Math.max(28, Math.floor((availW - (columns - 1) * gap) / columns))
   const stride = cellPx + gap
   const rows = Math.max(1, Math.ceil(tiles.length / columns))
   const cssW = pad * 2 + columns * cellPx + Math.max(0, columns - 1) * gap
-  const cssH = pad * 2 + rows * cellPx + Math.max(0, rows - 1) * gap
+  const totalH = pad * 2 + rows * cellPx + Math.max(0, rows - 1) * gap
+  const canvasCssH = Math.min(totalH, Math.max(120, viewport.h))
 
-  useEffect(() => {
+  const drawVisibleRows = useCallback(() => {
     const cv = canvasRef.current
     if (!cv) return
     const ctx = cv.getContext('2d')
@@ -175,116 +210,167 @@ function TilesetSheetCanvas({
 
     const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
     const bw = Math.max(1, Math.round(cssW * dpr))
-    const bh = Math.max(1, Math.round(cssH * dpr))
+    const bh = Math.max(1, Math.round(canvasCssH * dpr))
     if (cv.width !== bw || cv.height !== bh) {
       cv.width = bw
       cv.height = bh
+      checkerPatRef.current = null
     }
-
-    let scratch = tileScratchRef.current
-    if (!scratch || scratch.size !== tileSize) {
-      const sc = scratch?.canvas ?? document.createElement('canvas')
-      sc.width = tileSize
-      sc.height = tileSize
-      const sctx = sc.getContext('2d')
-      if (!sctx) return
-      scratch = { canvas: sc, imgData: sctx.createImageData(tileSize, tileSize), size: tileSize }
-      tileScratchRef.current = scratch
-    }
-    const sctx = scratch.canvas.getContext('2d')
-    if (!sctx) return
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, cssW, cssH)
-    ctx.imageSmoothingEnabled = false
 
     const chk = Math.max(4, Math.floor(cellPx / 6))
-    for (let i = 0; i < tiles.length; i++) {
+    if (!checkerPatRef.current || checkerPatRef.current.chk !== chk) {
+      const patCv = document.createElement('canvas')
+      patCv.width = chk * 2
+      patCv.height = chk * 2
+      const pctx = patCv.getContext('2d')
+      if (pctx) {
+        pctx.fillStyle = '#18181b'
+        pctx.fillRect(0, 0, chk * 2, chk * 2)
+        pctx.fillStyle = '#222227'
+        pctx.fillRect(0, 0, chk, chk)
+        pctx.fillRect(chk, chk, chk, chk)
+        checkerPatRef.current = { chk, pattern: ctx.createPattern(patCv, 'repeat') }
+      }
+    }
+
+    const scrollTop = Math.max(0, Math.min(Math.max(0, totalH - canvasCssH), scrollTopRef.current))
+    const startRow = Math.max(0, Math.floor((scrollTop - pad) / stride))
+    const endRow = Math.min(rows - 1, Math.ceil((scrollTop + canvasCssH - pad) / stride))
+    const startIdx = startRow * columns
+    const endIdx = Math.min(tiles.length - 1, (endRow + 1) * columns - 1)
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, cssW, canvasCssH)
+    ctx.imageSmoothingEnabled = false
+    ctx.font = '600 8px monospace'
+
+    const checkerFill = checkerPatRef.current?.pattern ?? '#1c1c20'
+    const sheetCanvas = sourceSheetRef.current?.canvas ?? null
+
+    for (let i = startIdx; i <= endIdx; i++) {
       const tile = tiles[i]!
       const col = i % columns
       const row = Math.floor(i / columns)
       const x = pad + col * stride
-      const y = pad + row * stride
+      const y = pad + row * stride - scrollTop
 
-      // Subtle checkerboard cell backdrop
-      ctx.fillStyle = '#18181b'
+      // Single-call checkerboard backdrop via cached pattern
+      ctx.fillStyle = checkerFill
       ctx.fillRect(x, y, cellPx, cellPx)
-      ctx.fillStyle = '#222227'
-      for (let cy = 0; cy < cellPx; cy += chk) {
-        for (let cx = 0; cx < cellPx; cx += chk) {
-          if ((((cx / chk) | 0) + ((cy / chk) | 0)) % 2 === 0) {
-            ctx.fillRect(x + cx, y + cy, Math.min(chk, cellPx - cx), Math.min(chk, cellPx - cy))
-          }
-        }
-      }
 
-      if (!tile.empty) {
-        scratch.imgData.data.set(tile.buffer)
-        sctx.putImageData(scratch.imgData, 0, 0)
-        ctx.drawImage(scratch.canvas, 0, 0, tileSize, tileSize, x + 2, y + 2, cellPx - 4, cellPx - 4)
+      if (!tile.empty && sheetCanvas) {
+        // Pure GPU-to-GPU blit from pre-uploaded source tileset (zero putImageData on scroll!)
+        ctx.drawImage(
+          sheetCanvas,
+          tile.col * tileSize,
+          tile.row * tileSize,
+          tileSize,
+          tileSize,
+          x + 2,
+          y + 2,
+          cellPx - 4,
+          cellPx - 4,
+        )
       }
 
       const isSelected = selectedTileIndex === tile.index
-      const isHovered = hoverIdx === i
       ctx.lineWidth = isSelected ? 1.5 : 1
-      ctx.strokeStyle = isSelected
-        ? '#2dd4bf'
-        : isHovered
-          ? '#71717a'
-          : 'rgba(63, 63, 70, 0.85)'
+      ctx.strokeStyle = isSelected ? '#2dd4bf' : 'rgba(63, 63, 70, 0.85)'
       ctx.strokeRect(x + 0.5, y + 0.5, cellPx - 1, cellPx - 1)
 
-      // Compact index badge
+      // Compact index badge (fast digit width estimate avoids per-tile measureText)
       const label = String(tile.index)
-      ctx.font = '600 8px monospace'
-      const tw = Math.ceil(ctx.measureText(label).width) + 4
+      const tw = label.length * 5 + 5
       ctx.fillStyle = isSelected ? 'rgba(13, 148, 136, 0.85)' : 'rgba(0, 0, 0, 0.72)'
       ctx.fillRect(x + cellPx - tw - 1, y + cellPx - 11, tw, 10)
       ctx.fillStyle = isSelected ? '#f0fdfa' : '#a1a1aa'
       ctx.fillText(label, x + cellPx - tw + 1, y + cellPx - 3)
     }
-  }, [tiles, tileSize, columns, cellPx, selectedTileIndex, hoverIdx, cssW, cssH, stride])
+  }, [tiles, sourceRgba, tileSize, columns, rows, cellPx, selectedTileIndex, cssW, canvasCssH, totalH, stride])
 
-  const slotAt = (e: React.MouseEvent<HTMLCanvasElement>): number | null => {
-    const cv = canvasRef.current
-    if (!cv) return null
-    const rect = cv.getBoundingClientRect()
+  useEffect(() => {
+    drawVisibleRows()
+  }, [drawVisibleRows])
+
+  // Synchronous draw on scroll eliminates the 1-frame rAF rubber-band lag with position:sticky
+  const handleScroll = useCallback(() => {
+    const el = wrapRef.current
+    if (!el) return
+    scrollTopRef.current = el.scrollTop
+    drawVisibleRows()
+  }, [drawVisibleRows])
+
+  const slotAt = (e: React.MouseEvent<HTMLDivElement>): number | null => {
+    const el = e.currentTarget
+    const rect = el.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return null
-    const lx = ((e.clientX - rect.left) / rect.width) * cssW - pad
-    const ly = ((e.clientY - rect.top) / rect.height) * cssH - pad
+    const lx = e.clientX - rect.left - pad
+    const ly = e.clientY - rect.top - pad
     if (lx < 0 || ly < 0) return null
     const col = Math.floor(lx / stride)
     const row = Math.floor(ly / stride)
-    if (col < 0 || col >= columns || row < 0) return null
+    if (col < 0 || col >= columns || row < 0 || row >= rows) return null
     if (lx - col * stride > cellPx || ly - row * stride > cellPx) return null
     const idx = row * columns + col
     return idx >= 0 && idx < tiles.length ? idx : null
   }
 
-  const hoveredTile = hoverIdx !== null ? tiles[hoverIdx] : null
+  const updateHoverOverlay = (idx: number | null) => {
+    if (hoverIdxRef.current === idx) return
+    hoverIdxRef.current = idx
+    const box = hoverBoxRef.current
+    const hit = hitAreaRef.current
+    if (!box) return
+    if (idx === null || !tiles[idx]) {
+      box.style.display = 'none'
+      if (hit) hit.removeAttribute('title')
+      return
+    }
+    const tile = tiles[idx]!
+    const hc = idx % columns
+    const hr = Math.floor(idx / columns)
+    box.style.display = 'block'
+    box.style.transform = `translate3d(${pad + hc * stride}px, ${pad + hr * stride}px, 0)`
+    box.style.width = `${cellPx}px`
+    box.style.height = `${cellPx}px`
+    if (hit) hit.title = `Tile #${tile.index} (col ${tile.col}, row ${tile.row})`
+  }
 
   return (
     <div
       ref={wrapRef}
+      onScroll={handleScroll}
       className={`pixelforge-scroll w-full overflow-y-auto overflow-x-hidden rounded border border-zinc-800/80 bg-zinc-950/70 p-1 ${maxHeightClass}`}
     >
-      <canvas
-        ref={canvasRef}
-        style={{ width: cssW, height: cssH, imageRendering: 'pixelated' }}
-        className="mx-auto block cursor-pointer"
-        title={hoveredTile ? `Tile #${hoveredTile.index} (col ${hoveredTile.col}, row ${hoveredTile.row})` : undefined}
-        onMouseMove={(e) => {
-          const next = slotAt(e)
-          setHoverIdx((prev) => (prev === next ? prev : next))
-        }}
-        onMouseLeave={() => setHoverIdx(null)}
+      <div
+        ref={hitAreaRef}
+        style={{ width: cssW, height: totalH }}
+        className="relative mx-auto cursor-pointer"
+        onMouseMove={(e) => updateHoverOverlay(slotAt(e))}
+        onMouseLeave={() => updateHoverOverlay(null)}
         onClick={(e) => {
           const idx = slotAt(e)
           if (idx !== null && tiles[idx]) onPickTile(tiles[idx]!.index)
         }}
-      />
+      >
+        <canvas
+          ref={canvasRef}
+          style={{ width: cssW, height: canvasCssH, imageRendering: 'pixelated' }}
+          className="pointer-events-none sticky top-0 block"
+        />
+        <div
+          ref={hoverBoxRef}
+          aria-hidden
+          style={{ display: 'none' }}
+          className="pointer-events-none absolute left-0 top-0 border border-zinc-400/90 will-change-transform"
+        />
+      </div>
     </div>
   )
+})
+
+interface InteractiveRoomCanvasHandle {
+  patchCell: (col: number, row: number) => void
 }
 
 function InteractiveRoomCanvas({
@@ -294,6 +380,7 @@ function InteractiveRoomCanvas({
   tileSize,
   tileBrush,
   showGrid,
+  handleRef,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -305,6 +392,7 @@ function InteractiveRoomCanvas({
   tileSize: number
   tileBrush: TileBrush | null
   showGrid: boolean
+  handleRef?: React.RefObject<InteractiveRoomCanvasHandle | null>
   onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>, cell: { col: number; row: number }) => void
   onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>, cell: { col: number; row: number }) => void
   onPointerUp: () => void
@@ -314,13 +402,97 @@ function InteractiveRoomCanvas({
   const baseCanvasRef = useRef<{ canvas: HTMLCanvasElement; imgData: ImageData; w: number; h: number } | null>(null)
   const ghostCanvasRef = useRef<{ canvas: HTMLCanvasElement; data: Uint8ClampedArray | null; size: number } | null>(null)
   const [hoverCell, setHoverCell] = useState<{ col: number; row: number } | null>(null)
+  const hoverCellRef = useRef<{ col: number; row: number } | null>(null)
+  const mockupRef = useRef(mockup)
+  const tileBrushRef = useRef(tileBrush)
+  const tileSizeRef = useRef(tileSize)
 
-  // Step 1: Upload room RGBA into cached offscreen base canvas ONLY when mockup changes
+  useEffect(() => {
+    hoverCellRef.current = hoverCell
+  }, [hoverCell])
+  useEffect(() => {
+    mockupRef.current = mockup
+    tileBrushRef.current = tileBrush
+    tileSizeRef.current = tileSize
+  }, [mockup, tileBrush, tileSize])
+
+  const blitToScreen = useCallback(() => {
+    const cv = canvasRef.current
+    const base = baseCanvasRef.current
+    const curMockup = mockupRef.current
+    if (!cv || !base || curMockup.width <= 0 || curMockup.height <= 0) return
+    const ctx = cv.getContext('2d')
+    if (!ctx) return
+    if (cv.width !== curMockup.width || cv.height !== curMockup.height) {
+      cv.width = curMockup.width
+      cv.height = curMockup.height
+    }
+    ctx.imageSmoothingEnabled = false
+    ctx.clearRect(0, 0, curMockup.width, curMockup.height)
+    ctx.drawImage(base.canvas, 0, 0)
+
+    const hc = hoverCellRef.current
+    const brush = tileBrushRef.current
+    const tSize = tileSizeRef.current
+    if (hc && brush && brush.tileSize === tSize) {
+      let ghost = ghostCanvasRef.current
+      if (!ghost || ghost.size !== tSize) {
+        const gc = document.createElement('canvas')
+        gc.width = tSize
+        gc.height = tSize
+        ghost = { canvas: gc, data: null, size: tSize }
+        ghostCanvasRef.current = ghost
+      }
+      if (ghost.data !== brush.data) {
+        const gctx = ghost.canvas.getContext('2d')
+        if (gctx) {
+          gctx.putImageData(new ImageData(new Uint8ClampedArray(brush.data), tSize, tSize), 0, 0)
+          ghost.data = brush.data
+        }
+      }
+      ctx.save()
+      ctx.globalAlpha = 0.72
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(ghost.canvas, hc.col * tSize, hc.row * tSize)
+      ctx.restore()
+    }
+  }, [])
+
+  // O(1) incremental tile upload during pointer drag: copies & uploads ONLY the 1 changed cell!
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      patchCell(col: number, row: number) {
+        const base = baseCanvasRef.current
+        const curMockup = mockupRef.current
+        const tSize = tileSizeRef.current
+        if (!base || base.w !== curMockup.width || base.h !== curMockup.height) return
+        const ox = col * tSize
+        const oy = row * tSize
+        if (ox < 0 || oy < 0 || ox + tSize > base.w || oy + tSize > base.h) return
+        const bctx = base.canvas.getContext('2d')
+        if (!bctx) return
+        const dst = base.imgData.data
+        const src = curMockup.buffer
+        const rowStride = base.w * 4
+        const cellBytes = tSize * 4
+        for (let dy = 0; dy < tSize; dy++) {
+          const start = (oy + dy) * rowStride + ox * 4
+          dst.set(src.subarray(start, start + cellBytes), start)
+        }
+        bctx.putImageData(base.imgData, 0, 0, ox, oy, tSize, tSize)
+        blitToScreen()
+      },
+    }),
+    [blitToScreen],
+  )
+
+  // Step 1: Upload room RGBA into cached offscreen base canvas ONLY when full mockup changes
   useEffect(() => {
     if (mockup.width <= 0 || mockup.height <= 0 || mockup.buffer.length < mockup.width * mockup.height * 4) return
     let base = baseCanvasRef.current
     if (!base || base.w !== mockup.width || base.h !== mockup.height) {
-      const bc = base?.canvas ?? document.createElement('canvas')
+      const bc = document.createElement('canvas')
       bc.width = mockup.width
       bc.height = mockup.height
       const bctx = bc.getContext('2d')
@@ -334,45 +506,10 @@ function InteractiveRoomCanvas({
     bctx.putImageData(base.imgData, 0, 0)
   }, [mockup])
 
-  // Step 2: Blit cached base + cached hover ghost (zero full-room ImageData copy or DOM canvas allocation on hover)
+  // Step 2: Blit cached base + cached hover ghost
   useEffect(() => {
-    const cv = canvasRef.current
-    const base = baseCanvasRef.current
-    if (!cv || !base) return
-    const ctx = cv.getContext('2d')
-    if (!ctx) return
-    if (cv.width !== mockup.width || cv.height !== mockup.height) {
-      cv.width = mockup.width
-      cv.height = mockup.height
-    }
-    ctx.imageSmoothingEnabled = false
-    ctx.clearRect(0, 0, mockup.width, mockup.height)
-    ctx.drawImage(base.canvas, 0, 0)
-
-    // Crisp translucent hover ghost preview of the active rotated/flipped tile!
-    if (hoverCell && tileBrush && tileBrush.tileSize === tileSize) {
-      let ghost = ghostCanvasRef.current
-      if (!ghost || ghost.size !== tileSize) {
-        const gc = ghost?.canvas ?? document.createElement('canvas')
-        gc.width = tileSize
-        gc.height = tileSize
-        ghost = { canvas: gc, data: null, size: tileSize }
-        ghostCanvasRef.current = ghost
-      }
-      if (ghost.data !== tileBrush.data) {
-        const gctx = ghost.canvas.getContext('2d')
-        if (gctx) {
-          gctx.putImageData(new ImageData(new Uint8ClampedArray(tileBrush.data), tileSize, tileSize), 0, 0)
-          ghost.data = tileBrush.data
-        }
-      }
-      ctx.save()
-      ctx.globalAlpha = 0.72
-      ctx.imageSmoothingEnabled = false
-      ctx.drawImage(ghost.canvas, hoverCell.col * tileSize, hoverCell.row * tileSize)
-      ctx.restore()
-    }
-  }, [mockup, hoverCell, tileBrush, tileSize])
+    blitToScreen()
+  }, [mockup, hoverCell, tileBrush, tileSize, blitToScreen])
 
   const cellAt = (e: React.PointerEvent<HTMLCanvasElement>): { col: number; row: number } | null => {
     const cv = canvasRef.current
@@ -493,6 +630,39 @@ export function TilesPanel() {
   const [showRoomGrid, setShowRoomGrid] = useState(true)
   const paintingRoomRef = useRef<'stamp' | 'erase' | null>(null)
   const strokeSavedRef = useRef(false)
+  const strokeDirtyRef = useRef(false)
+  const roomCanvasHandleRef = useRef<InteractiveRoomCanvasHandle | null>(null)
+  const theaterStageRef = useRef<HTMLDivElement | null>(null)
+  const [theaterStageSize, setTheaterStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
+
+  // Measure Theater stage container so "Fit" scales cleanly to BOTH width and height (zero vertical clipping)
+  useEffect(() => {
+    if (!theaterOpen) return
+    let ro: ResizeObserver | null = null
+    let raf = 0
+    const attach = () => {
+      const el = theaterStageRef.current
+      if (!el) {
+        raf = requestAnimationFrame(attach)
+        return
+      }
+      const measure = () => {
+        const w = Math.max(0, el.clientWidth - 16)
+        const h = Math.max(0, el.clientHeight - 16)
+        setTheaterStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+      }
+      measure()
+      if (typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(measure)
+        ro.observe(el)
+      }
+    }
+    attach()
+    return () => {
+      cancelAnimationFrame(raf)
+      ro?.disconnect()
+    }
+  }, [theaterOpen])
 
   const panelVisible = (rightOpen && rightTab === 'tiles') || theaterOpen
   // Only subscribe to live stroke renderTick when panel is visible OR live tile stamp is active
@@ -660,6 +830,15 @@ export function TilesPanel() {
   // Compose live 2-layer Level Mockup lazily ONLY when visible, reusing `sliced`
   // when the animated mockup frame matches the picker frame (zero duplicate slicing!).
   const mockupFrameIdx = frameCount > 1 ? animFrame % frameCount : 0
+  const mockupSliced = useMemo(() => {
+    if (!panelVisible) return sliced
+    if (mockupFrameIdx === previewFrameIdx && pickerFrameRgba) return sliced
+    const frame = sourceClip.frames[mockupFrameIdx] ?? sourceClip.frames[0]
+    if (!frame) return sliced
+    const frameBuf = composeFrameRgba(project, sourceClip, frame)
+    return extractTilesetGrid(frameBuf, project.width, project.height, tileSize)
+  }, [panelVisible, mockupFrameIdx, previewFrameIdx, pickerFrameRgba, sliced, project, sourceClip, tileSize])
+
   const mockup = useMemo(() => {
     const outW = roomDims.cols * tileSize
     const outH = roomDims.rows * tileSize
@@ -667,27 +846,8 @@ export function TilesPanel() {
       return { width: outW, height: outH, buffer: new Uint8ClampedArray(0) }
     }
     void activeTick
-    if (mockupFrameIdx === previewFrameIdx && pickerFrameRgba) {
-      return composeLevelMockup({
-        tilesetFrames: [pickerFrameRgba],
-        srcW: project.width,
-        srcH: project.height,
-        tileSize,
-        mapCols: roomDims.cols,
-        mapRows: roomDims.rows,
-        cells: room.ground,
-        overlayCells: showOverlay ? room.overlay : undefined,
-        frameIndex: 0,
-        preSliced: sliced,
-      })
-    }
-    const frame = sourceClip.frames[mockupFrameIdx] ?? sourceClip.frames[0]
-    if (!frame) {
-      return { width: outW, height: outH, buffer: new Uint8ClampedArray(outW * outH * 4) }
-    }
-    const frameBuf = composeFrameRgba(project, sourceClip, frame)
     return composeLevelMockup({
-      tilesetFrames: [frameBuf],
+      tilesetFrames: [],
       srcW: project.width,
       srcH: project.height,
       tileSize,
@@ -696,22 +856,25 @@ export function TilesPanel() {
       cells: room.ground,
       overlayCells: showOverlay ? room.overlay : undefined,
       frameIndex: 0,
+      preSliced: mockupSliced,
     })
   }, [
     panelVisible,
     activeTick,
-    mockupFrameIdx,
-    previewFrameIdx,
-    pickerFrameRgba,
-    sliced,
-    project,
-    sourceClip,
+    mockupSliced,
+    project.width,
+    project.height,
     tileSize,
     roomDims.cols,
     roomDims.rows,
     room,
     showOverlay,
   ])
+
+  const mockupLiveRef = useRef(mockup)
+  useEffect(() => {
+    mockupLiveRef.current = mockup
+  }, [mockup])
 
   const applyRoomCell = useCallback(
     (col: number, row: number, action: 'stamp' | 'erase') => {
@@ -739,14 +902,37 @@ export function TilesPanel() {
       if (!strokeSavedRef.current) {
         strokeSavedRef.current = true
         pushRoomUndo(currentRoom)
+        // Clone active layer array once at the start of the drag stroke
+        roomRef.current = { ...currentRoom, [activeRoomLayer]: layerArr.slice() }
       }
-      const nextLayer = layerArr.slice()
-      nextLayer[idx] = nextCell
-      const nextSnapshot: RoomSnapshot = { ...currentRoom, [activeRoomLayer]: nextLayer }
-      roomRef.current = nextSnapshot
-      setRoom(nextSnapshot)
+      roomRef.current[activeRoomLayer][idx] = nextCell
+      strokeDirtyRef.current = true
+
+      // O(1) incremental patch: updates ONLY this single tileSize×tileSize cell
+      // in the cached room buffer + GPU canvas (0 React re-renders during drag!)
+      const liveMockup = mockupLiveRef.current
+      const expectedBytes = roomDims.cols * tileSize * roomDims.rows * tileSize * 4
+      if (
+        liveMockup.buffer.length === expectedBytes &&
+        mockupSliced.tiles.length > 0 &&
+        roomCanvasHandleRef.current
+      ) {
+        patchLevelMockupCell({
+          buffer: liveMockup.buffer,
+          outW: liveMockup.width,
+          outH: liveMockup.height,
+          sliced: mockupSliced,
+          col,
+          row,
+          groundCell: roomRef.current.ground[idx] ?? null,
+          overlayCell: showOverlay ? (roomRef.current.overlay[idx] ?? null) : null,
+        })
+        roomCanvasHandleRef.current.patchCell(col, row)
+      } else {
+        setRoom({ ...roomRef.current })
+      }
     },
-    [roomDims.cols, activeRoomLayer, tileBrush, pushRoomUndo],
+    [roomDims.cols, roomDims.rows, tileSize, activeRoomLayer, tileBrush, pushRoomUndo, mockupSliced, showOverlay],
   )
 
   const handleRoomPointerDown = useCallback(
@@ -755,8 +941,8 @@ export function TilesPanel() {
       if (e.altKey) {
         const idx = cell.row * roomDims.cols + cell.col
         const placed =
-          room[activeRoomLayer][idx] ??
-          room[activeRoomLayer === 'overlay' ? 'ground' : 'overlay'][idx]
+          roomRef.current[activeRoomLayer][idx] ??
+          roomRef.current[activeRoomLayer === 'overlay' ? 'ground' : 'overlay'][idx]
         if (placed) {
           pickTile(placed.tileIndex, {
             rotation: placed.rotation ?? 0,
@@ -773,10 +959,11 @@ export function TilesPanel() {
         return
       }
       strokeSavedRef.current = false
+      strokeDirtyRef.current = false
       paintingRoomRef.current = action
       applyRoomCell(cell.col, cell.row, action)
     },
-    [roomDims.cols, room, activeRoomLayer, pickTile, tileBrush, sliced.tiles, applyRoomCell],
+    [roomDims.cols, activeRoomLayer, pickTile, tileBrush, sliced.tiles, applyRoomCell],
   )
 
   const handleRoomPointerMove = useCallback(
@@ -791,6 +978,13 @@ export function TilesPanel() {
   const handleRoomPointerUp = useCallback(() => {
     paintingRoomRef.current = null
     strokeSavedRef.current = false
+    if (strokeDirtyRef.current) {
+      strokeDirtyRef.current = false
+      setRoom({
+        ground: roomRef.current.ground,
+        overlay: roomRef.current.overlay,
+      })
+    }
   }, [])
 
   const fillRoomWithActive = (borderOnly: boolean) => {
@@ -881,15 +1075,27 @@ export function TilesPanel() {
       a.href = url
       a.download = `${project.name || 'pixelforge'}-room-${roomDims.cols}x${roomDims.rows}.png`
       a.click()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
       toast({ title: 'Exported room mockup PNG', description: `${mockup.width}×${mockup.height}px downloaded.` })
     } catch (err) {
       toast({ title: 'Export failed', description: String(err), variant: 'destructive' })
     }
   }
 
-  const visibleTiles = hideEmpty ? sliced.tiles.filter((t) => !t.empty) : sliced.tiles
+  const visibleTiles = useMemo(
+    () => (hideEmpty ? sliced.tiles.filter((t) => !t.empty) : sliced.tiles),
+    [hideEmpty, sliced.tiles],
+  )
+  const handlePickTile = useCallback((idx: number) => pickTile(idx), [pickTile])
   const canvasStampActive = tileSnap && tileStamp && tileBrush !== null
+
+  const theaterDisplayWidth = useMemo(() => {
+    if (mockup.width <= 0 || mockup.height <= 0) return undefined
+    if (roomZoom !== 'fit') return mockup.width * roomZoom
+    if (theaterStageSize.w <= 0 || theaterStageSize.h <= 0) return undefined
+    const scale = Math.min(theaterStageSize.w / mockup.width, theaterStageSize.h / mockup.height)
+    return Math.max(64, Math.floor(mockup.width * scale))
+  }, [roomZoom, mockup.width, mockup.height, theaterStageSize.w, theaterStageSize.h])
 
   const renderPickerControls = (compact: boolean) => (
     <section className="space-y-2 rounded-lg border border-zinc-800/90 bg-zinc-900/50 p-2.5">
@@ -965,10 +1171,13 @@ export function TilesPanel() {
       ) : (
         <TilesetSheetCanvas
           tiles={visibleTiles}
+          sourceRgba={pickerFrameRgba}
+          sourceW={project.width}
+          sourceH={project.height}
           tileSize={tileSize}
           minCellPx={compact ? 40 : 48}
           selectedTileIndex={tileBrush?.sourceClipId === sourceClip.id ? tileBrush.tileIndex : null}
-          onPickTile={(idx) => pickTile(idx)}
+          onPickTile={handlePickTile}
           maxHeightClass={compact ? 'max-h-48' : 'max-h-[46vh]'}
         />
       )}
@@ -1280,21 +1489,22 @@ export function TilesPanel() {
         {frameCount > 1 ? 'Animated tiles play live!' : ''}
       </p>
 
-      {/* Interactive Room Stage */}
+      {/* Interactive Room Stage — uses m-auto inside flex overflow-auto so large zoomed rooms scroll all 4 edges cleanly without clipping */}
       <div
+        ref={inTheater ? theaterStageRef : undefined}
         className={
           inTheater
-            ? 'pixelforge-scroll flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-md bg-zinc-950/50 p-2'
+            ? 'pixelforge-scroll flex min-h-0 flex-1 overflow-auto rounded-md bg-zinc-950/50 p-2'
             : ''
         }
       >
         <div
           style={
-            inTheater && roomZoom !== 'fit'
-              ? { width: mockup.width * roomZoom, minWidth: mockup.width * roomZoom }
+            inTheater && theaterDisplayWidth
+              ? { width: theaterDisplayWidth, minWidth: theaterDisplayWidth }
               : undefined
           }
-          className={inTheater ? (roomZoom === 'fit' ? 'w-full max-w-[820px]' : 'shrink-0') : 'w-full'}
+          className={inTheater ? 'm-auto shrink-0' : 'w-full'}
         >
           <InteractiveRoomCanvas
             mockup={mockup}
@@ -1303,6 +1513,7 @@ export function TilesPanel() {
             tileSize={tileSize}
             tileBrush={tileBrush}
             showGrid={showRoomGrid}
+            handleRef={roomCanvasHandleRef}
             onPointerDown={handleRoomPointerDown}
             onPointerMove={handleRoomPointerMove}
             onPointerUp={handleRoomPointerUp}

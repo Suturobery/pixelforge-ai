@@ -193,57 +193,21 @@ function clearTimers(): void {
     clearTimeout(eventThrottleTimer)
     eventThrottleTimer = null
   }
-}
-
-function scheduleReconnect(delayMs = 3000): void {
-  if (reconnectTimer) return
-  reconnectTimer = setTimeout(() => {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
     reconnectTimer = null
-    openSocket()
-  }, delayMs)
+  }
 }
 
-async function openSocket(): Promise<void> {
-  if (!started) return
-  const list = await candidates()
-  if (!started) return
-  if (list.length === 0) {
-    setState({ status: 'disconnected', transport: null, server: null, lastError: 'Desktop MCP service is unavailable.' })
-    scheduleReconnect(5_000)
-    return
+function rejectCtrlWaiters(code: string, message: string): void {
+  if (ctrlWaiters.size === 0) return
+  for (const [, waiter] of ctrlWaiters) {
+    clearTimeout(waiter.timer)
+    waiter.resolve({ ok: false, error: { code, message } })
   }
-  const url = list[candidateIndex % list.length]!
-  const myGen = ++generation
-  // one failure → one candidate advance. onerror AND onclose both fire for
-  // a dead socket; without this guard each failure double-increments the
-  // index and the modulo wraps back to the same (broken) transport forever.
-  const failedGens = new Set<number>()
-  const failover = (reason: string, delayMs = 3000) => {
-    if (myGen !== generation || failedGens.has(myGen)) return
-    failedGens.add(myGen)
-    setState({ lastError: reason, status: 'disconnected', server: null })
-    try {
-      socket.close()
-    } catch {
-      /* already closed */
-    }
-    if (ws === socket) ws = null
-    candidateIndex++
-    scheduleReconnect(delayMs)
-  }
+  ctrlWaiters.clear()
+}
 
-  setState({ status: 'connecting', transport: url, lastError: null })
-
-  let socket: WebSocket
-  try {
-    socket = new WebSocket(url)
-  } catch (err) {
-    failover(err instanceof Error ? err.message : 'WebSocket constructor failed')
-    return
-  }
-  ws = socket
-
-  
 // Editor-link auth (see mini-services/mcp-server/src/editor-auth.ts): the
 // MCP server requires this secret in hello — fetched from the app's own
 // guarded API so only the real editor page can present it.
@@ -266,22 +230,92 @@ async function ensureEditorKey(): Promise<string | null> {
   return editorKeyCache
 }
 
-socket.onopen = async () => {
-    if (myGen !== generation) return
-    socket.send(
-      JSON.stringify({
-        type: 'hello',
-        editorKey: await ensureEditorKey() ?? undefined,
-        bridgeVersion: MCP_BRIDGE_VERSION,
-        appVersion: 'pixelforge-editor',
-        origin: typeof location !== 'undefined' ? location.origin : null,
-        mcpEnabled: useAppSettings.getState().agentApiEnabled,
-        mcpToolProfile: useAppSettings.getState().mcpToolProfile,
-        // explicit user intent only (Settings → MCP): two live editors in
-        // different browser contexts must never steal the slot back and forth
-        ...(forceTakeover ? { takeover: true } : {}),
-      })
-    )
+function scheduleReconnect(delayMs = 3000): void {
+  if (reconnectTimer || !started) return
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    void openSocket()
+  }, delayMs)
+}
+
+async function openSocket(): Promise<void> {
+  if (!started) return
+  const myGen = ++generation
+  const list = await candidates()
+  if (!started || myGen !== generation) return
+  if (list.length === 0) {
+    setState({ status: 'disconnected', transport: null, server: null, lastError: 'Desktop MCP service is unavailable.' })
+    scheduleReconnect(5_000)
+    return
+  }
+  const url = list[candidateIndex % list.length]!
+  // one failure → one candidate advance. onerror AND onclose both fire for
+  // a dead socket; without this guard each failure double-increments the
+  // index and the modulo wraps back to the same (broken) transport forever.
+  const failedGens = new Set<number>()
+  const failover = (reason: string, delayMs = 3000) => {
+    if (myGen !== generation || failedGens.has(myGen)) return
+    failedGens.add(myGen)
+    clearTimers()
+    rejectCtrlWaiters('disconnected', 'The MCP server link disconnected.')
+    setState({ lastError: reason, status: 'disconnected', server: null })
+    try {
+      socket.close()
+    } catch {
+      /* already closed */
+    }
+    if (ws === socket) ws = null
+    candidateIndex++
+    scheduleReconnect(delayMs)
+  }
+
+  setState({ status: 'connecting', transport: url, lastError: null })
+
+  let socket: WebSocket
+  try {
+    socket = new WebSocket(url)
+  } catch (err) {
+    failover(err instanceof Error ? err.message : 'WebSocket constructor failed')
+    return
+  }
+  if (ws && ws !== socket) {
+    try {
+      ws.close()
+    } catch {
+      /* noop */
+    }
+  }
+  ws = socket
+
+  socket.onopen = async () => {
+    if (myGen !== generation) {
+      try {
+        socket.close()
+      } catch {
+        /* noop */
+      }
+      return
+    }
+    const editorKey = (await ensureEditorKey()) ?? undefined
+    if (myGen !== generation || socket.readyState !== WebSocket.OPEN) return
+    try {
+      socket.send(
+        JSON.stringify({
+          type: 'hello',
+          editorKey,
+          bridgeVersion: MCP_BRIDGE_VERSION,
+          appVersion: 'pixelforge-editor',
+          origin: typeof location !== 'undefined' ? location.origin : null,
+          mcpEnabled: useAppSettings.getState().agentApiEnabled,
+          mcpToolProfile: useAppSettings.getState().mcpToolProfile,
+          // explicit user intent only (Settings → MCP): two live editors in
+          // different browser contexts must never steal the slot back and forth
+          ...(forceTakeover ? { takeover: true } : {}),
+        })
+      )
+    } catch {
+      failover('failed to send hello')
+    }
   }
   socket.onmessage = (ev) => {
     if (myGen !== generation) return
@@ -296,6 +330,11 @@ socket.onopen = async () => {
   socket.onclose = (ev) => {
     if (myGen !== generation) return
     clearTimers()
+    rejectCtrlWaiters('disconnected', 'The MCP server link disconnected.')
+    if (ev.code === 4001 || ev.code === 4003) {
+      editorKeyCache = null
+    }
+    if (ws === socket) ws = null
     if (state.status === 'connected') {
       // a healthy link dropped (server restart) — retry from candidate 0
       setState({ status: 'disconnected', server: null })
@@ -348,17 +387,32 @@ async function handleMessage(raw: string): Promise<void> {
       if (!id || !tool) return
       const clientName = typeof msg.clientName === 'string' ? msg.clientName : 'unknown'
       let review: ToolReview | null = null
-      const result = await executeMcpTool(tool, msg.args, {
-        clientId: typeof msg.clientId === 'string' ? msg.clientId : 'unknown',
-        clientName,
-        tier: msg.tier === 'L2' ? 'L2' : msg.tier === 'L3' ? 'L3' : msg.tier === 'L1' ? 'L1' : 'L0',
-        expectedProjectKey: typeof msg.expectedProjectKey === 'string' ? msg.expectedProjectKey : undefined,
-        onReview: (snapshot) => { review = snapshot },
-      })
+      let result: Awaited<ReturnType<typeof executeMcpTool>>
+      try {
+        result = await executeMcpTool(tool, msg.args, {
+          clientId: typeof msg.clientId === 'string' ? msg.clientId : 'unknown',
+          clientName,
+          tier: msg.tier === 'L2' ? 'L2' : msg.tier === 'L3' ? 'L3' : msg.tier === 'L1' ? 'L1' : 'L0',
+          expectedProjectKey: typeof msg.expectedProjectKey === 'string' ? msg.expectedProjectKey : undefined,
+          onReview: (snapshot) => { review = snapshot },
+        })
+      } catch (err) {
+        result = {
+          ok: false,
+          error: {
+            code: 'internal_error',
+            message: err instanceof Error ? err.message : String(err),
+          },
+        }
+      }
       recordRemoteEdit(tool, clientName, result.ok, review)
       setState({}) // nudge subscribers (Agent panel) to re-read remoteEdits
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'tool-result', id, ...result }))
+        try {
+          ws.send(JSON.stringify({ type: 'tool-result', id, ...result }))
+        } catch {
+          /* socket closed mid-execution */
+        }
       }
       return
     }
@@ -517,6 +571,7 @@ export function shutdownMcpBridgeForTests(): void {
   started = false
   generation++
   clearTimers()
+  rejectCtrlWaiters('shutdown', 'The MCP bridge shut down.')
   if (lockWaitTimer) {
     clearInterval(lockWaitTimer)
     lockWaitTimer = null

@@ -12,18 +12,87 @@
  * Writes are atomic (tmp + rename) so a crash never corrupts the allowlist.
  */
 
-import { mkdirSync, readFileSync, renameSync, appendFileSync, existsSync, writeFileSync, chmodSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, appendFileSync, existsSync, writeFileSync, chmodSync, statSync, unlinkSync, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { AuditEntry, PairedClient, PendingPairing, Tier } from './types';
 
 export interface StoreOptions {
   dataDir?: string;
   auditFile?: string;
+  /** Coalesced disk flush interval for touchClient() updates (default 5s). */
+  clientFlushIntervalMs?: number;
 }
 
 const MAX_AUDIT_MEMORY = 500;
 const MAX_AUDIT_FILE_BYTES = 2 * 1024 * 1024;
 const RETAIN_AUDIT_FILE_BYTES = 1024 * 1024;
+const DEFAULT_CLIENT_FLUSH_INTERVAL_MS = 5_000;
+const AUDIT_TRIM_CHECK_EVERY = 50;
+const ATOMIC_RENAME_RETRIES = 4;
+
+function isTransientLockError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+  return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+}
+
+function uniqueTmpPath(file: string): string {
+  return `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function writeJsonAtomicSync(file: string, content: string | Uint8Array, restrict?: (f: string) => void): void {
+  const tmp = uniqueTmpPath(file);
+  try {
+    writeFileSync(tmp, content);
+    for (let attempt = 0; attempt < ATOMIC_RENAME_RETRIES; attempt++) {
+      try {
+        renameSync(tmp, file);
+        restrict?.(file);
+        return;
+      } catch (err) {
+        if (!isTransientLockError(err) || attempt === ATOMIC_RENAME_RETRIES - 1) {
+          if (isTransientLockError(err)) {
+            // Windows AV/indexer transient lock on rename: fall back to direct write.
+            writeFileSync(file, content);
+            restrict?.(file);
+            return;
+          }
+          throw err;
+        }
+      }
+    }
+  } finally {
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp);
+    } catch {
+      /* best-effort cleanup */
+    }
+  }
+}
+
+async function writeJsonAtomicAsync(file: string, content: string | Uint8Array, restrict?: (f: string) => void): Promise<void> {
+  const tmp = uniqueTmpPath(file);
+  try {
+    await fsp.writeFile(tmp, content);
+    for (let attempt = 0; attempt < ATOMIC_RENAME_RETRIES; attempt++) {
+      try {
+        await fsp.rename(tmp, file);
+        restrict?.(file);
+        return;
+      } catch (err) {
+        if (!isTransientLockError(err)) throw err;
+        if (attempt === ATOMIC_RENAME_RETRIES - 1) {
+          // Windows transient lock fallback: write directly without crashing callers.
+          await fsp.writeFile(file, content);
+          restrict?.(file);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
+      }
+    }
+  } finally {
+    await fsp.unlink(tmp).catch(() => {});
+  }
+}
 
 export type BrainTaskStatus = 'pending' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -101,13 +170,21 @@ export class McpStore {
   readonly dataDir: string;
   private readonly clientsFile: string;
   private readonly auditPath: string;
+  private readonly clientFlushIntervalMs: number;
   private clients: Map<string, PairedClient> = new Map();
   private pairings: PendingPairing[] = [];
   private auditMemory: AuditEntry[] = [];
-  private auditSeq = 0;
+  private clientsDirty = false;
+  private clientsFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private clientsFlushInFlight = false;
+  private pendingAuditLines: string[] = [];
+  private auditFlushChain: Promise<void> = Promise.resolve();
+  private auditFlushScheduled = false;
+  private auditWritesSinceTrim = 0;
 
   constructor(opts: StoreOptions & { claimTimeoutMs?: number } = {}) {
     this.claimTimeoutMs = opts.claimTimeoutMs ?? Number(process.env.PF_BRAIN_CLAIM_TIMEOUT_MS ?? 600_000);
+    this.clientFlushIntervalMs = opts.clientFlushIntervalMs ?? DEFAULT_CLIENT_FLUSH_INTERVAL_MS;
     this.dataDir = opts.dataDir ?? process.env.PF_MCP_DATA_DIR ?? path.resolve(import.meta.dir, '../../../db');
     mkdirSync(this.dataDir, { recursive: true });
     this.clientsFile = path.join(this.dataDir, 'mcp-clients.json');
@@ -148,11 +225,45 @@ export class McpStore {
     }
   }
 
+  private serializeClients(): string {
+    return JSON.stringify({ version: 1, clients: [...this.clients.values()] }, null, 2);
+  }
+
   private persistClients(): void {
-    const tmp = this.clientsFile + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ version: 1, clients: [...this.clients.values()] }, null, 2));
-    renameSync(tmp, this.clientsFile);
-    this.restrict(this.clientsFile);
+    if (this.clientsFlushTimer) {
+      clearTimeout(this.clientsFlushTimer);
+      this.clientsFlushTimer = null;
+    }
+    this.clientsDirty = false;
+    try {
+      writeJsonAtomicSync(this.clientsFile, this.serializeClients(), (f) => this.restrict(f));
+    } catch (err) {
+      console.error('[mcp] allowlist persist failed:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  private scheduleClientsFlush(): void {
+    if (this.clientsFlushTimer || this.clientsFlushInFlight) return;
+    this.clientsFlushTimer = setTimeout(() => {
+      this.clientsFlushTimer = null;
+      void this.flushClientsAsync();
+    }, this.clientFlushIntervalMs);
+    this.clientsFlushTimer.unref?.();
+  }
+
+  private async flushClientsAsync(): Promise<void> {
+    if (!this.clientsDirty || this.clientsFlushInFlight) return;
+    this.clientsFlushInFlight = true;
+    this.clientsDirty = false;
+    const payload = this.serializeClients();
+    try {
+      await writeJsonAtomicAsync(this.clientsFile, payload, (f) => this.restrict(f));
+    } catch (err) {
+      console.error('[mcp] allowlist async persist failed:', err instanceof Error ? err.message : err);
+    } finally {
+      this.clientsFlushInFlight = false;
+      if (this.clientsDirty) this.scheduleClientsFlush();
+    }
   }
 
   listClients(): PairedClient[] {
@@ -197,7 +308,28 @@ export class McpStore {
     const c = this.clients.get(clientId);
     if (c && !c.revoked) {
       c.lastSeen = new Date().toISOString();
+      this.clientsDirty = true;
+      this.scheduleClientsFlush();
+    }
+  }
+
+  /** Synchronously flush any debounced client metadata and buffered audit lines (called on shutdown). */
+  flush(): void {
+    if (this.clientsFlushTimer) {
+      clearTimeout(this.clientsFlushTimer);
+      this.clientsFlushTimer = null;
+    }
+    if (this.clientsDirty) {
       this.persistClients();
+    }
+    if (this.pendingAuditLines.length > 0) {
+      const batch = this.pendingAuditLines.splice(0);
+      try {
+        appendFileSync(this.auditPath, batch.join(''));
+        this.trimAuditFile();
+      } catch (err) {
+        console.error('[mcp] audit shutdown flush failed:', err instanceof Error ? err.message : err);
+      }
     }
   }
 
@@ -241,12 +373,43 @@ export class McpStore {
     if (this.auditMemory.length > MAX_AUDIT_MEMORY) {
       this.auditMemory.splice(0, this.auditMemory.length - MAX_AUDIT_MEMORY);
     }
-    try {
-      appendFileSync(this.auditPath, JSON.stringify(full) + '\n');
-      this.trimAuditFile();
-    } catch (err) {
-      // best-effort: never break a tool call because the audit file failed
-      console.error('[mcp] audit append failed:', err instanceof Error ? err.message : err);
+    this.pendingAuditLines.push(JSON.stringify(full) + '\n');
+    this.scheduleAuditFlush();
+  }
+
+  private scheduleAuditFlush(): void {
+    if (this.auditFlushScheduled) return;
+    this.auditFlushScheduled = true;
+    queueMicrotask(() => {
+      this.auditFlushScheduled = false;
+      this.auditFlushChain = this.auditFlushChain
+        .then(() => this.drainAuditAsync())
+        .catch(() => {});
+    });
+  }
+
+  private async drainAuditAsync(): Promise<void> {
+    if (this.pendingAuditLines.length === 0) return;
+    const batch = this.pendingAuditLines.splice(0);
+    const payload = batch.join('');
+    for (let attempt = 0; attempt < ATOMIC_RENAME_RETRIES; attempt++) {
+      try {
+        await fsp.appendFile(this.auditPath, payload);
+        this.auditWritesSinceTrim += batch.length;
+        if (this.auditWritesSinceTrim >= AUDIT_TRIM_CHECK_EVERY) {
+          this.auditWritesSinceTrim = 0;
+          await this.trimAuditFileAsync();
+        }
+        return;
+      } catch (err) {
+        if (isTransientLockError(err) && attempt < ATOMIC_RENAME_RETRIES - 1) {
+          await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
+          continue;
+        }
+        // best-effort: never break a tool call because the audit file failed
+        console.error('[mcp] audit append failed:', err instanceof Error ? err.message : err);
+        return;
+      }
     }
   }
 
@@ -280,9 +443,7 @@ export class McpStore {
   private saveBrainTasks(): void {
     try {
       // atomic write (tmp + rename) — a crash must never corrupt the board
-      const tmp = this.brainFile + '.tmp-' + Date.now();
-      writeFileSync(tmp, JSON.stringify(this.brainTasks, null, 2));
-      renameSync(tmp, this.brainFile);
+      writeJsonAtomicSync(this.brainFile, JSON.stringify(this.brainTasks, null, 2));
     } catch {
       // best-effort: the board is advisory state, never blocks tool calls
     }
@@ -582,8 +743,22 @@ export class McpStore {
       // Drop a partial JSONL line when the retained window starts mid-entry.
       const firstNewline = tail.indexOf(0x0a);
       const completeLines = firstNewline >= 0 ? tail.subarray(firstNewline + 1) : tail;
-      writeFileSync(this.auditPath, completeLines);
-      this.restrict(this.auditPath);
+      writeJsonAtomicSync(this.auditPath, completeLines, (f) => this.restrict(f));
+    } catch {
+      // Audit retention must never interrupt an MCP tool call.
+    }
+  }
+
+  private async trimAuditFileAsync(): Promise<void> {
+    try {
+      const st = await fsp.stat(this.auditPath);
+      if (st.size <= MAX_AUDIT_FILE_BYTES) return;
+      const start = Math.max(0, st.size - RETAIN_AUDIT_FILE_BYTES);
+      const buf = await fsp.readFile(this.auditPath);
+      const tail = buf.subarray(start);
+      const firstNewline = tail.indexOf(0x0a);
+      const completeLines = firstNewline >= 0 ? tail.subarray(firstNewline + 1) : tail;
+      await writeJsonAtomicAsync(this.auditPath, completeLines, (f) => this.restrict(f));
     } catch {
       // Audit retention must never interrupt an MCP tool call.
     }

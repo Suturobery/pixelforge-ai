@@ -63,7 +63,24 @@ export function ColorPickerContent({
   onAddToPalette,
   alreadyInPalette,
 }: ColorPickerContentProps) {
-  const hsv = hexToHsv(color)
+  const parsedHsv = hexToHsv(color)
+  // Preserve the last chosen hue across achromatic colors (white/black/grey)
+  // so dragging the SV thumb to an edge doesn't snap Hue to 0° and dragging
+  // the Hue slider on white/black/grey updates the SV square cleanly.
+  const [savedHue, setSavedHue] = useState(() => parsedHsv.h)
+  const [prevColor, setPrevColor] = useState(color)
+  if (color !== prevColor) {
+    setPrevColor(color)
+    if (parsedHsv.s > 0 && parsedHsv.v > 0) {
+      setSavedHue(parsedHsv.h)
+    }
+  }
+  const hasChroma = parsedHsv.s > 0 && parsedHsv.v > 0
+  const hsv: HSV = {
+    h: hasChroma ? parsedHsv.h : savedHue,
+    s: parsedHsv.s,
+    v: parsedHsv.v,
+  }
 
   const update = (next: HSV) => onChange(hsvToHex(next.h, next.s, next.v))
 
@@ -73,7 +90,8 @@ export function ColorPickerContent({
     const r = el.getBoundingClientRect()
     const s = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
     const v = 1 - Math.min(1, Math.max(0, (clientY - r.top) / r.height))
-    update({ ...hsv, s, v })
+    setSavedHue(hsv.h)
+    update({ h: hsv.h, s, v })
   }
 
   // ------------------------------------------------------------------ hue
@@ -81,7 +99,8 @@ export function ColorPickerContent({
     if (!el) return
     const r = el.getBoundingClientRect()
     const h = Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * 360
-    update({ ...hsv, h })
+    setSavedHue(h)
+    update({ h, s: hsv.s, v: hsv.v })
   }
 
   // ------------------------------------------------------------- hex input
@@ -91,7 +110,9 @@ export function ColorPickerContent({
     if (draft != null) {
       const t = draft.trim().replace(/^#/, '')
       if (/^([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/.test(t)) {
-        update(hexToHsv(`#${t}`))
+        const next = hexToHsv(`#${t}`)
+        if (next.s > 0 && next.v > 0) setSavedHue(next.h)
+        update(next)
       }
       setDraft(null)
     }
@@ -103,7 +124,9 @@ export function ColorPickerContent({
     const n = Math.min(255, Math.max(0, parseInt(value, 10) || 0))
     const next = [r, g, b]
     next[idx] = n
-    update(hexToHsv(rgbToHex(next[0], next[1], next[2])))
+    const nextHsv = hexToHsv(rgbToHex(next[0], next[1], next[2]))
+    if (nextHsv.s > 0 && nextHsv.v > 0) setSavedHue(nextHsv.h)
+    update(nextHsv)
   }
 
   // ------------------------------------------------------- rgb channel rows

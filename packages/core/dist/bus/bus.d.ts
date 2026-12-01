@@ -93,7 +93,8 @@ export declare class CommandBus {
     canRedo(): boolean;
     /**
      * Undo one history entry. Stale pixel entries (cel deleted) are dropped
-     * and the walk continues to older entries. Throws when history is empty.
+     * and the walk continues to older entries. Throws when a stroke or
+     * transaction is active.
      */
     undo(): HistoryStepResult;
     redo(): HistoryStepResult;

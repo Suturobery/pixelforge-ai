@@ -94,6 +94,17 @@ class CommandBus {
      * targets — the document is never left half-mutated (commands are pure).
      */
     execute(type, payload, origin, opts = {}) {
+        if (this.stroke && type === 'pixels.applyOp' && payload && typeof payload === 'object') {
+            const p = payload;
+            const sp = this.stroke.params;
+            if (p.clipId === sp.clipId && p.layerId === sp.layerId) {
+                const activeClip = (0, access_1.findClip)(this.project, sp.clipId);
+                const activeLayer = activeClip ? (0, access_1.findLayer)(activeClip, sp.layerId)?.layer : undefined;
+                if (activeLayer?.linked || p.frameId === sp.frameId) {
+                    throw new errors_1.CommandError('INVALID_STATE', 'Cannot apply pixel ops to a cel while a stroke is active on it');
+                }
+            }
+        }
         const def = this.defs.get(type);
         if (!def) {
             throw new errors_1.CommandError('UNKNOWN_COMMAND', `No command registered: "${type}"`);
@@ -161,7 +172,7 @@ class CommandBus {
         if (this.stroke) {
             throw new errors_1.CommandError('TRANSACTION_CONFLICT', 'Cannot open a transaction while a stroke is active');
         }
-        const tx = { label, origin, start: this.project, children: [] };
+        const tx = { label, origin, start: this.project, wasDirty: this.dirty, children: [] };
         this.txStack.push(tx);
         let result;
         try {
@@ -216,8 +227,9 @@ class CommandBus {
     }
     rollbackTx(tx, label, origin) {
         // Commands are pure and buffers copy-on-write → restoring the start
-        // document is an exact rollback.
+        // document and pre-transaction dirty flag is an exact rollback.
         this.project = tx.start;
+        this.dirty = tx.wasDirty;
         this.emit({
             reason: 'transaction-rolled-back',
             project: this.project,
@@ -371,18 +383,22 @@ class CommandBus {
     // undo / redo
     // -------------------------------------------------------------------------
     canUndo() {
-        return this.engine.canUndo() && !this.stroke;
+        return this.engine.canUndo() && !this.stroke && this.txStack.length === 0;
     }
     canRedo() {
-        return this.engine.canRedo() && !this.stroke;
+        return this.engine.canRedo() && !this.stroke && this.txStack.length === 0;
     }
     /**
      * Undo one history entry. Stale pixel entries (cel deleted) are dropped
-     * and the walk continues to older entries. Throws when history is empty.
+     * and the walk continues to older entries. Throws when a stroke or
+     * transaction is active.
      */
     undo() {
         if (this.stroke) {
             throw new errors_1.CommandError('INVALID_STATE', 'Cannot undo while a stroke is active');
+        }
+        if (this.txStack.length > 0) {
+            throw new errors_1.CommandError('INVALID_STATE', 'Cannot undo while a transaction is active');
         }
         const step = this.engine.undo(this.project);
         if (!step)
@@ -401,6 +417,9 @@ class CommandBus {
     redo() {
         if (this.stroke) {
             throw new errors_1.CommandError('INVALID_STATE', 'Cannot redo while a stroke is active');
+        }
+        if (this.txStack.length > 0) {
+            throw new errors_1.CommandError('INVALID_STATE', 'Cannot redo while a transaction is active');
         }
         const step = this.engine.redo(this.project);
         if (!step)

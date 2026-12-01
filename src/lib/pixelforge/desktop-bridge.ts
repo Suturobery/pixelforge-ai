@@ -28,15 +28,26 @@ export function getBridge(): PixelForgeBridge | null {
 export async function copyText(text: string): Promise<void> {
   const bridge = getBridge()
   if (bridge?.clipboard?.writeText) {
-    await bridge.clipboard.writeText(text)
-    return
+    try {
+      await bridge.clipboard.writeText(text)
+      return
+    } catch {
+      /* fall through to browser clipboard / textarea fallback */
+    }
   }
 
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return
+    } catch {
+      /* fall through to textarea execCommand fallback (non-HTTPS / focus edge cases) */
+    }
   }
 
+  if (typeof document === 'undefined') {
+    throw new Error('Clipboard is unavailable')
+  }
   const textarea = document.createElement('textarea')
   textarea.value = text
   textarea.setAttribute('readonly', '')

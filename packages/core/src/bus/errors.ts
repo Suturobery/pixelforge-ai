@@ -9,7 +9,8 @@ export type CommandErrorCode =
   | 'VALIDATION_FAILED'
   | 'NOT_FOUND'
   | 'INVALID_STATE'
-  | 'TRANSACTION_CONFLICT';
+  | 'TRANSACTION_CONFLICT'
+  | 'LAYER_LOCKED';
 
 export class CommandError extends Error {
   readonly code: CommandErrorCode;

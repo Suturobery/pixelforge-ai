@@ -3,7 +3,7 @@
  * The bus throws these; Task 4 maps them to toasts, Task 8 maps them to
  * structured MCP errors.
  */
-export type CommandErrorCode = 'UNKNOWN_COMMAND' | 'VALIDATION_FAILED' | 'NOT_FOUND' | 'INVALID_STATE' | 'TRANSACTION_CONFLICT';
+export type CommandErrorCode = 'UNKNOWN_COMMAND' | 'VALIDATION_FAILED' | 'NOT_FOUND' | 'INVALID_STATE' | 'TRANSACTION_CONFLICT' | 'LAYER_LOCKED';
 export declare class CommandError extends Error {
     readonly code: CommandErrorCode;
     readonly details?: unknown;

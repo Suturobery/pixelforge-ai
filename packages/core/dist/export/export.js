@@ -39,6 +39,7 @@ exports.planExport = planExport;
 exports.encodeExportPng = encodeExportPng;
 exports.buildAllArtifacts = buildAllArtifacts;
 exports.writeExportPlan = writeExportPlan;
+const builtins_1 = require("../bus/builtins");
 const png_1 = require("../persist/png");
 const modifiers_1 = require("../pixels/modifiers");
 const vectors_1 = require("../pixels/vectors");
@@ -84,6 +85,7 @@ function joinPath(dir, name) {
 const MAX_SHEET_SIDE = 16384;
 /** 2^24 px ≈ 64 MB RGBA — far beyond any legit sprite sheet, hard memory guard. */
 const MAX_SHEET_PIXELS = 1 << 24;
+const MAX_EXPORT_SCALE = 16;
 function intIn(value, min, max, label) {
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
         throw new ExportError('INVALID_OPTIONS', `${label} must be an integer in ${min}..${max}`);
@@ -168,12 +170,14 @@ function composeLayerInto(dst, w, h, layer, frame) {
     const withVectors = (0, vectors_1.renderCelWithVectors)(cel, w, h);
     const src = (0, modifiers_1.applyLayerModifiers)(withVectors, w, h, layer.modifiers);
     const opacity = Math.min(1, Math.max(0, layer.opacity));
+    const mode = layer.blend;
+    const useBlend = Boolean(mode && mode !== 'normal');
     for (let i = 0; i < dst.length; i += 4) {
         const a = src[i + 3];
         if (a === 0)
             continue;
-        if (a === 255 && opacity >= 1) {
-            // Exact fast path: a fully opaque src pixel strictly replaces dst
+        if (a === 255 && opacity >= 1 && !useBlend) {
+            // Exact fast path: a fully opaque normal-blend src pixel strictly replaces dst
             // (sa=1 ⇒ oa=1, outC=srcC — identical to the general blend below).
             dst[i] = src[i];
             dst[i + 1] = src[i + 1];
@@ -181,21 +185,36 @@ function composeLayerInto(dst, w, h, layer, frame) {
             dst[i + 3] = 255;
         }
         else {
-            blendPixel(dst, i, src, i, opacity);
+            blendPixel(dst, i, src, i, opacity, mode);
         }
     }
 }
-function blendPixel(dst, di, src, si, opacity) {
+function blendPixel(dst, di, src, si, opacity, mode) {
     const sa = (src[si + 3] / 255) * opacity;
     if (sa <= 0)
         return;
     const da = dst[di + 3] / 255;
+    if (da <= 0) {
+        // Fully transparent backdrop: never blend against opaque black; copy
+        // source RGB directly with its effective alpha.
+        dst[di] = src[si];
+        dst[di + 1] = src[si + 1];
+        dst[di + 2] = src[si + 2];
+        dst[di + 3] = Math.round(sa * 255);
+        return;
+    }
     const oa = sa + da * (1 - sa);
     if (oa <= 0)
         return;
-    dst[di] = Math.round((src[si] * sa + dst[di] * da * (1 - sa)) / oa);
-    dst[di + 1] = Math.round((src[si + 1] * sa + dst[di + 1] * da * (1 - sa)) / oa);
-    dst[di + 2] = Math.round((src[si + 2] * sa + dst[di + 2] * da * (1 - sa)) / oa);
+    const useBlend = Boolean(mode && mode !== 'normal');
+    const invDa = 1 - da;
+    for (let ch = 0; ch < 3; ch++) {
+        const s = src[si + ch];
+        const d = dst[di + ch];
+        const blended = useBlend ? (0, builtins_1.blendChannel)(mode, s, d) : s;
+        const cs = useBlend ? invDa * s + da * blended : s;
+        dst[di + ch] = Math.round((cs * sa + d * da * (1 - sa)) / oa);
+    }
     dst[di + 3] = Math.round(oa * 255);
 }
 /**
@@ -220,9 +239,9 @@ function blitRect(dst, dstW, ox, oy, w, h, src) {
         dst.set(src.subarray(si, si + w * 4), di);
     }
 }
-/** Crisp nearest-neighbor integer upscale (scale 1..8) — never blurs or mutates source. */
+/** Crisp nearest-neighbor integer upscale (scale 1..16) — never blurs or mutates source. */
 function upscaleRgbaNearest(src, w, h, scale) {
-    const s = intIn(scale, 1, 8, 'scale');
+    const s = intIn(scale, 1, MAX_EXPORT_SCALE, 'scale');
     if (s === 1)
         return new Uint8ClampedArray(src);
     const sw = w * s;
@@ -344,8 +363,13 @@ function composeAtlasRgba(project, opts = {}) {
 }
 /** Build Aseprite-compatible JSON metadata for a single clip sprite sheet. */
 function buildAsepriteJson(project, clip, opts, imageFilename, scale = 1) {
-    const s = intIn(scale, 1, 8, 'scale');
+    const s = intIn(scale, 1, MAX_EXPORT_SCALE, 'scale');
     const layout = resolveSheetLayout(project, clip, opts);
+    const sw = layout.width * s;
+    const sh = layout.height * s;
+    if (sw > MAX_SHEET_SIDE || sh > MAX_SHEET_SIDE || sw * sh > MAX_SHEET_PIXELS) {
+        throw new ExportError('SHEET_TOO_LARGE', `scaled sprite sheet ${sw}×${sh} exceeds the ${MAX_SHEET_SIDE}px / ${MAX_SHEET_PIXELS}px limits — lower export scale`, { width: sw, height: sh });
+    }
     assertExportFilename(imageFilename);
     const fallbackMs = Math.max(1, Math.round(1000 / Math.min(60, Math.max(1, Math.round(clip.fps || 8)))));
     const slugClip = slugify(clip.name);
@@ -397,8 +421,13 @@ function buildAsepriteJson(project, clip, opts, imageFilename, scale = 1) {
 }
 /** Build Aseprite-compatible JSON metadata for a multi-clip Master Atlas. */
 function buildAtlasAsepriteJson(project, opts, imageFilename, scale = 1) {
-    const s = intIn(scale, 1, 8, 'scale');
+    const s = intIn(scale, 1, MAX_EXPORT_SCALE, 'scale');
     const layout = resolveAtlasLayout(project, opts);
+    const sw = layout.width * s;
+    const sh = layout.height * s;
+    if (sw > MAX_SHEET_SIDE || sh > MAX_SHEET_SIDE || sw * sh > MAX_SHEET_PIXELS) {
+        throw new ExportError('SHEET_TOO_LARGE', `scaled master atlas ${sw}×${sh} exceeds the ${MAX_SHEET_SIDE}px / ${MAX_SHEET_PIXELS}px limits — lower export scale`, { width: sw, height: sh });
+    }
     assertExportFilename(imageFilename);
     const frames = {};
     for (const f of layout.frames) {

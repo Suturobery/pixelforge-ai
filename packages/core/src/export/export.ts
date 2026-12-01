@@ -22,7 +22,8 @@
  * always native size (v3.1: "NN scaling optional and never alters source").
  */
 
-import type { Clip, Frame, Layer, Project } from '../types/document';
+import type { BlendMode, Clip, Frame, Layer, Project } from '../types/document';
+import { blendChannel } from '../bus/builtins';
 import { encodePng } from '../persist/png';
 import { applyLayerModifiers } from '../pixels/modifiers';
 import { renderCelWithVectors } from '../pixels/vectors';
@@ -127,6 +128,7 @@ export interface SheetOptions {
 const MAX_SHEET_SIDE = 16384;
 /** 2^24 px ≈ 64 MB RGBA — far beyond any legit sprite sheet, hard memory guard. */
 const MAX_SHEET_PIXELS = 1 << 24;
+const MAX_EXPORT_SCALE = 16;
 
 function intIn(value: unknown, min: number, max: number, label: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
@@ -221,31 +223,55 @@ function composeLayerInto(dst: Uint8ClampedArray, w: number, h: number, layer: L
   const withVectors = renderCelWithVectors(cel, w, h);
   const src = applyLayerModifiers(withVectors, w, h, layer.modifiers);
   const opacity = Math.min(1, Math.max(0, layer.opacity));
+  const mode = layer.blend;
+  const useBlend = Boolean(mode && mode !== 'normal');
   for (let i = 0; i < dst.length; i += 4) {
     const a = src[i + 3];
     if (a === 0) continue;
-    if (a === 255 && opacity >= 1) {
-      // Exact fast path: a fully opaque src pixel strictly replaces dst
+    if (a === 255 && opacity >= 1 && !useBlend) {
+      // Exact fast path: a fully opaque normal-blend src pixel strictly replaces dst
       // (sa=1 ⇒ oa=1, outC=srcC — identical to the general blend below).
       dst[i] = src[i];
       dst[i + 1] = src[i + 1];
       dst[i + 2] = src[i + 2];
       dst[i + 3] = 255;
     } else {
-      blendPixel(dst, i, src, i, opacity);
+      blendPixel(dst, i, src, i, opacity, mode);
     }
   }
 }
 
-function blendPixel(dst: Uint8ClampedArray, di: number, src: Uint8ClampedArray, si: number, opacity: number): void {
+function blendPixel(
+  dst: Uint8ClampedArray,
+  di: number,
+  src: Uint8ClampedArray,
+  si: number,
+  opacity: number,
+  mode?: BlendMode,
+): void {
   const sa = (src[si + 3] / 255) * opacity;
   if (sa <= 0) return;
   const da = dst[di + 3] / 255;
+  if (da <= 0) {
+    // Fully transparent backdrop: never blend against opaque black; copy
+    // source RGB directly with its effective alpha.
+    dst[di] = src[si];
+    dst[di + 1] = src[si + 1];
+    dst[di + 2] = src[si + 2];
+    dst[di + 3] = Math.round(sa * 255);
+    return;
+  }
   const oa = sa + da * (1 - sa);
   if (oa <= 0) return;
-  dst[di] = Math.round((src[si] * sa + dst[di] * da * (1 - sa)) / oa);
-  dst[di + 1] = Math.round((src[si + 1] * sa + dst[di + 1] * da * (1 - sa)) / oa);
-  dst[di + 2] = Math.round((src[si + 2] * sa + dst[di + 2] * da * (1 - sa)) / oa);
+  const useBlend = Boolean(mode && mode !== 'normal');
+  const invDa = 1 - da;
+  for (let ch = 0; ch < 3; ch++) {
+    const s = src[si + ch];
+    const d = dst[di + ch];
+    const blended = useBlend ? blendChannel(mode, s, d) : s;
+    const cs = useBlend ? invDa * s + da * blended : s;
+    dst[di + ch] = Math.round((cs * sa + d * da * (1 - sa)) / oa);
+  }
   dst[di + 3] = Math.round(oa * 255);
 }
 
@@ -285,14 +311,14 @@ function blitRect(
   }
 }
 
-/** Crisp nearest-neighbor integer upscale (scale 1..8) — never blurs or mutates source. */
+/** Crisp nearest-neighbor integer upscale (scale 1..16) — never blurs or mutates source. */
 export function upscaleRgbaNearest(
   src: Uint8ClampedArray,
   w: number,
   h: number,
   scale: number,
 ): Uint8ClampedArray {
-  const s = intIn(scale, 1, 8, 'scale');
+  const s = intIn(scale, 1, MAX_EXPORT_SCALE, 'scale');
   if (s === 1) return new Uint8ClampedArray(src);
   const sw = w * s;
   const sh = h * s;
@@ -525,8 +551,17 @@ export function buildAsepriteJson(
   imageFilename: string,
   scale = 1,
 ): AsepriteJson {
-  const s = intIn(scale, 1, 8, 'scale');
+  const s = intIn(scale, 1, MAX_EXPORT_SCALE, 'scale');
   const layout = resolveSheetLayout(project, clip, opts);
+  const sw = layout.width * s;
+  const sh = layout.height * s;
+  if (sw > MAX_SHEET_SIDE || sh > MAX_SHEET_SIDE || sw * sh > MAX_SHEET_PIXELS) {
+    throw new ExportError(
+      'SHEET_TOO_LARGE',
+      `scaled sprite sheet ${sw}×${sh} exceeds the ${MAX_SHEET_SIDE}px / ${MAX_SHEET_PIXELS}px limits — lower export scale`,
+      { width: sw, height: sh },
+    );
+  }
   assertExportFilename(imageFilename);
   const fallbackMs = Math.max(1, Math.round(1000 / Math.min(60, Math.max(1, Math.round(clip.fps || 8)))));
   const slugClip = slugify(clip.name);
@@ -586,8 +621,17 @@ export function buildAtlasAsepriteJson(
   imageFilename: string,
   scale = 1,
 ): AsepriteJson {
-  const s = intIn(scale, 1, 8, 'scale');
+  const s = intIn(scale, 1, MAX_EXPORT_SCALE, 'scale');
   const layout = resolveAtlasLayout(project, opts);
+  const sw = layout.width * s;
+  const sh = layout.height * s;
+  if (sw > MAX_SHEET_SIDE || sh > MAX_SHEET_SIDE || sw * sh > MAX_SHEET_PIXELS) {
+    throw new ExportError(
+      'SHEET_TOO_LARGE',
+      `scaled master atlas ${sw}×${sh} exceeds the ${MAX_SHEET_SIDE}px / ${MAX_SHEET_PIXELS}px limits — lower export scale`,
+      { width: sw, height: sh },
+    );
+  }
   assertExportFilename(imageFilename);
   const frames: Record<string, AsepriteFrameRect> = {};
 

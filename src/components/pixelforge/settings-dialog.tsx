@@ -32,7 +32,7 @@ import { SoftwareUpdatesCard } from '@/components/pixelforge/software-updates-ca
 import { SettingsGuide } from '@/components/pixelforge/settings-guide'
 import { Button } from '@/components/ui/button'
 import { isDesktop } from '@/lib/pixelforge/desktop-bridge'
-import { Bot, Brain, Cable, RotateCcw, ShieldCheck } from 'lucide-react'
+import { RotateCcw, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -322,86 +322,32 @@ export function SettingsDialog({
           </TabsContent>
 
           
-          {/* -------------------------------------------- agents (subscription-only) */}
-          <TabsContent value="ai" className="pixelforge-scroll min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pr-1 pt-2">
-            <section className="rounded-lg border border-frost-900/60 bg-[linear-gradient(135deg,rgba(20,184,166,0.10),rgba(30,41,59,0.30))] p-3">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <div className="grid size-8 shrink-0 place-items-center rounded-md border border-frost-400/25 bg-frost-400/10 text-frost-300">
-                  <Cable className="size-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-mono text-sm text-zinc-100">Connect your AI workspace</p>
-                  <p className="mt-1 font-mono text-[10px] leading-relaxed text-zinc-400">
-                    PixelForge provides the local pixel-art tools; your IDE provides the AI model. Connect Cursor, Claude Code, Codex, Windsurf, Antigravity, or any MCP-compatible assistant below.
-                  </p>
-                </div>
-              </div>
-              <ol className="mt-3 grid gap-1.5 sm:grid-cols-3" aria-label="AI connection steps">
-                {[
-                  ['1', 'Enable MCP', 'Runs a local-only bridge on 127.0.0.1.'],
-                  ['2', 'Pick profile', 'Compact (28 tools) saves ~65% token overhead.'],
-                  ['3', 'Connect IDE', 'Use 1-Click IDE Setup or copy a pairing code.'],
-                ].map(([step, title, detail]) => (
-                  <li key={step} className="flex min-w-0 gap-2 rounded-md border border-zinc-800/80 bg-zinc-950/45 p-2">
-                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-frost-400/15 font-mono text-[10px] font-semibold text-frost-200">{step}</span>
-                    <span className="min-w-0">
-                      <span className="block font-mono text-[10px] text-zinc-200">{title}</span>
-                      <span className="block font-mono text-[9px] leading-snug text-zinc-500">{detail}</span>
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-            <div className="rounded-lg border border-sky-900/60 bg-sky-950/20 p-2.5">
-              <div className="flex min-w-0 items-start gap-2">
-                <Bot className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
-                <div className="min-w-0">
-                  <p className="font-mono text-xs text-zinc-100">Agents use your IDE subscription — zero hidden keys</p>
-                  <p className="mt-1 break-words font-mono text-[10px] leading-relaxed text-zinc-400">
-                    PixelForge does not require separate API keys or paid image credits. Connect your
-                    coding agent (Cursor, Claude Code, Codex, Windsurf, Antigravity — any MCP client)
-                    to the local MCP server below and it drives the exact same local editor tools:
-                    pixels, layers, animation presets, procedural VFX, and visual inspection.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="mt-2 rounded-lg border border-teal-900/60 bg-teal-950/20 p-2.5">
-              <div className="flex min-w-0 items-start gap-2">
-                <Brain className="mt-0.5 h-4 w-4 shrink-0 text-teal-400" />
-                <div className="min-w-0">
-                  <p className="font-mono text-xs text-zinc-100">Deterministic Brain features stay in-app</p>
-                  <p className="mt-1 break-words font-mono text-[10px] leading-relaxed text-zinc-400">
-                    The Brain Panel interpreter, auto-enhance, learned preferences and agent task
-                    board run entirely on this machine — no model, no key, no cost. Planning-style
-                    reasoning is available by asking your connected IDE agent; it reads the project
-                    and proposes work through the same task board.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 rounded-md border border-emerald-900/50 bg-emerald-950/15 px-2.5 py-2 font-mono text-[10px] leading-relaxed text-emerald-100/85">
-              <ShieldCheck className="size-3.5 shrink-0 text-emerald-300" />
-              A paired agent can control PixelForge only. It cannot access unrelated files or system settings.
+          {/* -------------------------------------------- AI connection (MCP) */}
+          <TabsContent value="ai" className="pixelforge-scroll min-h-0 min-w-0 flex-1 space-y-2.5 overflow-y-auto overflow-x-hidden pr-1 pt-2.5">
+            <div className="flex items-start gap-2 rounded-lg border border-teal-900/50 bg-teal-950/15 px-3 py-2 font-mono text-[10px] leading-relaxed text-zinc-300">
+              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-teal-400" />
+              <p className="min-w-0">
+                Connect Cursor, Claude Code, Codex, Windsurf, Antigravity, or any MCP client using your existing IDE subscription — local-only (<code className="text-zinc-200">127.0.0.1</code>), zero extra API keys, scoped strictly to PixelForge.
+              </p>
             </div>
             <McpConnections />
           </TabsContent>
 
           {/* -------------------------------------------------- shortcuts */}
-<TabsContent value="shortcuts" className="pixelforge-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pt-3">
+          <TabsContent value="shortcuts" className="pixelforge-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pt-3">
             <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
               <div className="space-y-2">
                 <p className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">Tools</p>
                 <ShortcutItem action="Pencil / Eraser / Shade" keys={['B', 'E', 'H']} />
                 <ShortcutItem action="Fill / Bayer gradient" keys={['F', 'V']} />
                 <ShortcutItem action="Line / Rect / Ellipse" keys={['L', 'R', 'C']} />
+                <ShortcutItem action="Rect / Ellipse fill toggle" keys={['Shift+drag']} />
                 <ShortcutItem action="Pixel-perfect Vector" keys={['N']} />
                 <ShortcutItem action="Select / Magic wand" keys={['S', 'U']} />
                 <ShortcutItem action="Eyedropper / Move layer" keys={['I', 'M']} />
                 <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">Brush &amp; Shade</p>
-                <ShortcutItem action="Brush size (direct)" keys={['1', '–', '8']} />
-                <ShortcutItem action="Brush size − / + (Aseprite-style)" keys={['[', ']']} />
-                <ShortcutItem action="Scroll on brush button" keys={['wheel']} />
+                <ShortcutItem action="Brush size (direct)" keys={['1–8']} />
+                <ShortcutItem action="Brush size − / +" keys={['[', ']']} />
                 <ShortcutItem action="Shade invert (lighten / darken)" keys={['right-click', 'Shift']} />
                 <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">Colors &amp; Symmetry</p>
                 <ShortcutItem action="Swap primary / secondary" keys={['X']} />
@@ -421,22 +367,23 @@ export function SettingsDialog({
                 <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">Animation</p>
                 <ShortcutItem action="Play / pause" keys={['Space']} />
                 <ShortcutItem action="Prev / next frame" keys={[',', '.']} />
-                <ShortcutItem action="New frame" keys={['Alt+N']} />
-                <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">View</p>
+                <ShortcutItem action="New empty frame" keys={['Alt+N']} />
+                <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">View &amp; Panels</p>
                 <ShortcutItem action="Toggle grid / onion skin" keys={['G', 'O']} />
-                <ShortcutItem action="Toggle palette panel" keys={['P']} />
-                <ShortcutItem action="Clips Contact Sheet (compare all)" keys={['Shift+C']} />
-                <ShortcutItem action="Collapse frames strip" keys={['T']} />
-                <ShortcutItem action="Zoom in / out" keys={['+', '–']} />
+                <ShortcutItem action="Toggle palette / frames strip" keys={['P', 'T']} />
+                <ShortcutItem action="Open Brain panel" keys={['Ctrl+Shift+B']} />
+                <ShortcutItem action="Clips Contact Sheet" keys={['Shift+C']} />
+                <ShortcutItem action="Zoom in / out" keys={['+', '−', 'wheel']} />
                 <ShortcutItem action="Fit &amp; center canvas" keys={['0', 'Ctrl+0']} />
                 <ShortcutItem action="Pan canvas" keys={['middle drag']} />
-                <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">Project &amp; Selection</p>
-                <ShortcutItem action="Undo / Redo" keys={['Ctrl+Z', 'Ctrl+Shift+Z / Ctrl+Y']} />
-                <ShortcutItem action="Save" keys={['Ctrl+S']} />
-                <ShortcutItem action="Deselect / Clear active node" keys={['Esc']} />
+                <p className="pt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">Project, Selection &amp; AI</p>
+                <ShortcutItem action="Undo / Redo" keys={['Ctrl+Z', 'Ctrl+Shift+Z', 'Ctrl+Y']} />
+                <ShortcutItem action="Save project" keys={['Ctrl+S']} />
+                <ShortcutItem action="Cancel stroke / deselect / close" keys={['Esc']} />
                 <ShortcutItem action="Delete selection" keys={['Del', 'Backspace']} />
                 <ShortcutItem action="Nudge selection (1px / 4px)" keys={['arrows', 'Shift+arrows']} />
-                <ShortcutItem action="Copy / Cut / Paste" keys={['Ctrl+C', 'Ctrl+X', 'Ctrl+V']} />
+                <ShortcutItem action="Copy / Cut / Paste selection" keys={['Ctrl+C', 'Ctrl+X', 'Ctrl+V']} />
+                <ShortcutItem action="AI Before/After wipe split" keys={['←', '→', 'Esc']} />
               </div>
             </div>
           </TabsContent>

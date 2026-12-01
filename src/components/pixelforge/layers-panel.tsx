@@ -92,19 +92,22 @@ const LayerThumb = memo(function LayerThumb({
   w,
   h,
   tick,
+  visible,
 }: {
   layer: Layer
   cel: Cel | undefined
   w: number
   h: number
   tick: number
+  visible: boolean
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
+    if (!visible) return
     const canvas = ref.current
     if (!canvas) return
     renderCelScaled(canvas, layer, cel, w, h)
-  }, [layer, cel, w, h, tick])
+  }, [visible, layer, cel, w, h, tick])
   return (
     <canvas
       ref={ref}
@@ -117,25 +120,29 @@ const LayerThumb = memo(function LayerThumb({
 })
 
 const FrameChip = memo(function FrameChip({
-  clip,
+  clipId,
+  layers,
   frame,
   index,
   active,
   w,
   h,
   tick,
+  visible,
   onClick,
   onDragStartFrame,
   onDropFrame,
   dropBefore,
 }: {
-  clip: Clip
+  clipId: string
+  layers: Layer[]
   frame: Frame
   index: number
   active: boolean
   w: number
   h: number
   tick: number
+  visible: boolean
   onClick: () => void
   /** drag source: registers which frame (clipId + index) started the drag */
   onDragStartFrame: (clipId: string, index: number) => void
@@ -146,10 +153,11 @@ const FrameChip = memo(function FrameChip({
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
+    if (!visible) return
     const canvas = ref.current
     if (!canvas) return
-    renderFrameScaled(canvas, clip, frame, w, h)
-  }, [clip, frame, w, h, tick])
+    renderFrameScaled(canvas, { layers }, frame, w, h)
+  }, [visible, layers, frame, w, h, tick])
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -159,8 +167,8 @@ const FrameChip = memo(function FrameChip({
           draggable
           onDragStart={(e) => {
             e.dataTransfer.effectAllowed = 'move'
-            e.dataTransfer.setData('text/pixelforge-frame', `${clip.id}:${index}`)
-            onDragStartFrame(clip.id, index)
+            e.dataTransfer.setData('text/pixelforge-frame', `${clipId}:${index}`)
+            onDragStartFrame(clipId, index)
           }}
           onDragOver={(e) => {
             e.preventDefault()
@@ -168,7 +176,7 @@ const FrameChip = memo(function FrameChip({
           }}
           onDrop={(e) => {
             e.preventDefault()
-            onDropFrame(clip.id, index)
+            onDropFrame(clipId, index)
           }}
           className={`relative shrink-0 rounded border p-0.5 transition-colors ${
             active
@@ -197,7 +205,9 @@ export function LayersPanel() {
   const project = useEditor((s) => s.project)
   const docVersion = useEditor((s) => s.docVersion)
   const activeClipId = useEditor((s) => s.activeClipId)
+  const rightTab = useEditor((s) => s.rightTab)
   const renderTick = useEditor((s) => s.renderTick)
+  const isLayersVisible = rightTab === 'layers'
   const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
   const activeLayerId = useEditor((s) => s.activeLayerId)
   const selectLayer = useEditor((s) => s.selectLayer)
@@ -251,14 +261,15 @@ export function LayersPanel() {
   const active = clip.layers.find((l) => l.id === activeLayerId) ?? clip.layers.at(-1)
 
   const craftReport = useMemo<PixelCraftReport | null>(() => {
-    if (!craftOpen && !craftPinned) return null
+    if (!craftPinned && (!craftOpen || !isLayersVisible)) return null
+    void docVersion
     return analyzePixelCraft({
       buffer: composeFrameRgba(project, clip, frame),
       width: project.width,
       height: project.height,
       lighting: project.settings.styleProfile?.lighting ?? 'top-left',
     })
-  }, [craftOpen, craftPinned, project, clip, frame, renderTick])
+  }, [craftOpen, craftPinned, isLayersVisible, project, clip, frame, docVersion])
 
   // Sync live Craft Check defect locations directly onto the canvas stage
   useEffect(() => {
@@ -510,13 +521,15 @@ export function LayersPanel() {
               return clip.frames.map((f, i) => (
                 <FrameChip
                   key={f.id}
-                  clip={clip}
+                  clipId={clip.id}
+                  layers={clip.layers}
                   frame={f}
                   index={i}
                   active={i === clampedFrameIdx}
                   w={project.width}
                   h={project.height}
-                  tick={i === clampedFrameIdx || hasLinkedLayer ? renderTick : docVersion}
+                  tick={i === clampedFrameIdx || hasLinkedLayer ? renderTick : 0}
+                  visible={isLayersVisible}
                   onClick={() => selectFrame(i)}
                   onDragStartFrame={(clipId, idx) => setDragSrc({ clipId, index: idx })}
                   onDropFrame={(targetClipId, targetIndex) => {
@@ -584,7 +597,7 @@ export function LayersPanel() {
                 >
                   {layer.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 text-zinc-400" />}
                 </button>
-                <LayerThumb layer={layer} cel={frame.cels[layer.id]} w={project.width} h={project.height} tick={isActive ? renderTick : docVersion} />
+                <LayerThumb layer={layer} cel={frame.cels[layer.id]} w={project.width} h={project.height} tick={isActive ? renderTick : 0} visible={isLayersVisible} />
                 {renaming === layer.id ? (
                   <Input
                     autoFocus

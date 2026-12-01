@@ -86,7 +86,7 @@ export declare function composeSheetRgba(project: Project, clip: Clip, opts: She
     rgba: Uint8ClampedArray;
     layout: SheetLayout;
 };
-/** Crisp nearest-neighbor integer upscale (scale 1..8) — never blurs or mutates source. */
+/** Crisp nearest-neighbor integer upscale (scale 1..16) — never blurs or mutates source. */
 export declare function upscaleRgbaNearest(src: Uint8ClampedArray, w: number, h: number, scale: number): Uint8ClampedArray;
 export interface AtlasOptions {
     /** 0 (default) = one horizontal row per clip; >0 wraps long clips at N columns while starting each clip on a fresh row. */

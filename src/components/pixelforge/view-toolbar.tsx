@@ -189,10 +189,10 @@ export function ViewToolbar({
   }
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = rootRef.current
-    if (el?.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
     dragRef.current = null
     setDragging(false)
+    const el = rootRef.current
+    if (el?.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
   }
 
   const anchorClass = pos ? '' : 'bottom-3 right-3'
@@ -229,6 +229,8 @@ export function ViewToolbar({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onLostPointerCapture={onPointerUp}
     >
       <Tooltip>
         <TooltipTrigger asChild>

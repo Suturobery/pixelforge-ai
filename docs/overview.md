@@ -171,13 +171,13 @@ These are absent from the code today, not merely turned off:
 
 | Component | Path | Stack | Version |
 | --- | --- | --- | --- |
-| Desktop shell | `apps/desktop` | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11 | `0.9.10` |
-| Editor UI (renderer) | `src/` | Next.js 16.4.6, React 19, Tailwind CSS 4, Zustand 5, Radix UI | `0.9.10` (root `package.json`) |
-| Editor core | `packages/core` | Pure TypeScript, zero dependencies | `@pixelforge/core` `0.9.10` |
+| Desktop shell | `apps/desktop` | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11 | `0.9.11` |
+| Editor UI (renderer) | `src/` | Next.js 16.4.6, React 19, Tailwind CSS 4, Zustand 5, Radix UI | `0.9.11` (root `package.json`) |
+| Editor core | `packages/core` | Pure TypeScript, zero dependencies | `@pixelforge/core` `0.9.11` |
 | MCP server | `mini-services/mcp-server` | Bun, `@modelcontextprotocol/server` 2.4.0, zod 4 | `@pixelforge/mcp-server` `1.0.0` |
 | Database | `prisma/schema.prisma` | SQLite through Prisma 6.11 | — |
 
-The desktop, renderer, and core package manifests (plus `CORE_VERSION`) are unified at `0.9.10`;
+The desktop, renderer, and core package manifests (plus `CORE_VERSION`) are unified at `0.9.11`;
 the MCP server package has its own `1.0.0` manifest version.
 
 ## Quick start
@@ -239,7 +239,7 @@ and `apps/desktop` (npm). They are not a workspace.
 
 ## History
 
-For the complete release history through `v0.9.10`, see [`CHANGELOG.md`](../CHANGELOG.md). Major milestones:
+For the complete release history through `v0.9.11`, see [`CHANGELOG.md`](../CHANGELOG.md). Major milestones:
 
 | Version | What landed |
 | --- | --- |

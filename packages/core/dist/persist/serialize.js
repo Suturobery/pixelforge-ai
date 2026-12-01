@@ -142,7 +142,13 @@ async function serializeTrashEntry(entry, index, ctx) {
         const cels = {};
         for (const layer of Object.keys(item.frame.cels)) {
             const cel = item.frame.cels[layer];
-            cels[layer] = await ctx.put((0, paths_1.trashCelSrc)(index, item.frame.id, layer), cel.buffer);
+            const celEntry = await ctx.put((0, paths_1.trashCelSrc)(index, item.frame.id, layer), cel.buffer);
+            const vectors = (0, vectors_1.cloneVectorShapes)(cel.vectors);
+            cels[layer] = {
+                ...celEntry,
+                ...(cel.linked ? { linked: true } : {}),
+                ...(vectors ? { vectors } : {}),
+            };
         }
         const frame = {
             id: item.frame.id,
@@ -159,7 +165,13 @@ async function serializeTrashEntry(entry, index, ctx) {
     if (item.kind === 'layer') {
         const celsByFrameId = {};
         for (const [frameId, cel] of Object.entries(item.celsByFrameId)) {
-            celsByFrameId[frameId] = await ctx.put((0, paths_1.trashCelSrc)(index, frameId, item.layer.id), cel.buffer);
+            const celEntry = await ctx.put((0, paths_1.trashCelSrc)(index, frameId, item.layer.id), cel.buffer);
+            const vectors = (0, vectors_1.cloneVectorShapes)(cel.vectors);
+            celsByFrameId[frameId] = {
+                ...celEntry,
+                ...(cel.linked ? { linked: true } : {}),
+                ...(vectors ? { vectors } : {}),
+            };
         }
         return {
             id: entry.id,
@@ -226,32 +238,48 @@ async function projectFromSerialized(doc, celBytes, opts = {}) {
                 cels: await restoreCelMap(clipJson.id, clipJson.layers, frameJson, fi),
             });
         }
-        // Linked re-share (C2): all frames of a linked layer must reference ONE
-        // shared src — decode it once and assign the SAME buffer object.
+        // Linked re-share (C2): all frames of a linked layer share ONE buffer and
+        // cel state. If the linked layer is sparse (some or all frames omitted its
+        // cel), reuse the decoded shared buffer or allocate a blank one instead of
+        // throwing MISSING_ENTRY.
         for (const layer of clipJson.layers) {
             if (!layer.linked)
                 continue;
             const sharedSrc = (0, paths_1.sharedCelSrc)(clipJson.id, layer.id);
-            const bytes = celBytes(sharedSrc);
-            if (!bytes) {
-                throw new errors_1.PersistError('MISSING_ENTRY', `linked layer "${layer.id}" of clip "${clipJson.id}" expects "${sharedSrc}" which is absent`, { entry: sharedSrc });
-            }
-            const png = await (0, png_1.decodePng)(bytes, sharedSrc);
-            if (png.width !== doc.width || png.height !== doc.height) {
-                throw new errors_1.PersistError('DECODE_FAILED', `shared cel "${sharedSrc}" dimensions mismatch`, {
-                    entry: sharedSrc,
-                });
-            }
-            const sharedBuffer = png.rgba;
+            let sharedBuffer = decodeCache.get(sharedSrc);
+            let sharedVectors;
             for (const frame of frames) {
                 const cel = frame.cels[layer.id];
                 if (cel) {
-                    cel.buffer = sharedBuffer;
-                    cel.linked = true;
+                    if (!sharedBuffer)
+                        sharedBuffer = cel.buffer;
+                    if (!sharedVectors && cel.vectors && cel.vectors.length > 0)
+                        sharedVectors = cel.vectors;
+                }
+            }
+            if (!sharedBuffer) {
+                const bytes = celBytes(sharedSrc);
+                if (bytes) {
+                    const png = await (0, png_1.decodePng)(bytes, sharedSrc);
+                    if (png.width !== doc.width || png.height !== doc.height) {
+                        throw new errors_1.PersistError('DECODE_FAILED', `shared cel "${sharedSrc}" dimensions mismatch`, {
+                            entry: sharedSrc,
+                        });
+                    }
+                    sharedBuffer = png.rgba;
+                    decodeCache.set(sharedSrc, sharedBuffer);
                 }
                 else {
-                    frame.cels[layer.id] = { buffer: sharedBuffer, linked: true };
+                    sharedBuffer = new Uint8ClampedArray(doc.width * doc.height * 4);
                 }
+            }
+            const sharedCel = {
+                buffer: sharedBuffer,
+                linked: true,
+                ...(sharedVectors ? { vectors: sharedVectors } : {}),
+            };
+            for (const frame of frames) {
+                frame.cels[layer.id] = sharedCel;
             }
         }
         clips.push({
@@ -306,7 +334,12 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
     if (item.kind === 'frame') {
         const cels = {};
         for (const [layerId, celJson] of Object.entries(item.frame.cels)) {
-            cels[layerId] = { buffer: await decodeTrash(celJson.src), linked: celJson.linked === true };
+            const vectors = (0, vectors_1.cloneVectorShapes)(celJson.vectors);
+            cels[layerId] = {
+                buffer: await decodeTrash(celJson.src),
+                linked: celJson.linked === true,
+                ...(vectors ? { vectors } : {}),
+            };
         }
         return {
             id: entry.id,
@@ -323,8 +356,14 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
     if (item.kind === 'layer') {
         const celsByFrameId = {};
         for (const [frameId, celJson] of Object.entries(item.celsByFrameId)) {
-            celsByFrameId[frameId] = { buffer: await decodeTrash(celJson.src), linked: celJson.linked === true };
+            const vectors = (0, vectors_1.cloneVectorShapes)(celJson.vectors);
+            celsByFrameId[frameId] = {
+                buffer: await decodeTrash(celJson.src),
+                linked: celJson.linked === true,
+                ...(vectors ? { vectors } : {}),
+            };
         }
+        const mods = (0, modifiers_1.cloneLayerModifiers)(item.layer.modifiers);
         return {
             id: entry.id,
             label: entry.label,
@@ -333,7 +372,7 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
                 kind: 'layer',
                 clipId: item.clipId,
                 layerIndex: item.layerIndex,
-                layer: { ...item.layer },
+                layer: { ...item.layer, ...(mods ? { modifiers: mods } : {}) },
                 celsByFrameId,
             },
         };
@@ -344,7 +383,12 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
     for (const frameJson of clipJson.frames) {
         const cels = {};
         for (const [layerId, celJson] of Object.entries(frameJson.cels)) {
-            cels[layerId] = { buffer: await decodeTrash(celJson.src), linked: celJson.linked === true };
+            const vectors = (0, vectors_1.cloneVectorShapes)(celJson.vectors);
+            cels[layerId] = {
+                buffer: await decodeTrash(celJson.src),
+                linked: celJson.linked === true,
+                ...(vectors ? { vectors } : {}),
+            };
         }
         frames.push({ id: frameJson.id, durationMs: frameJson.durationMs, cels });
     }
@@ -353,13 +397,24 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
         if (!layer.linked)
             continue;
         let shared = null;
+        let sharedVectors;
         for (const frame of frames) {
             const cel = frame.cels[layer.id];
             if (cel) {
                 if (!shared)
                     shared = cel.buffer;
-                cel.buffer = shared;
-                cel.linked = true;
+                if (!sharedVectors && cel.vectors && cel.vectors.length > 0)
+                    sharedVectors = cel.vectors;
+            }
+        }
+        if (shared) {
+            const sharedCel = {
+                buffer: shared,
+                linked: true,
+                ...(sharedVectors ? { vectors: sharedVectors } : {}),
+            };
+            for (const frame of frames) {
+                frame.cels[layer.id] = sharedCel;
             }
         }
     }

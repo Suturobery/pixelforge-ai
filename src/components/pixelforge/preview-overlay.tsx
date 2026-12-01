@@ -86,6 +86,11 @@ export function PreviewOverlay() {
   const renderTick = useEditor((s) => s.renderTick)
   const clip = getActiveClip(useEditor.getState())
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const clockFrameRef = useRef(0)
+
+  // Timing signature only changes when clip fps/loop/frame count/durations change —
+  // painting pixels on a frame NEVER tears down or restarts the PlaybackClock!
+  const timingSignature = `${clip.id}:${clip.fps}:${clip.loop ? 1 : 0}:${clip.loopMode ?? 'forward'}:${clip.frames.map((f) => f.durationMs).join(',')}`
 
   // `size` is the longest preview edge, never a forced square. This keeps a
   // 16×32 character, a 64×16 strip and a square canvas all pixel-correct.
@@ -110,6 +115,7 @@ export function PreviewOverlay() {
     // Editor playback: MIRROR the shared playhead — zero timing of its own,
     // guaranteed synchronized with the timeline (Task 6 §6).
     if (editorPlaying || !loopOn) {
+      clockFrameRef.current = activeFrameIndex
       drawAt(activeFrameIndex)
       return
     }
@@ -117,15 +123,18 @@ export function PreviewOverlay() {
     // PlaybackClock implementation the timeline uses (own instance; always
     // loops so the "finished animation" view never freezes). Skip the 60fps
     // rAF loop completely on 1-frame clips and pause while the tab/window is hidden.
-    const cycle = buildPlaybackCycle({ ...clip, loop: true })
+    const liveClip = getActiveClip(useEditor.getState())
+    const cycle = buildPlaybackCycle({ ...liveClip, loop: true })
     if (cycle.totalMs <= 0 || cycle.entries.length <= 1) {
+      clockFrameRef.current = activeFrameIndex
       drawAt(activeFrameIndex)
       return
     }
     const clock = new PlaybackClock(cycle)
     let raf = 0
     let last = performance.now()
-    drawAt(clock.currentFrame())
+    clockFrameRef.current = clock.currentFrame()
+    drawAt(clockFrameRef.current)
     const tick = (now: number) => {
       if (document.hidden) {
         raf = 0
@@ -134,7 +143,10 @@ export function PreviewOverlay() {
       const delta = Math.min(now - last, 1000)
       last = now
       const t = clock.tick(delta)
-      if (t.changed) drawAt(t.frame)
+      if (t.changed) {
+        clockFrameRef.current = t.frame
+        drawAt(t.frame)
+      }
       raf = requestAnimationFrame(tick)
     }
     const startLoop = () => {
@@ -158,7 +170,18 @@ export function PreviewOverlay() {
       document.removeEventListener('visibilitychange', onVisibility)
       if (raf) cancelAnimationFrame(raf)
     }
-  }, [open, loopOn, editorPlaying, project, activeClipId, activeFrameIndex, renderTick, clip])
+  }, [open, loopOn, editorPlaying, activeClipId, activeFrameIndex, timingSignature])
+
+  // Live pixel updates during strokes/edits redraw ONLY the current frame without restarting PlaybackClock
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !open) return
+    const st = useEditor.getState()
+    const c = getActiveClip(st)
+    const idx = editorPlaying || !loopOn ? activeFrameIndex : clockFrameRef.current
+    const frame = c.frames[Math.min(Math.max(0, idx), c.frames.length - 1)]
+    if (frame) renderFrameScaled(canvas, c, frame, st.project.width, st.project.height)
+  }, [open, renderTick, project, activeClipId, activeFrameIndex, editorPlaying, loopOn])
 
   // ------------------------------------------------------ position helpers
   const clampXY = useCallback((x: number, y: number, w: number, h: number) => {

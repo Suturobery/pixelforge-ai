@@ -418,4 +418,10 @@ function validateCelSrcOnly(cel, path, _expectedPrefix, add) {
     catch (err) {
         add(`${path}.src`, err instanceof Error ? err.message : 'unsafe cel path', 'UNSAFE_PATH');
     }
+    const vectors = cel.vectors;
+    if (vectors !== undefined) {
+        const vecErr = (0, vectors_1.validateVectorShapes)(vectors);
+        if (vecErr)
+            add(`${path}.vectors`, vecErr);
+    }
 }

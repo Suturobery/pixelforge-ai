@@ -163,7 +163,10 @@ function recordsToLines(records) {
 function linesToRecords(lines) {
     const records = [];
     let corruptLines = 0;
-    for (const line of lines) {
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line)
+            continue;
         try {
             const parsed = decodeJsonSafe(line);
             if (parsed &&

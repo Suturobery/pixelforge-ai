@@ -117,51 +117,72 @@ interface ResolvedReference {
 }
 
 /** Decode the saved reference (embedded PNG or project frame) into pixels. */
-function useResolvedReference(profile: StyleProfile, project: ReturnType<typeof useEditor.getState>['project']) {
+function useResolvedReference(
+  profile: StyleProfile,
+  project: ReturnType<typeof useEditor.getState>['project'],
+  enabled: boolean,
+) {
   const ref = profile.references[0] ?? null
+  const pngBase64 = ref?.pngBase64 ?? null
+  const refLabel = ref?.label ?? ''
+  const refClipId = ref?.clipId ?? ''
+  const refFrameId = ref?.frameId ?? ''
   const key = ref
-    ? ref.pngBase64
-      ? `png:${ref.width}:${ref.label}:${ref.pngBase64.length}:${ref.pngBase64.slice(0, 24)}`
-      : `frame:${ref.clipId}:${ref.frameId}`
+    ? pngBase64
+      ? `png:${ref.width}:${refLabel}:${pngBase64.length}:${pngBase64.slice(0, 24)}`
+      : `frame:${refClipId}:${refFrameId}`
     : 'none'
   const [state, setState] = useState<{ key: string; value: ResolvedReference | null }>({ key: '', value: null })
-  if (state.key !== key) {
-    setState({ key, value: null })
-  }
+  const decodedPngKeyRef = useRef<string | null>(null)
+
   useEffect(() => {
-    if (!ref) return
+    if (!enabled || !ref) return
     let cancelled = false
-    if (ref.pngBase64) {
-      const bin = atob(ref.pngBase64)
-      const bytes = new Uint8Array(bin.length)
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-      void decodePng(bytes).then((img) => {
-        if (!cancelled) setState({ key, value: { label: ref.label, width: img.width, height: img.height, buffer: img.rgba, png: bytes } })
-      }).catch(() => {
-        if (!cancelled) setState({ key, value: null })
-      })
+    if (pngBase64) {
+      if (decodedPngKeyRef.current === key) return
+      let bytes: Uint8Array
+      try {
+        const bin = atob(pngBase64)
+        bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      } catch {
+        return
+      }
+      void decodePng(bytes)
+        .then((img) => {
+          if (cancelled) return
+          decodedPngKeyRef.current = key
+          setState({ key, value: { label: refLabel, width: img.width, height: img.height, buffer: img.rgba, png: bytes } })
+        })
+        .catch(() => {
+          if (!cancelled) setState({ key, value: null })
+        })
       return () => {
         cancelled = true
       }
     }
-    const clip = project.clips.find((c) => c.id === ref.clipId)
-    const frame = clip?.frames.find((f) => f.id === ref.frameId) ?? clip?.frames[0]
+    decodedPngKeyRef.current = null
+    const clip = project.clips.find((c) => c.id === refClipId)
+    const frame = clip?.frames.find((f) => f.id === refFrameId) ?? clip?.frames[0]
     if (!clip || !frame) return
     try {
       const rgba = composeFrameRgba(project, clip, frame)
-      void encodePng(project.width, project.height, rgba).then((png) => {
-        if (!cancelled) setState({ key, value: { label: ref.label, width: project.width, height: project.height, buffer: rgba, png } })
-      }).catch(() => {
-        if (!cancelled) setState({ key, value: null })
-      })
+      void encodePng(project.width, project.height, rgba)
+        .then((png) => {
+          if (!cancelled) setState({ key, value: { label: refLabel, width: project.width, height: project.height, buffer: rgba, png } })
+        })
+        .catch(() => {
+          if (!cancelled) setState({ key, value: null })
+        })
     } catch {
       /* composition failure (dangling clip) — reference stays unavailable */
     }
     return () => {
       cancelled = true
     }
-  }, [key, project, ref])
-  return state.value
+  }, [enabled, key, pngBase64, refLabel, refClipId, refFrameId, project, ref])
+
+  return ref && state.key === key ? state.value : null
 }
 
 function CheckRow({ check }: { check: StyleCheck }) {
@@ -238,14 +259,16 @@ type Sketch = ReferenceCandidate['original']
 type ReviewedCandidate = ReferenceCandidate & { sketch: Sketch | null }
 
 function ReferencePanel() {
+  const isActiveTab = useEditor((s) => s.rightTab === 'reference')
   const project = useEditor((s) => s.project)
   const setStyleProfile = useEditor((s) => s.setStyleProfile)
   const importCandidateAsLayer = useEditor((s) => s.importCandidateAsLayer)
   const referenceDraft = useEditor((s) => s.referenceDraft)
+  const setReferenceDraft = useEditor((s) => s.setReferenceDraft)
   const { toast } = useToast()
 
   const profile: StyleProfile = project.settings.styleProfile ?? defaultStyleProfile()
-  const resolvedRef = useResolvedReference(profile, project)
+  const resolvedRef = useResolvedReference(profile, project, isActiveTab)
 
   const [brief, setBrief] = useState('')
   const [candidates, setCandidates] = useState<ReviewedCandidate[]>([])
@@ -260,21 +283,31 @@ function ReferencePanel() {
   const referenceFileRef = useRef<HTMLInputElement | null>(null)
 
   const [adoptedRefDraft, setAdoptedRefDraft] = useState<string | null>(null)
+  const [shouldGuideNoRef, setShouldGuideNoRef] = useState(false)
   if (referenceDraft && adoptedRefDraft !== referenceDraft) {
     setAdoptedRefDraft(referenceDraft)
     setBrief(referenceDraft)
+    setShouldGuideNoRef(true)
+  } else if (!referenceDraft && adoptedRefDraft !== null) {
+    setAdoptedRefDraft(null)
   }
+
+  useEffect(() => {
+    if (referenceDraft && adoptedRefDraft === referenceDraft) {
+      setReferenceDraft(null)
+    }
+  }, [referenceDraft, adoptedRefDraft, setReferenceDraft])
 
   const guidedNoRefRef = useRef(false)
   useEffect(() => {
-    if (adoptedRefDraft && !profile.references[0] && !guidedNoRefRef.current) {
+    if (shouldGuideNoRef && !profile.references[0] && !guidedNoRefRef.current) {
       guidedNoRefRef.current = true
       toast({
         title: 'No approved reference yet',
         description: 'Import a reference image (PNG, JPG, WebP, GIF) or pick a clip frame in section 2 — the label stays prefilled.',
       })
     }
-  }, [adoptedRefDraft, profile.references, toast])
+  }, [shouldGuideNoRef, profile.references, toast])
 
   const patchProfile = (patch: Partial<StyleProfile>) => {
     setStyleProfile({ ...cloneStyleProfile(profile), ...patch })

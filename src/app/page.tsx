@@ -22,7 +22,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { importAseprite } from '@pixelforge/core'
-import { useEditor, type RightTab } from '@/lib/pixelforge/store'
+import { getBus, useEditor, type RightTab } from '@/lib/pixelforge/store'
 import { confirmDialog } from '@/components/ui/confirm-dialog'
 import {
   hydrateDesktopSettings,
@@ -248,6 +248,7 @@ function RightDock({ mobile }: { mobile: boolean }) {
           aria-label="Resize panel dock"
           className="absolute left-0 top-0 h-full w-1 cursor-col-resize touch-none hover:bg-teal-500/40"
           onPointerDown={(e) => {
+            if (e.button !== 0) return
             dragRef.current = { startX: e.clientX, startW: rightWidth }
             e.currentTarget.setPointerCapture(e.pointerId)
           }}
@@ -255,8 +256,24 @@ function RightDock({ mobile }: { mobile: boolean }) {
             const d = dragRef.current
             if (!d) return
             setRightWidth(d.startW - (e.clientX - d.startX))
+            const actualW = useEditor.getState().rightWidth
+            const isWide = actualW >= 500
+            setExpanded((cur) => (cur === isWide ? cur : isWide))
+            if (!isWide) preExpandWidth.current = actualW
           }}
-          onPointerUp={() => {
+          onPointerUp={(e) => {
+            dragRef.current = null
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId)
+            }
+          }}
+          onPointerCancel={(e) => {
+            dragRef.current = null
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId)
+            }
+          }}
+          onLostPointerCapture={() => {
             dragRef.current = null
           }}
         />
@@ -266,8 +283,21 @@ function RightDock({ mobile }: { mobile: boolean }) {
   )
 }
 
+/** True when all dragged files are raster images (handled by CanvasStage, not the Aseprite drop modal). */
+function isLikelyImageDrag(dt: DataTransfer | null): boolean {
+  if (!dt?.items || dt.items.length === 0) return false
+  let sawFile = false
+  for (const item of Array.from(dt.items)) {
+    if (item.kind !== 'file') continue
+    sawFile = true
+    if (!item.type.startsWith('image/')) return false
+  }
+  return sawFile
+}
+
 export default function Home() {
   const dirty = useEditor((s) => s.dirty)
+  const docVersion = useEditor((s) => s.docVersion)
   const autosave = useEditor((s) => s.autosave)
   const autosaveDelay = useAppSettings((s) => s.autosaveDelay)
   const uiTextScale = useAppSettings((s) => s.uiTextScale)
@@ -289,14 +319,26 @@ export default function Home() {
   // path here: an untitled desktop project has no file target yet, and manual
   // Save correctly opens a folder picker. Autosave simply waits for the user
   // to choose a file once, so Resize and every other edit stay picker-free.
+  // Tracking `docVersion` ensures rapid edits debounce from the LAST edit and
+  // re-arms autosave after any transient failure while `dirty` stays true.
   useEffect(() => {
     if (!autosave || !dirty) return
-    const t = setTimeout(() => {
+    void docVersion
+    let t: ReturnType<typeof setTimeout> | null = null
+    const delay = Math.max(500, autosaveDelay)
+    const run = () => {
+      if (getBus().activeStroke) {
+        t = setTimeout(run, 1000)
+        return
+      }
       if (isDesktop()) void autosaveProjectFile()
       else void save(true)
-    }, Math.max(500, autosaveDelay))
-    return () => clearTimeout(t)
-  }, [autosave, dirty, autosaveDelay, save])
+    }
+    t = setTimeout(run, delay)
+    return () => {
+      if (t !== null) clearTimeout(t)
+    }
+  }, [autosave, dirty, docVersion, autosaveDelay, save])
 
   // MCP editor bridge (renderer ⇄ mini-services/mcp-server) + desktop settings
   // vault hydrate/write-through. Browser-safe: both are no-ops outside their
@@ -311,6 +353,21 @@ export default function Home() {
   // empty canvas with the user's Canvas defaults (size, clip FPS, palette).
   const { toast } = useToast()
   const [aseDragOver, setAseDragOver] = useState(false)
+  const dragDepthRef = useRef(0)
+
+  // Always clear drag-over modal if a drag ends outside or window loses focus
+  useEffect(() => {
+    const clearDrag = () => {
+      dragDepthRef.current = 0
+      setAseDragOver(false)
+    }
+    window.addEventListener('dragend', clearDrag)
+    window.addEventListener('blur', clearDrag)
+    return () => {
+      window.removeEventListener('dragend', clearDrag)
+      window.removeEventListener('blur', clearDrag)
+    }
+  }, [])
   useEffect(() => {
     if (!mounted) return
     let alive = true
@@ -368,6 +425,7 @@ export default function Home() {
     async (e: React.DragEvent<HTMLDivElement>) => {
       const files = Array.from(e.dataTransfer?.files ?? [])
       const aseFile = files.find((f) => /\.(aseprite|ase)$/i.test(f.name))
+      dragDepthRef.current = 0
       setAseDragOver(false)
       if (!aseFile) return
       e.preventDefault()
@@ -411,16 +469,27 @@ export default function Home() {
   return (
     <div
       className={cn('pixelforge-studio relative flex h-dvh min-h-0 flex-col overflow-hidden bg-zinc-950 text-zinc-100', uiTextScale === 'large' && 'pixelforge-text-large')}
+      onDragEnter={(e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return
+        if (isLikelyImageDrag(e.dataTransfer)) return
+        dragDepthRef.current += 1
+        setAseDragOver(true)
+      }}
       onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes('Files')) {
-          e.preventDefault()
-          if (!aseDragOver) setAseDragOver(true)
-        }
+        if (!e.dataTransfer?.types?.includes('Files')) return
+        if (isLikelyImageDrag(e.dataTransfer)) return
+        e.preventDefault()
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setAseDragOver(false)
+        if (!e.dataTransfer?.types?.includes('Files')) return
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setAseDragOver(false)
       }}
-      onDrop={(e) => void handleStudioDrop(e)}
+      onDrop={(e) => {
+        dragDepthRef.current = 0
+        setAseDragOver(false)
+        void handleStudioDrop(e)
+      }}
     >
       {aseDragOver && (
         <div className="pointer-events-none absolute inset-0 z-50 grid place-items-center bg-zinc-950/75 backdrop-blur-sm">

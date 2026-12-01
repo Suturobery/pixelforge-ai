@@ -63,6 +63,17 @@ export function TimelapseDialog({
   open: boolean
   onOpenChange: (v: boolean) => void
 }) {
+  if (!open) return null
+  return <TimelapseDialogBody open={open} onOpenChange={onOpenChange} />
+}
+
+function TimelapseDialogBody({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+}) {
   const { toast } = useToast()
   const projectName = useEditor((s) => s.project.name)
   const snap = useSyncExternalStore(subscribeTimelapse, getTimelapseSnapshot, getTimelapseSnapshot)
@@ -81,6 +92,7 @@ export function TimelapseDialog({
   const [progress, setProgress] = useState<number>(0)
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const offscreenRef = useRef<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; w: number; h: number } | null>(null)
   const safeCursor = frames.length > 0 ? Math.min(cursor, frames.length - 1) : 0
   const currentFrame = frames[safeCursor] ?? null
 
@@ -100,8 +112,9 @@ export function TimelapseDialog({
     return () => clearTimeout(timer)
   }, [open, playing, frames.length, safeCursor, fps, endHoldMs])
 
-  // Paint active keyframe onto preview canvas
+  // Paint active keyframe onto preview canvas (reusing cached offscreen canvas)
   useEffect(() => {
+    if (!open) return
     const cv = canvasRef.current
     if (!cv || !currentFrame) return
     if (cv.width !== currentFrame.width || cv.height !== currentFrame.height) {
@@ -112,17 +125,22 @@ export function TimelapseDialog({
     if (!ctx) return
     ctx.fillStyle = bg
     ctx.fillRect(0, 0, cv.width, cv.height)
-    const tmp = document.createElement('canvas')
-    tmp.width = currentFrame.width
-    tmp.height = currentFrame.height
-    const tctx = tmp.getContext('2d')
-    if (!tctx) return
-    const imgData = tctx.createImageData(currentFrame.width, currentFrame.height)
+    let off = offscreenRef.current
+    if (!off || off.w !== currentFrame.width || off.h !== currentFrame.height) {
+      const tmp = document.createElement('canvas')
+      tmp.width = currentFrame.width
+      tmp.height = currentFrame.height
+      const tctx = tmp.getContext('2d')
+      if (!tctx) return
+      off = { canvas: tmp, ctx: tctx, w: currentFrame.width, h: currentFrame.height }
+      offscreenRef.current = off
+    }
+    const imgData = off.ctx.createImageData(currentFrame.width, currentFrame.height)
     imgData.data.set(currentFrame.rgba)
-    tctx.putImageData(imgData, 0, 0)
+    off.ctx.putImageData(imgData, 0, 0)
     ctx.imageSmoothingEnabled = false
-    ctx.drawImage(tmp, 0, 0)
-  }, [currentFrame, bg])
+    ctx.drawImage(off.canvas, 0, 0)
+  }, [open, currentFrame, bg])
 
   const handleExport = async () => {
     if (frames.length === 0 || exporting) return

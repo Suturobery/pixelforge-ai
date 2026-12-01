@@ -372,7 +372,7 @@ export interface EditorState {
 
   // --- document actions ---
   newProject: (p: Project, opts?: { dirty?: boolean }) => void
-  loadProject: (p: Project, opts?: { projectId?: string | null; filePath?: string | null }) => void
+  loadProject: (p: Project, opts?: { projectId?: string | null; filePath?: string | null; dirty?: boolean }) => void
   setName: (name: string) => void
   resizeCanvas: (w: number, h: number, anchor?: 'center' | 'top-left') => void
 
@@ -601,22 +601,26 @@ let docVersionCounter = 0
 let loadEpochCounter = 0
 let fitEpochCounter = 0
 let zoomReqCounter = 0
+/** Tracks explicit markDirty() calls (e.g. crash recovery) so non-mutating bus syncs never clear dirty back to false. */
+let forcedDirty = false
+/** Atomic state patch merged into the single syncFromBus() fired by bus.setProject(). */
+let pendingReplaceState: Partial<EditorState> | null = null
 
 function syncFromBus(extra: Partial<EditorState> = {}): void {
   docVersionCounter += 1
   const stats = bus.historyStats()
-  useEditor.setState({
+  useEditor.setState((prev) => ({
     project: bus.getProject(),
     docVersion: docVersionCounter,
-    renderTick: docVersionCounter,
-    dirty: bus.isDirty(),
+    renderTick: prev.renderTick + 1,
+    dirty: forcedDirty || bus.isDirty(),
     canUndo: bus.canUndo(),
     canRedo: bus.canRedo(),
     historyUndoDepth: stats.undoDepth,
     historyRedoDepth: stats.redoDepth,
     historyBytes: stats.bytes,
     ...extra,
-  })
+  }))
   revalidatePointers()
 }
 
@@ -719,11 +723,11 @@ export const useEditor = create<EditorState>()((set, get) => ({
       return
     }
     const appSettings = useAppSettings.getState()
-    bus.setProject(p, { dirty: opts?.dirty ?? true })
     loadEpochCounter += 1
     fitEpochCounter += 1
     const safeInitialZoom = Math.max(MIN_ZOOM, Math.min(12, Math.floor(384 / Math.max(p.width, p.height)) || 1))
-    set({
+    forcedDirty = false
+    pendingReplaceState = {
       projectId: null,
       filePath: null,
       activeClipId: p.clips[0]?.id ?? '',
@@ -737,12 +741,17 @@ export const useEditor = create<EditorState>()((set, get) => ({
       showGrid: appSettings.showGridDefault,
       onionSkin: appSettings.onionSkinDefault,
       selection: null,
+      selectedVectorId: null,
       tileBrush: null,
       loadEpoch: loadEpochCounter,
       fitEpoch: fitEpochCounter,
       centerZoomRequest: null,
-    })
-    syncFromBus()
+    }
+    try {
+      bus.setProject(p, { dirty: opts?.dirty ?? true })
+    } finally {
+      pendingReplaceState = null
+    }
   },
 
   loadProject: (p, opts) => {
@@ -754,28 +763,34 @@ export const useEditor = create<EditorState>()((set, get) => ({
       })
       return
     }
-    bus.setProject(p, { dirty: false })
+    const initialDirty = opts?.dirty ?? false
     loadEpochCounter += 1
     fitEpochCounter += 1
     const safeInitialZoom = Math.max(MIN_ZOOM, Math.min(12, Math.floor(384 / Math.max(p.width, p.height)) || 1))
-    set({
+    forcedDirty = false
+    pendingReplaceState = {
       projectId: opts?.projectId ?? null,
       filePath: opts?.filePath ?? null,
       activeClipId: p.clips[0]?.id ?? '',
       activeFrameIndex: 0,
       activeLayerId: p.clips[0]?.layers.at(-1)?.id ?? p.clips[0]?.layers[0]?.id ?? '',
-      savedAt: Date.now(),
+      savedAt: initialDirty ? null : Date.now(),
       playing: false,
       zoom: safeInitialZoom,
       panX: 0,
       panY: 0,
       selection: null,
+      selectedVectorId: null,
       tileBrush: null,
       loadEpoch: loadEpochCounter,
       fitEpoch: fitEpochCounter,
       centerZoomRequest: null,
-    })
-    syncFromBus()
+    }
+    try {
+      bus.setProject(p, { dirty: initialDirty })
+    } finally {
+      pendingReplaceState = null
+    }
   },
 
   setName: (name) => {
@@ -993,6 +1008,10 @@ export const useEditor = create<EditorState>()((set, get) => ({
     if (!selection) return
     const refs = activeRefs(get())
     if (!refs) return
+    if (layerIsLocked(refs.clipId, refs.layerId)) {
+      toast({ title: 'Layer is locked', description: 'Unlock it in the Layers panel to edit.', variant: 'destructive' })
+      return
+    }
     try {
       bus.execute(
         'pixels.applyOp',
@@ -1022,6 +1041,10 @@ export const useEditor = create<EditorState>()((set, get) => ({
   celTransform: (kind) => {
     const refs = activeRefs(get())
     if (!refs) return
+    if (layerIsLocked(refs.clipId, refs.layerId)) {
+      toast({ title: 'Layer is locked', description: 'Unlock it in the Layers panel to edit.', variant: 'destructive' })
+      return
+    }
     try {
       bus.execute(
         'pixels.applyOp',
@@ -1046,6 +1069,10 @@ export const useEditor = create<EditorState>()((set, get) => ({
     if (target.x === selection.x && target.y === selection.y && w === selection.w && h === selection.h) return // identical footprint no-op
     const refs = activeRefs(get())
     if (!refs) return
+    if (layerIsLocked(refs.clipId, refs.layerId)) {
+      toast({ title: 'Layer is locked', description: 'Unlock it in the Layers panel to edit.', variant: 'destructive' })
+      return
+    }
     try {
       bus.execute(
         'pixels.applyOp',
@@ -1080,6 +1107,10 @@ export const useEditor = create<EditorState>()((set, get) => ({
   celScale: (factor) => {
     const refs = activeRefs(get())
     if (!refs || !(factor > 0)) return
+    if (layerIsLocked(refs.clipId, refs.layerId)) {
+      toast({ title: 'Layer is locked', description: 'Unlock it in the Layers panel to edit.', variant: 'destructive' })
+      return
+    }
     try {
       bus.execute(
         'pixels.applyOp',
@@ -1182,8 +1213,14 @@ export const useEditor = create<EditorState>()((set, get) => ({
 
     // cross-clip → composite the source frame and paint it onto the
     // destination's active layer as a NEW frame (one undo entry)
-    const dstLayerId = dstClip.layers.find((l) => l.id === get().activeLayerId)?.id ?? dstClip.layers[0]?.id
-    if (!dstLayerId) return
+    const dstLayer =
+      dstClip.layers.find((l) => l.id === get().activeLayerId && !l.locked) ??
+      dstClip.layers.find((l) => !l.locked)
+    if (!dstLayer) {
+      toast({ title: 'Layer is locked', description: 'Unlock a layer in the target clip to copy this frame.', variant: 'destructive' })
+      return
+    }
+    const dstLayerId = dstLayer.id
     const composed = composeFrameRgba(project, srcClip, srcFrame)
     const insertAt = Math.min(dstIndex, dstClip.frames.length)
     try {
@@ -1374,13 +1411,18 @@ export const useEditor = create<EditorState>()((set, get) => ({
     if (!clip || clip.layers.length <= 1) return
     const idx = clip.layers.findIndex((l) => l.id === layerId)
     if (idx < 0) return
+    const wasActive = get().activeLayerId === layerId
     try {
       bus.execute('layer.delete', { clipId: refs.clipId, layerId }, ORIGIN)
     } catch {
       return
     }
-    const next = clip.layers[Math.min(idx, clip.layers.length - 2)]
-    set({ activeLayerId: next?.id ?? clip.layers[0]?.id ?? '' })
+    const afterClip = bus.getProject().clips.find((c) => c.id === refs.clipId)
+    if (!afterClip || afterClip.layers.length === 0) return
+    if (wasActive || !afterClip.layers.some((l) => l.id === get().activeLayerId)) {
+      const next = afterClip.layers[Math.min(idx, afterClip.layers.length - 1)]
+      set({ activeLayerId: next?.id ?? afterClip.layers[0]?.id ?? '' })
+    }
   },
 
   duplicateLayer: (layerId) => {
@@ -1998,6 +2040,10 @@ export const useEditor = create<EditorState>()((set, get) => ({
   importCandidateAsFrame: (buffer, name) => {
     const refs = activeRefs(get())
     if (!refs) return null
+    if (layerIsLocked(refs.clipId, refs.layerId)) {
+      toast({ title: 'Layer is locked', description: 'Unlock it in the Layers panel to import into this layer.', variant: 'destructive' })
+      return null
+    }
     const insertAt = refs.frameIndex + 1
     let ok = false
     let newFrameId: string | null = null
@@ -2257,20 +2303,22 @@ export const useEditor = create<EditorState>()((set, get) => ({
   setContactSheetOpen: (v) => set({ contactSheetOpen: v }),
   bakeMockupToNewClip: ({ name, frames, width, height, fps, resizeToFit }) => {
     if (frames.length === 0) return null
-    if (resizeToFit) {
-      const cur = bus.getProject()
-      const targetW = Math.min(256, Math.max(cur.width, width))
-      const targetH = Math.min(256, Math.max(cur.height, height))
-      if (targetW > cur.width || targetH > cur.height) {
-        get().resizeCanvas(targetW, targetH)
-      }
-    }
-    const proj = bus.getProject()
-    const pw = proj.width
-    const ph = proj.height
     let createdClipId: string | null = null
+    let resized = false
     try {
       bus.transaction(`Bake level mockup "${name}"`, ORIGIN, () => {
+        if (resizeToFit) {
+          const cur = bus.getProject()
+          const targetW = Math.max(16, Math.min(256, Math.round(Math.max(cur.width, width))))
+          const targetH = Math.max(16, Math.min(256, Math.round(Math.max(cur.height, height))))
+          if (targetW > cur.width || targetH > cur.height) {
+            bus.execute('canvas.resize', { width: targetW, height: targetH, anchor: 'center' }, ORIGIN)
+            resized = true
+          }
+        }
+        const proj = bus.getProject()
+        const pw = proj.width
+        const ph = proj.height
         bus.execute('clip.add', { name, fps: Math.max(1, Math.min(60, Math.round(fps || 8))) }, ORIGIN)
         const afterAdd = bus.getProject()
         const newClip = afterAdd.clips.at(-1)
@@ -2311,10 +2359,13 @@ export const useEditor = create<EditorState>()((set, get) => ({
     const latest = bus.getProject()
     const created = latest.clips.find((c) => c.id === createdClipId)
     if (created) {
-      syncFromBus({
+      if (resized) fitEpochCounter += 1
+      set({
         activeClipId: created.id,
         activeFrameIndex: 0,
         activeLayerId: created.layers[0]?.id ?? '',
+        playing: false,
+        ...(resized ? { selection: null, tileBrush: null, fitEpoch: fitEpochCounter } : {}),
       })
     }
     return createdClipId
@@ -2346,10 +2397,14 @@ export const useEditor = create<EditorState>()((set, get) => ({
   setFilePath: (path) => set({ filePath: path }),
   setSavingFile: (v) => set({ savingFile: v }),
   markSaved: () => {
+    forcedDirty = false
     bus.markSaved()
     set({ dirty: false, savedAt: Date.now() })
   },
-  markDirty: () => set({ dirty: true }),
+  markDirty: () => {
+    forcedDirty = true
+    set({ dirty: true })
+  },
 }))
 
 // subscribe the mirror to every bus change (executed commands, undo/redo,
@@ -2365,8 +2420,11 @@ bus.onChange((ev) => {
   const prevDepth = lastBusUndoDepth
   const nextDepth = bus.historyStats().undoDepth
   lastBusUndoDepth = nextDepth
-  const epoch = useEditor.getState().loadEpoch
+  const replaceExtra = ev.reason === 'document-replaced' ? pendingReplaceState : null
+  if (replaceExtra) pendingReplaceState = null
+  const epoch = replaceExtra?.loadEpoch ?? useEditor.getState().loadEpoch
   if (ev.reason === 'document-replaced') {
+    forcedDirty = false
     finishActiveReveals()
     notifyAiHistoryChanged('reset', prevDepth, nextDepth, epoch)
   } else if (ev.reason === 'undone') {
@@ -2379,7 +2437,7 @@ bus.onChange((ev) => {
     if (ev.origin === 'ui') finishActiveReveals()
     if (ev.historyChanged) notifyAiHistoryChanged('push', prevDepth, nextDepth, epoch)
   }
-  syncFromBus()
+  syncFromBus(replaceExtra ?? {})
 })
 
 // --- selector helpers (with safe fallbacks) --------------------------------

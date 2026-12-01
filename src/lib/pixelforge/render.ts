@@ -110,7 +110,7 @@ export function onionGhostAlpha(base: number, depth: number): number {
  */
 export function drawFrame(
   ctx: CanvasRenderingContext2D,
-  clip: Clip,
+  clip: Pick<Clip, 'layers'>,
   frame: Frame,
   w: number,
   h: number,
@@ -143,7 +143,7 @@ export function drawFrame(
 }
 
 /** Render a frame into the shared composite canvas at native size (nearest neighbor). */
-function compositeToCanvas(clip: Clip, frame: Frame, w: number, h: number): HTMLCanvasElement {
+function compositeToCanvas(clip: Pick<Clip, 'layers'>, frame: Frame, w: number, h: number): HTMLCanvasElement {
   // Uses a dedicated canvas separate from scratchCanvas: drawFrame → drawCelBuffer
   // stages each layer into scratchCanvas, so compositing into compositeCanvas
   // preserves all layers with zero per-call DOM canvas allocations.
@@ -181,7 +181,7 @@ export function renderCelScaled(
 /** Render a frame aspect-fitted and centered into a destination canvas (nearest neighbor). */
 export function renderFrameScaled(
   dest: HTMLCanvasElement,
-  clip: Clip,
+  clip: Pick<Clip, 'layers'>,
   frame: Frame,
   w: number,
   h: number

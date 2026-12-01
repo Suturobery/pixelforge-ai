@@ -414,4 +414,9 @@ function validateCelSrcOnly(
   } catch (err) {
     add(`${path}.src`, err instanceof Error ? err.message : 'unsafe cel path', 'UNSAFE_PATH');
   }
+  const vectors = (cel as Partial<SerializedCelV2>).vectors;
+  if (vectors !== undefined) {
+    const vecErr = validateVectorShapes(vectors);
+    if (vecErr) add(`${path}.vectors`, vecErr);
+  }
 }

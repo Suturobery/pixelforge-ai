@@ -277,7 +277,11 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
   if (visiblePulses.length === 0 && !isComparingHere && !isAiBusy) return null
 
   return (
-    <div ref={overlayRef} className="pointer-events-none absolute inset-0 z-20 overflow-visible">
+    <div
+      ref={overlayRef}
+      data-ai-live-wipe={isWipeMode ? 'true' : undefined}
+      className="pointer-events-none absolute inset-0 z-20 overflow-visible"
+    >
       {isAiBusy && !isComparingHere && (
         <div className="absolute inset-0 animate-pulse rounded-md ring-2 ring-teal-400/75 shadow-[0_0_24px_rgba(45,212,191,0.35)]" />
       )}
@@ -331,9 +335,17 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
             }}
             onPointerUp={(e) => {
               draggingSplitRef.current = false
-              e.currentTarget.releasePointerCapture(e.pointerId)
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId)
+              }
             }}
-            onPointerCancel={() => {
+            onPointerCancel={(e) => {
+              draggingSplitRef.current = false
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId)
+              }
+            }}
+            onLostPointerCapture={() => {
               draggingSplitRef.current = false
             }}
             className="pointer-events-auto absolute inset-y-0 z-30 -ml-3 flex w-6 cursor-ew-resize select-none items-center justify-center"

@@ -28,7 +28,7 @@ import { Switch } from '@/components/ui/switch'
 import { Slider } from '@/components/ui/slider'
 import { useToast } from '@/hooks/use-toast'
 import { friendlyError } from '@/lib/utils'
-import { Dices, Flame, Layers, Pause, Play, RefreshCw, Search, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronRight, Dices, Flame, Layers, Pause, Play, RefreshCw, Search, Sparkles } from 'lucide-react'
 
 const POPULAR_CATEGORIES = ['all', 'arcane', 'fire', 'lightning', 'ice', 'holy', 'impacts', 'melee', 'shadow', 'water', 'nature', 'pickups', 'weather', 'explosions'] as const
 
@@ -79,6 +79,8 @@ export function VfxPanel() {
   const [seed, setSeed] = useState(7)
   const [customFrames, setCustomFrames] = useState<string>('')
   const [applying, setApplying] = useState(false)
+  const [placementOpen, setPlacementOpen] = useState(false)
+  const [tuningOpen, setTuningOpen] = useState(false)
 
   // --- live preview state ----------------------------------------------------
   const [sequence, setSequence] = useState<VfxRenderedSequence | null>(null)
@@ -239,8 +241,10 @@ export function VfxPanel() {
     // while the debounced preview re-render is still in flight.
     if (!comb || !back || !front || comb.length !== expectedBytes) return
 
-    canvas.width = w
-    canvas.height = h
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w
+      canvas.height = h
+    }
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
@@ -459,154 +463,185 @@ export function VfxPanel() {
           </div>
         </div>
 
-        {/* Target + Depth Layering */}
-        <div className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
-          <div className="space-y-1">
-            <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Apply Target</Label>
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
-              <button
-                type="button"
-                onClick={() => setTarget('current_clip')}
-                className={`rounded px-2 py-1 text-[11px] font-medium transition ${
-                  target === 'current_clip'
-                    ? 'bg-teal-500/20 text-teal-300 ring-1 ring-teal-500/40'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                Current Clip
-              </button>
-              <button
-                type="button"
-                onClick={() => setTarget('new_clip')}
-                className={`rounded px-2 py-1 text-[11px] font-medium transition ${
-                  target === 'new_clip'
-                    ? 'bg-teal-500/20 text-teal-300 ring-1 ring-teal-500/40'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                New Clip
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Depth Layering</Label>
-              {sequence && (
-                <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
-                    sequence.hasBackPass && sequence.hasFrontPass
-                      ? 'bg-teal-500/15 text-teal-300'
-                      : 'bg-zinc-800/90 text-zinc-400'
-                  }`}
-                  title={
-                    sequence.hasBackPass && sequence.hasFrontPass
-                      ? 'This effect emits both Back and Front depth passes for true sprite wrapping'
-                      : sequence.hasBackPass
-                        ? 'This effect only draws on the Back pass'
-                        : 'This effect only draws on the Front pass'
-                  }
-                >
-                  {sequence.hasBackPass && sequence.hasFrontPass
-                    ? 'Back + Front'
-                    : sequence.hasBackPass
-                      ? 'Back only'
-                      : 'Front only'}
-                </span>
+        {/* Target + Depth Layering (collapsible) */}
+        <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/40">
+          <button
+            type="button"
+            aria-expanded={placementOpen}
+            onClick={() => setPlacementOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition hover:bg-zinc-800/40"
+          >
+            <span className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
+              {placementOpen ? (
+                <ChevronDown className="h-3.5 w-3.5 text-teal-400" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
               )}
-            </div>
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
-              {([
-                ['split', 'Split B+F', 'Separate Back + Front layers wrapping the target'],
-                ['front', 'In Front', 'Single layer placed in front of the target'],
-                ['back', 'Behind', 'Single layer placed behind the target'],
-                ['combined', 'Combined', 'Single merged Back + Front layer'],
-              ] as const).map(([mode, label, hint]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  title={hint}
-                  onClick={() => setDepth(mode)}
-                  className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
-                    depth === mode
-                      ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
+              Target &amp; Depth
+            </span>
+            <span className="truncate font-mono text-[10px] text-zinc-400">
+              {target === 'current_clip' ? 'Current' : 'New Clip'} ·{' '}
+              {depth === 'split'
+                ? 'Split B+F'
+                : depth === 'front'
+                  ? 'In Front'
+                  : depth === 'back'
+                    ? 'Behind'
+                    : 'Combined'}{' '}
+              · {BLEND_MODES.find(([m]) => m === blend)?.[1] ?? 'Normal'} {Math.round(opacity * 100)}%
+            </span>
+          </button>
 
-          {target === 'current_clip' && (
-            <div className="space-y-1">
-              <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Wrap Anchor</Label>
-              <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setAnchor('clip')}
-                  title="Place Back at bottom of clip and Front at top of clip"
-                  className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
-                    anchor === 'clip'
-                      ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  Whole Clip
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAnchor('active_layer')}
-                  title={
-                    activeLayer
-                      ? `Place Back directly below "${activeLayer.name}" and Front directly above it (keeps backgrounds behind VFX)`
-                      : 'Wrap directly around the active layer'
-                  }
-                  className={`truncate rounded px-1.5 py-1 text-[11px] font-medium transition ${
-                    anchor === 'active_layer'
-                      ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {activeLayer ? `Layer: ${activeLayer.name}` : 'Active Layer'}
-                </button>
+          {placementOpen && (
+            <div className="space-y-2 border-t border-zinc-800/70 p-2.5">
+              <div className="space-y-1">
+                <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Apply Target</Label>
+                <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setTarget('current_clip')}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition ${
+                      target === 'current_clip'
+                        ? 'bg-teal-500/20 text-teal-300 ring-1 ring-teal-500/40'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Current Clip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTarget('new_clip')}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition ${
+                      target === 'new_clip'
+                        ? 'bg-teal-500/20 text-teal-300 ring-1 ring-teal-500/40'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    New Clip
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Depth Layering</Label>
+                  {sequence && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
+                        sequence.hasBackPass && sequence.hasFrontPass
+                          ? 'bg-teal-500/15 text-teal-300'
+                          : 'bg-zinc-800/90 text-zinc-400'
+                      }`}
+                      title={
+                        sequence.hasBackPass && sequence.hasFrontPass
+                          ? 'This effect emits both Back and Front depth passes for true sprite wrapping'
+                          : sequence.hasBackPass
+                            ? 'This effect only draws on the Back pass'
+                            : 'This effect only draws on the Front pass'
+                      }
+                    >
+                      {sequence.hasBackPass && sequence.hasFrontPass
+                        ? 'Back + Front'
+                        : sequence.hasBackPass
+                          ? 'Back only'
+                          : 'Front only'}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
+                  {([
+                    ['split', 'Split B+F', 'Separate Back + Front layers wrapping the target'],
+                    ['front', 'In Front', 'Single layer placed in front of the target'],
+                    ['back', 'Behind', 'Single layer placed behind the target'],
+                    ['combined', 'Combined', 'Single merged Back + Front layer'],
+                  ] as const).map(([mode, label, hint]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      title={hint}
+                      onClick={() => setDepth(mode)}
+                      className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                        depth === mode
+                          ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {target === 'current_clip' && (
+                <div className="space-y-1">
+                  <Label className="text-[10px] uppercase tracking-wider text-zinc-400">Wrap Anchor</Label>
+                  <div className="grid grid-cols-2 gap-1 rounded-md bg-zinc-900 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setAnchor('clip')}
+                      title="Place Back at bottom of clip and Front at top of clip"
+                      className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                        anchor === 'clip'
+                          ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Whole Clip
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAnchor('active_layer')}
+                      title={
+                        activeLayer
+                          ? `Place Back directly below "${activeLayer.name}" and Front directly above it (keeps backgrounds behind VFX)`
+                          : 'Wrap directly around the active layer'
+                      }
+                      className={`truncate rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                        anchor === 'active_layer'
+                          ? 'bg-zinc-800 text-teal-300 ring-1 ring-white/10'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {activeLayer ? `Layer: ${activeLayer.name}` : 'Active Layer'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5 border-t border-zinc-800/70 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="vfx-blend-mode" className="text-[10px] uppercase tracking-wider text-zinc-400">
+                    Blend Mode
+                  </Label>
+                  <select
+                    id="vfx-blend-mode"
+                    value={blend}
+                    onChange={(e) => setBlend(e.target.value as BlendMode)}
+                    className="h-6 rounded border border-zinc-800 bg-zinc-900 px-1.5 text-[11px] text-zinc-200 focus:border-teal-500/60 focus:outline-none"
+                  >
+                    {BLEND_MODES.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-400">Layer opacity</span>
+                    <span className="font-mono text-zinc-300">{Math.round(opacity * 100)}%</span>
+                  </div>
+                  <Slider
+                    value={[opacity]}
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    onValueChange={([v]) => setOpacity(v ?? 1)}
+                  />
+                </div>
               </div>
             </div>
           )}
-
-          <div className="space-y-1.5 border-t border-zinc-800/70 pt-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label htmlFor="vfx-blend-mode" className="text-[10px] uppercase tracking-wider text-zinc-400">
-                Blend Mode
-              </Label>
-              <select
-                id="vfx-blend-mode"
-                value={blend}
-                onChange={(e) => setBlend(e.target.value as BlendMode)}
-                className="h-6 rounded border border-zinc-800 bg-zinc-900 px-1.5 text-[11px] text-zinc-200 focus:border-teal-500/60 focus:outline-none"
-              >
-                {BLEND_MODES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-zinc-400">Layer opacity</span>
-                <span className="font-mono text-zinc-300">{Math.round(opacity * 100)}%</span>
-              </div>
-              <Slider
-                value={[opacity]}
-                min={0.1}
-                max={1}
-                step={0.05}
-                onValueChange={([v]) => setOpacity(v ?? 1)}
-              />
-            </div>
-          </div>
         </div>
 
         {/* Effect Catalog Browser */}
@@ -624,7 +659,7 @@ export function VfxPanel() {
 
           {/* Category filter pills */}
           <div className="flex flex-wrap gap-1">
-            {categories.slice(0, 12).map((cat) => (
+            {categories.map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -676,127 +711,151 @@ export function VfxPanel() {
           </div>
         </div>
 
-        {/* Quality & Tuning Controls */}
-        <div className="space-y-2.5 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="vfx-palette-lock" className="text-[11px] text-zinc-300">
-              Match project palette
-            </Label>
-            <Switch
-              id="vfx-palette-lock"
-              checked={useProjectPalette}
-              onCheckedChange={setUseProjectPalette}
-            />
-          </div>
+        {/* Quality & Tuning Controls (collapsible) */}
+        <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/40">
+          <button
+            type="button"
+            aria-expanded={tuningOpen}
+            onClick={() => setTuningOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition hover:bg-zinc-800/40"
+          >
+            <span className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
+              {tuningOpen ? (
+                <ChevronDown className="h-3.5 w-3.5 text-teal-400" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
+              )}
+              Quality &amp; Tuning
+            </span>
+            <span className="truncate font-mono text-[10px] text-zinc-400">
+              {Math.round(scale * 100)}% · Glow {Math.round(light * 100)}% ·{' '}
+              {fitMode === 'fit' ? 'Auto Fit' : '1:1 Crop'}
+            </span>
+          </button>
 
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="vfx-crisp-pixel" className="text-[11px] text-zinc-300">
-              Crisp pixel art (no blur)
-            </Label>
-            <Switch
-              id="vfx-crisp-pixel"
-              checked={crispPixelArt}
-              onCheckedChange={setCrispPixelArt}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="vfx-warmup" className="text-[11px] text-zinc-300">
-              Auto-warmup looping FX
-            </Label>
-            <Switch
-              id="vfx-warmup"
-              checked={autoWarmup}
-              onCheckedChange={setAutoWarmup}
-            />
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-zinc-400">Effect scale</span>
-              <span className="font-mono text-zinc-300">{Math.round(scale * 100)}%</span>
-            </div>
-            <Slider
-              value={[scale]}
-              min={0.5}
-              max={2}
-              step={0.1}
-              onValueChange={([v]) => setScale(v ?? 1)}
-            />
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-zinc-400">Glow intensity</span>
-              <span className="font-mono text-zinc-300">{Math.round(light * 100)}%</span>
-            </div>
-            <Slider
-              value={[light]}
-              min={0.1}
-              max={1}
-              step={0.05}
-              onValueChange={([v]) => setLight(v ?? 0.72)}
-            />
-          </div>
-
-          {crispPixelArt && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-zinc-400">Alpha cutoff</span>
-                <span className="font-mono text-zinc-300">{alphaThreshold}</span>
+          {tuningOpen && (
+            <div className="space-y-2.5 border-t border-zinc-800/70 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="vfx-palette-lock" className="text-[11px] text-zinc-300">
+                  Match project palette
+                </Label>
+                <Switch
+                  id="vfx-palette-lock"
+                  checked={useProjectPalette}
+                  onCheckedChange={setUseProjectPalette}
+                />
               </div>
-              <Slider
-                value={[alphaThreshold]}
-                min={24}
-                max={200}
-                step={8}
-                onValueChange={([v]) => setAlphaThreshold(v ?? 96)}
-              />
+
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="vfx-crisp-pixel" className="text-[11px] text-zinc-300">
+                  Crisp pixel art (no blur)
+                </Label>
+                <Switch
+                  id="vfx-crisp-pixel"
+                  checked={crispPixelArt}
+                  onCheckedChange={setCrispPixelArt}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="vfx-warmup" className="text-[11px] text-zinc-300">
+                  Auto-warmup looping FX
+                </Label>
+                <Switch
+                  id="vfx-warmup"
+                  checked={autoWarmup}
+                  onCheckedChange={setAutoWarmup}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-zinc-400">Effect scale</span>
+                  <span className="font-mono text-zinc-300">{Math.round(scale * 100)}%</span>
+                </div>
+                <Slider
+                  value={[scale]}
+                  min={0.5}
+                  max={2}
+                  step={0.1}
+                  onValueChange={([v]) => setScale(v ?? 1)}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-zinc-400">Glow intensity</span>
+                  <span className="font-mono text-zinc-300">{Math.round(light * 100)}%</span>
+                </div>
+                <Slider
+                  value={[light]}
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  onValueChange={([v]) => setLight(v ?? 0.72)}
+                />
+              </div>
+
+              {crispPixelArt && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-400">Alpha cutoff</span>
+                    <span className="font-mono text-zinc-300">{alphaThreshold}</span>
+                  </div>
+                  <Slider
+                    value={[alphaThreshold]}
+                    min={24}
+                    max={200}
+                    step={8}
+                    onValueChange={([v]) => setAlphaThreshold(v ?? 96)}
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                <div>
+                  <Label htmlFor="vfx-seed" className="text-[10px] text-zinc-400">
+                    Seed
+                  </Label>
+                  <Input
+                    id="vfx-seed"
+                    type="number"
+                    min={0}
+                    max={999999}
+                    value={seed}
+                    onChange={(e) => setSeed(Math.max(0, Number.parseInt(e.target.value, 10) || 0))}
+                    className="mt-0.5 h-7 border-zinc-800 bg-zinc-900 px-2 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="vfx-frames" className="text-[10px] text-zinc-400">
+                    Frames
+                  </Label>
+                  <Input
+                    id="vfx-frames"
+                    type="number"
+                    min={1}
+                    max={64}
+                    placeholder={String(parsedFrames ?? 'auto')}
+                    value={customFrames}
+                    onChange={(e) => setCustomFrames(e.target.value)}
+                    className="mt-0.5 h-7 border-zinc-800 bg-zinc-900 px-2 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[10px] text-zinc-400">Framing</Label>
+                  <button
+                    type="button"
+                    onClick={() => setFitMode((f) => (f === 'fit' ? 'crop' : 'fit'))}
+                    title={fitMode === 'fit' ? 'Scale effect cleanly to fill canvas size' : 'Render at 1:1 native pixel size centered on canvas'}
+                    className="mt-0.5 flex h-7 w-full items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800"
+                  >
+                    {fitMode === 'fit' ? 'Auto Fit' : '1:1 Crop'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
-
-          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-            <div>
-              <Label htmlFor="vfx-seed" className="text-[10px] text-zinc-400">
-                Seed
-              </Label>
-              <Input
-                id="vfx-seed"
-                type="number"
-                min={0}
-                max={999999}
-                value={seed}
-                onChange={(e) => setSeed(Math.max(0, Number.parseInt(e.target.value, 10) || 0))}
-                className="mt-0.5 h-7 border-zinc-800 bg-zinc-900 px-2 font-mono text-xs"
-              />
-            </div>
-            <div>
-              <Label htmlFor="vfx-frames" className="text-[10px] text-zinc-400">
-                Frames
-              </Label>
-              <Input
-                id="vfx-frames"
-                type="number"
-                min={1}
-                max={64}
-                placeholder={String(parsedFrames ?? 'auto')}
-                value={customFrames}
-                onChange={(e) => setCustomFrames(e.target.value)}
-                className="mt-0.5 h-7 border-zinc-800 bg-zinc-900 px-2 font-mono text-xs"
-              />
-            </div>
-            <div>
-              <Label className="text-[10px] text-zinc-400">Framing</Label>
-              <button
-                type="button"
-                onClick={() => setFitMode((f) => (f === 'fit' ? 'crop' : 'fit'))}
-                title={fitMode === 'fit' ? 'Scale effect cleanly to fill canvas size' : 'Render at 1:1 native pixel size centered on canvas'}
-                className="mt-0.5 flex h-7 w-full items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800"
-              >
-                {fitMode === 'fit' ? 'Auto Fit' : '1:1 Crop'}
-              </button>
-            </div>
-          </div>
         </div>
       </div>
 

@@ -130,6 +130,7 @@ export function AgentPanel() {
   const loadEpoch = useEditor((s) => s.loadEpoch)
   const review = latestReview?.loadEpoch === loadEpoch ? latestReview : null
   const [remoteEdits, setRemoteEdits] = useState<RemoteEditRecord[]>(() => getRecentRemoteEdits())
+  const [bridgeConnected, setBridgeConnected] = useState<boolean>(() => getBridgeState().status === 'connected')
   const [connectedClients, setConnectedClients] = useState<number>(() => {
     const b = getBridgeState()
     return b.status === 'connected' ? (b.server?.clientsConnected ?? 0) : 0
@@ -333,25 +334,31 @@ export function AgentPanel() {
     }
   }
 
+  // live remote-edit feed + MCP status refresh: re-query /api/mcp/status when
+  // the editor bridge connects (e.g. after a slow MCP startup) so the badge
+  // never stays stuck on "local mode".
+  const lastRemoteTopRef = useRef<RemoteEditRecord | undefined>(remoteEdits[0])
+  const prevBridgeStatusRef = useRef(getBridgeState().status)
   useEffect(() => {
     let alive = true
-    void fetch('/api/mcp/status', { headers: AGENT_FETCH_HEADERS })
-      .then((r) => r.json())
-      .then((j: { reachable: boolean; authRequired: boolean; serverInfo?: { name?: string } | null }) => {
-        if (alive) setMcpStatus({ reachable: j.reachable, authRequired: j.authRequired, serverName: j.serverInfo?.name })
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
+    const refreshMcpStatus = () => {
+      void fetch('/api/mcp/status', { headers: AGENT_FETCH_HEADERS })
+        .then((r) => r.json())
+        .then((j: { reachable: boolean; authRequired: boolean; serverInfo?: { name?: string } | null }) => {
+          if (alive) setMcpStatus({ reachable: j.reachable, authRequired: j.authRequired, serverName: j.serverInfo?.name })
+        })
+        .catch(() => {})
     }
-  }, [])
+    refreshMcpStatus()
 
-  // live remote-edit feed: refresh the session log reactively and, when a
-  // connected IDE agent just changed pixels, flip Review Result to that edit
-  const lastRemoteTopRef = useRef<RemoteEditRecord | undefined>(remoteEdits[0])
-  useEffect(() => {
     const unsubscribe = subscribeBridge((bridge) => {
-      setConnectedClients(bridge.status === 'connected' ? (bridge.server?.clientsConnected ?? 0) : 0)
+      const isConnected = bridge.status === 'connected'
+      setBridgeConnected(isConnected)
+      setConnectedClients(isConnected ? (bridge.server?.clientsConnected ?? 0) : 0)
+      if (isConnected && prevBridgeStatusRef.current !== 'connected') {
+        refreshMcpStatus()
+      }
+      prevBridgeStatusRef.current = bridge.status
       const next = getRecentRemoteEdits()
       const newest = next[0]
       if (newest !== lastRemoteTopRef.current) {
@@ -362,8 +369,15 @@ export function AgentPanel() {
         }
       }
     })
-    return unsubscribe
+    return () => {
+      alive = false
+      unsubscribe()
+    }
   }, [])
+
+  const mcpReachable = Boolean(mcpStatus?.reachable || bridgeConnected || connectedClients > 0)
+  const mcpChecking = mcpStatus === null && !bridgeConnected && connectedClients === 0
+  const mcpAuthRequired = Boolean(mcpStatus?.authRequired)
 
   // Agent API disabled in Settings → MCP: show a notice instead of the console.
   // The status effect stays above this branch so Hooks keep their call order.
@@ -389,17 +403,17 @@ export function AgentPanel() {
           <span className="shrink-0 font-mono text-[11px] font-semibold text-zinc-200">MCP Tools</span>
           <span
             className={`inline-flex min-w-0 items-center gap-1 truncate rounded-full border px-1.5 py-px font-mono text-[9px] ${
-              mcpStatus === null
+              mcpChecking
                 ? 'border-zinc-700 text-zinc-400'
-                : mcpStatus.reachable
-                  ? mcpStatus.authRequired
+                : mcpReachable
+                  ? mcpAuthRequired
                     ? 'border-amber-500/40 text-amber-300'
                     : 'border-emerald-500/40 text-emerald-300'
                   : 'border-zinc-700 text-zinc-500'
             }`}
             title={
-              mcpStatus?.reachable
-                ? mcpStatus.authRequired
+              mcpReachable
+                ? mcpAuthRequired
                   ? 'MCP server is running — paired clients only'
                   : 'MCP server is running and accepting sessions'
                 : 'MCP server not detected — tools run locally, built-in catalog (E2E-tested against the server)'
@@ -407,21 +421,21 @@ export function AgentPanel() {
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                mcpStatus === null
+                mcpChecking
                   ? 'bg-zinc-500'
-                  : mcpStatus.reachable
-                    ? mcpStatus.authRequired
+                  : mcpReachable
+                    ? mcpAuthRequired
                       ? 'bg-amber-400'
                       : 'bg-emerald-400'
                     : 'bg-zinc-600'
               }`}
             />
-            {mcpStatus === null
+            {mcpChecking
               ? 'checking…'
-              : mcpStatus.reachable
+              : mcpReachable
                 ? connectedClients > 0
                   ? `${connectedClients} IDE live`
-                  : mcpStatus.authRequired
+                  : mcpAuthRequired
                     ? 'MCP live · pairing'
                     : 'MCP live'
                 : 'local mode'}

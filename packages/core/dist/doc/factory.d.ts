@@ -9,8 +9,12 @@ export declare const DEFAULT_PALETTE: string[];
 export declare function clampCanvasSize(n: number): number;
 export declare function createCel(width: number, height: number, linked?: boolean, buffer?: CellBuffer): Cel;
 export declare function createLayer(name: string, linked?: boolean): Layer;
-/** A frame with a transparent cel per given layer (linked layers share later). */
-export declare function createFrame(width: number, height: number, layers: Layer[]): Frame;
+/**
+ * A frame with a transparent cel per given layer. When `existingFrames` is
+ * supplied, any linked layer reuses the clip's existing shared cel (same
+ * buffer + vectors reference) instead of allocating a separate blank cel.
+ */
+export declare function createFrame(width: number, height: number, layers: Layer[], existingFrames?: Frame[]): Frame;
 /**
  * Duplicate a frame "preserving cels exactly" (v3.1 §2.7):
  *  - normal layers → independent deep-copied buffers;

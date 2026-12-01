@@ -50,13 +50,35 @@ export function createServiceLauncher(
         ...(packaged ? { PF_KNOWLEDGE_DIR: path.join(serviceDir, 'knowledge') } : {}),
       };
       const child = spawn(cmd, args, { cwd: serviceDir, stdio: 'ignore', windowsHide: true, env });
+      let notifiedExit = false;
+      const exitListeners: Array<(code: number | null) => void> = [];
+      const notifyExit = (code: number | null) => {
+        if (notifiedExit) return;
+        notifiedExit = true;
+        for (const listener of exitListeners) listener(code);
+      };
+      child.on('error', (err) => {
+        onError(err);
+        notifyExit(null);
+      });
+      child.on('exit', (code) => {
+        notifyExit(code);
+      });
       return {
         pid: child.pid,
         stop(signal?: string) {
-          child.kill((signal as NodeJS.Signals | undefined) ?? 'SIGTERM');
+          try {
+            child.kill((signal as NodeJS.Signals | undefined) ?? 'SIGTERM');
+          } catch {
+            /* already exited */
+          }
         },
         onExit(listener) {
-          child.on('exit', (code) => listener(code));
+          if (notifiedExit) {
+            queueMicrotask(() => listener(null));
+          } else {
+            exitListeners.push(listener);
+          }
         },
       };
     } catch (err) {

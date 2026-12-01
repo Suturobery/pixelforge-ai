@@ -124,11 +124,11 @@ export function ReferenceOverlay() {
     })
   }
   const onDragPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    dragRef.current = null
+    setDragging(false)
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
-    dragRef.current = null
-    setDragging(false)
   }
 
   const onHandlePointerDown = (e: React.PointerEvent) => {
@@ -145,11 +145,11 @@ export function ReferenceOverlay() {
     setWidth(Math.round(next))
   }
   const onHandlePointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    resizeRef.current = null
+    setResizing(false)
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
-    resizeRef.current = null
-    setResizing(false)
   }
 
   const quantizeKey = imgSrc && quantizeToPalette && palette.length > 0 ? `${imgSrc}::${palette.join(',')}` : ''
@@ -237,19 +237,26 @@ export function ReferenceOverlay() {
     <>
       <div
         ref={rootRef}
-        className={`absolute z-40 flex touch-none select-none flex-col gap-1 rounded-md border border-zinc-700/80 bg-zinc-950/95 p-1.5 shadow-xl backdrop-blur ${
-          dragging || resizing ? 'cursor-grabbing' : ''
-        }`}
+        className={`absolute z-40 flex select-none flex-col gap-1 rounded-md border p-1.5 ${
+          unlocked
+            ? 'pointer-events-auto touch-none border-zinc-700/80 bg-zinc-950/95 shadow-xl backdrop-blur'
+            : 'pointer-events-none border-dashed border-zinc-600/35 bg-transparent'
+        } ${dragging || resizing ? 'cursor-grabbing' : ''}`}
         style={pos ? { left: pos.x, top: pos.y } : { right: 12, top: 12 }}
       >
-        {/* drag grip = header (capture on the header itself) */}
+        {/* drag grip = header (capture on the header itself); stays interactive even when locked */}
         <div
           ref={headerRef}
-          className={`flex items-center gap-1 ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          className={`pointer-events-auto flex touch-none items-center gap-1 ${
+            unlocked
+              ? ''
+              : 'rounded-md border border-zinc-700/80 bg-zinc-950/90 px-1.5 py-1 shadow-lg backdrop-blur'
+          } ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           onPointerDown={onHeaderPointerDown}
           onPointerMove={onDragPointerMove}
           onPointerUp={onDragPointerUp}
           onPointerCancel={onDragPointerUp}
+          onLostPointerCapture={onDragPointerUp}
         >
           <ImageIcon className="h-3.5 w-3.5 shrink-0 text-teal-400" aria-hidden />
           <p className="min-w-0 flex-1 truncate font-mono text-[10px] uppercase tracking-wider text-zinc-300">
@@ -316,8 +323,8 @@ export function ReferenceOverlay() {
           </button>
         </div>
 
-        {/* image — locked: pointer-events none, strokes pass under the
-            translucent ref. Unlocked (lock button off): the image itself is
+        {/* image — locked: pointer-events none & transparent backdrop so strokes
+            pass directly to the canvas underneath. Unlocked: image doubles as
             the drag grip for moving the panel. */}
         <img
           src={quantizeToPalette && quantizedSrc ? quantizedSrc : imgSrc}
@@ -327,8 +334,9 @@ export function ReferenceOverlay() {
           onPointerMove={onDragPointerMove}
           onPointerUp={onDragPointerUp}
           onPointerCancel={onDragPointerUp}
-          className={`pixelforge-checker select-none rounded-sm object-contain ${
-            unlocked ? 'cursor-grab ring-1 ring-amber-400/50' : ''
+          onLostPointerCapture={onDragPointerUp}
+          className={`select-none rounded-sm object-contain ${
+            unlocked ? 'pixelforge-checker cursor-grab ring-1 ring-amber-400/50' : 'pointer-events-none bg-transparent'
           }`}
           style={{
             width,
@@ -349,73 +357,87 @@ export function ReferenceOverlay() {
           }}
         />
 
-        {/* opacity row */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
-            onClick={() => setOpacity((o) => Math.max(0.05, Math.round((o - 0.1) * 10) / 10))}
-            aria-label="Decrease reference opacity"
-          >
-            <Minus className="h-3 w-3" />
-          </button>
-          <Slider
-            value={[Math.round(opacity * 100)]}
-            min={5}
-            max={100}
-            step={5}
-            onValueChange={(v) => setOpacity((v[0] ?? 50) / 100)}
-            className="flex-1"
-            aria-label="Reference opacity"
-          />
-          <button
-            type="button"
-            className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
-            onClick={() => setOpacity((o) => Math.min(1, Math.round((o + 0.1) * 10) / 10))}
-            aria-label="Increase reference opacity"
-          >
-            <Plus className="h-3 w-3" />
-          </button>
-          <span className="w-8 text-right font-mono text-[9px] text-zinc-400">{s}%</span>
-        </div>
+        {/* opacity & size controls — remain interactive floating bar while locked */}
+        <div
+          className={`pointer-events-auto flex flex-col gap-1 ${
+            unlocked
+              ? ''
+              : 'rounded-md border border-zinc-700/80 bg-zinc-950/90 px-1.5 py-1 shadow-lg backdrop-blur'
+          }`}
+        >
+          {/* opacity row */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
+              onClick={() => setOpacity((o) => Math.max(0.05, Math.round((o - 0.1) * 10) / 10))}
+              aria-label="Decrease reference opacity"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <Slider
+              value={[Math.round(opacity * 100)]}
+              min={5}
+              max={100}
+              step={5}
+              onValueChange={(v) => setOpacity((v[0] ?? 50) / 100)}
+              className="flex-1"
+              aria-label="Reference opacity"
+            />
+            <button
+              type="button"
+              className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
+              onClick={() => setOpacity((o) => Math.min(1, Math.round((o + 0.1) * 10) / 10))}
+              aria-label="Increase reference opacity"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+            <span className="w-8 text-right font-mono text-[9px] text-zinc-400">{s}%</span>
+          </div>
 
-        {/* resize row: − / size readout / + (corner handle does the heavy
-            resizing; the slider was removed as redundant) */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
-            onClick={() => setWidth((w) => Math.max(MIN_W, w - 32))}
-            aria-label="Smaller reference"
-          >
-            <Minus className="h-3 w-3" />
-          </button>
-          <span className="flex-1 text-center font-mono text-[9px] text-zinc-400">{width}px</span>
-          <button
-            type="button"
-            className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
-            onClick={() => setWidth((w) => Math.min(MAX_W, w + 32))}
-            aria-label="Bigger reference"
-          >
-            <Plus className="h-3 w-3" />
-          </button>
+          {/* resize row: − / size readout / + (corner handle does the heavy
+              resizing; the slider was removed as redundant) */}
+          {unlocked && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
+                onClick={() => setWidth((w) => Math.max(MIN_W, w - 32))}
+                aria-label="Smaller reference"
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <span className="flex-1 text-center font-mono text-[9px] text-zinc-400">{width}px</span>
+              <button
+                type="button"
+                className="rounded p-0.5 text-zinc-400 hover:text-zinc-100"
+                onClick={() => setWidth((w) => Math.min(MAX_W, w + 32))}
+                aria-label="Bigger reference"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* corner resize handle — anchored INSIDE the panel so it follows
             drag/resize automatically */}
-        <div
-          ref={handleRef}
-          role="separator"
-          aria-label="Resize reference image"
-          title="Drag to resize"
-          className={`absolute -bottom-1.5 -right-1.5 h-4 w-4 cursor-nwse-resize touch-none rounded-sm border-b-2 border-r-2 border-teal-400/80 bg-zinc-950/60 ${
-            resizing ? 'border-teal-300' : 'hover:border-teal-300'
-          }`}
-          onPointerDown={onHandlePointerDown}
-          onPointerMove={onHandlePointerMove}
-          onPointerUp={onHandlePointerUp}
-          onPointerCancel={onHandlePointerUp}
-        />
+        {unlocked && (
+          <div
+            ref={handleRef}
+            role="separator"
+            aria-label="Resize reference image"
+            title="Drag to resize"
+            className={`pointer-events-auto absolute -bottom-1.5 -right-1.5 h-4 w-4 cursor-nwse-resize touch-none rounded-sm border-b-2 border-r-2 border-teal-400/80 bg-zinc-950/60 ${
+              resizing ? 'border-teal-300' : 'hover:border-teal-300'
+            }`}
+            onPointerDown={onHandlePointerDown}
+            onPointerMove={onHandlePointerMove}
+            onPointerUp={onHandlePointerUp}
+            onPointerCancel={onHandlePointerUp}
+            onLostPointerCapture={onHandlePointerUp}
+          />
+        )}
       </div>
     </>
   )

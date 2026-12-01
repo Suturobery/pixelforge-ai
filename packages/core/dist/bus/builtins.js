@@ -216,7 +216,7 @@ exports.frameAdd = {
             : clip.frames.length - 1;
         const frame = payload.copy && clip.frames[srcIndex]
             ? (0, factory_1.duplicateFrame)(clip.frames[srcIndex], clip.layers) // duplicate preserves cels exactly (§2.7)
-            : (0, factory_1.createFrame)(ctx.project.width, ctx.project.height, clip.layers);
+            : (0, factory_1.createFrame)(ctx.project.width, ctx.project.height, clip.layers, clip.frames);
         const frames = [...clip.frames.slice(0, insertAt), frame, ...clip.frames.slice(insertAt)];
         return {
             project: (0, access_1.mapClip)(ctx.project, clip.id, (c) => ({ ...c, frames })),
@@ -242,8 +242,28 @@ exports.frameDelete = {
         const clip = (0, access_1.findClip)(ctx.project, payload.clipId);
         const frame = clip.frames[payload.frameIndex];
         const frames = clip.frames.filter((_, i) => i !== payload.frameIndex);
+        const maxIdx = frames.length - 1;
+        const adjustedTags = clip.tags
+            ? clip.tags.flatMap((tag) => {
+                if (tag.to < payload.frameIndex)
+                    return [tag];
+                if (tag.from > payload.frameIndex) {
+                    return [{ ...tag, from: tag.from - 1, to: Math.min(maxIdx, tag.to - 1) }];
+                }
+                if (tag.from === payload.frameIndex && tag.to === payload.frameIndex) {
+                    return [];
+                }
+                const nextTo = Math.min(maxIdx, tag.to - 1);
+                const nextFrom = Math.min(tag.from, nextTo);
+                return [{ ...tag, from: nextFrom, to: nextTo }];
+            })
+            : undefined;
         return {
-            project: (0, access_1.pushTrash)((0, access_1.mapClip)(ctx.project, clip.id, (c) => ({ ...c, frames })), {
+            project: (0, access_1.pushTrash)((0, access_1.mapClip)(ctx.project, clip.id, (c) => ({
+                ...c,
+                frames,
+                ...(adjustedTags !== undefined ? { tags: adjustedTags } : {}),
+            })), {
                 id: (0, access_1.newTrashId)(),
                 label: `Frame ${payload.frameIndex + 1} of "${clip.name}"`,
                 deletedAt: Date.now(),
@@ -461,6 +481,10 @@ exports.layerMergeDown = {
         if (found.layer.linked) {
             (0, errors_1.fail)('layer.mergeDown: merging a linked layer is not supported (unlink first — C2)');
         }
+        const bottomLayer = clip.layers[found.index - 1];
+        if (bottomLayer?.linked) {
+            (0, errors_1.fail)('layer.mergeDown: merging onto a linked layer is not supported (unlink target first — C2)');
+        }
     },
     apply(payload, ctx) {
         const clip = (0, access_1.findClip)(ctx.project, payload.clipId);
@@ -488,23 +512,24 @@ exports.layerMergeDown = {
                     const topBuf = (0, modifiers_1.applyLayerModifiers)(topWithVecs, width, height, topLayer?.modifiers);
                     for (let i = 0; i < width * height; i++) {
                         const ta = (topBuf[i * 4 + 3] / 255) * (top.linked ? 1 : (topLayer?.opacity ?? 1));
-                        if (ta >= 1) {
-                            for (let ch = 0; ch < 3; ch++) {
-                                merged[i * 4 + ch] = blendChannel(mode, topBuf[i * 4 + ch], merged[i * 4 + ch]);
+                        if (ta <= 0)
+                            continue;
+                        const ba = merged[i * 4 + 3] / 255;
+                        const outA = ta + ba * (1 - ta);
+                        if (outA <= 0)
+                            continue;
+                        for (let ch = 0; ch < 3; ch++) {
+                            const src = topBuf[i * 4 + ch];
+                            if (ba === 0) {
+                                merged[i * 4 + ch] = src;
                             }
-                            merged[i * 4 + 3] = topBuf[i * 4 + 3];
-                        }
-                        else if (ta > 0) {
-                            const ba = merged[i * 4 + 3] / 255;
-                            const outA = ta + ba * (1 - ta);
-                            if (outA === 0)
-                                continue;
-                            for (let ch = 0; ch < 3; ch++) {
-                                const blended = blendChannel(mode, topBuf[i * 4 + ch], merged[i * 4 + ch]);
-                                merged[i * 4 + ch] = Math.round((blended * ta + merged[i * 4 + ch] * ba * (1 - ta)) / outA);
+                            else {
+                                const dst = merged[i * 4 + ch];
+                                const blended = blendChannel(mode, src, dst);
+                                merged[i * 4 + ch] = Math.round(((1 - ba) * ta * src + ba * (1 - ta) * dst + ta * ba * blended) / outA);
                             }
-                            merged[i * 4 + 3] = Math.round(outA * 255);
                         }
+                        merged[i * 4 + 3] = Math.round(outA * 255);
                     }
                 }
                 return {
@@ -686,7 +711,13 @@ exports.layerSetLinked = {
                 (0, errors_1.fail)('layer.setLinked: clip has no frames');
             const existing = anchorFrame.cels[layer.id];
             const shared = existing
-                ? { buffer: existing.buffer, linked: true }
+                ? {
+                    buffer: existing.buffer,
+                    linked: true,
+                    ...(existing.vectors && existing.vectors.length > 0
+                        ? { vectors: (0, vectors_1.cloneVectorShapes)(existing.vectors) }
+                        : {}),
+                }
                 : { buffer: new Uint8ClampedArray(ctx.project.width * ctx.project.height * 4), linked: true };
             const withFlag = (0, access_1.mapClip)(ctx.project, clip.id, (c) => ({
                 ...c,
@@ -708,7 +739,19 @@ exports.layerSetLinked = {
                 const cel = f.cels[layer.id];
                 if (!cel)
                     return f;
-                return { ...f, cels: { ...f.cels, [layer.id]: { buffer: (0, buffers_1.cloneBuffer)(cel.buffer), linked: false } } };
+                return {
+                    ...f,
+                    cels: {
+                        ...f.cels,
+                        [layer.id]: {
+                            buffer: (0, buffers_1.cloneBuffer)(cel.buffer),
+                            linked: false,
+                            ...(cel.vectors && cel.vectors.length > 0
+                                ? { vectors: (0, vectors_1.cloneVectorShapes)(cel.vectors) }
+                                : {}),
+                        },
+                    },
+                };
             }),
         }));
         return { project: withCopies, label: 'Unlink cel' };
@@ -788,6 +831,14 @@ exports.paletteReplaceAll = {
 // ---------------------------------------------------------------------------
 // trash
 // ---------------------------------------------------------------------------
+function fitCelBufferToCanvas(cel, width, height) {
+    const expected = width * height * 4;
+    if (cel.buffer.length === expected)
+        return cel;
+    const out = new Uint8ClampedArray(expected);
+    out.set(cel.buffer.subarray(0, Math.min(cel.buffer.length, expected)));
+    return { ...cel, buffer: out };
+}
 exports.trashRestore = {
     type: 'trash.restore',
     defaultLabel: 'Restore from trash',
@@ -803,16 +854,24 @@ exports.trashRestore = {
         if (!taken)
             (0, errors_1.failNotFound)('trash.restore: entry vanished');
         const { entry, project: without } = taken;
+        const { width, height } = without;
         const item = entry.item;
         if (item.kind === 'frame') {
             const clip = (0, access_1.findClip)(without, item.clipId);
             if (!clip)
                 (0, errors_1.failNotFound)('trash.restore: owning clip no longer exists');
             const index = Math.min(Math.max(0, item.frameIndex), clip.frames.length);
+            const restoredFrame = {
+                ...item.frame,
+                cels: Object.fromEntries(Object.entries(item.frame.cels).map(([layerId, cel]) => [
+                    layerId,
+                    fitCelBufferToCanvas(cel, width, height),
+                ])),
+            };
             return {
                 project: (0, access_1.mapClip)(without, clip.id, (c) => ({
                     ...c,
-                    frames: [...c.frames.slice(0, index), item.frame, ...c.frames.slice(index)],
+                    frames: [...c.frames.slice(0, index), restoredFrame, ...c.frames.slice(index)],
                 })),
                 label: 'Restore frame',
             };
@@ -831,13 +890,23 @@ exports.trashRestore = {
                     const cel = item.celsByFrameId[f.id];
                     if (!cel)
                         return f;
-                    return { ...f, cels: { ...f.cels, [item.layer.id]: cel } };
+                    return { ...f, cels: { ...f.cels, [item.layer.id]: fitCelBufferToCanvas(cel, width, height) } };
                 }),
             }));
             return { project: withCels, label: 'Restore layer' };
         }
         const index = Math.min(Math.max(0, item.clipIndex), without.clips.length);
-        const clips = [...without.clips.slice(0, index), item.clip, ...without.clips.slice(index)];
+        const restoredClip = {
+            ...item.clip,
+            frames: item.clip.frames.map((frame) => ({
+                ...frame,
+                cels: Object.fromEntries(Object.entries(frame.cels).map(([layerId, cel]) => [
+                    layerId,
+                    fitCelBufferToCanvas(cel, width, height),
+                ])),
+            })),
+        };
+        const clips = [...without.clips.slice(0, index), restoredClip, ...without.clips.slice(index)];
         return { project: { ...without, clips }, label: 'Restore clip' };
     },
 };
@@ -914,25 +983,46 @@ exports.canvasResize = {
             seen.set(buf, out);
             return out;
         };
+        const remapCel = (cel) => {
+            const shiftedVecs = (0, vectors_1.shiftVectorShapes)(cel.vectors, offsetX, offsetY);
+            return {
+                ...cel,
+                buffer: remap(cel.buffer),
+                ...(shiftedVecs ? { vectors: shiftedVecs } : {}),
+            };
+        };
+        const remapFrame = (frame) => ({
+            ...frame,
+            cels: Object.fromEntries(Object.entries(frame.cels).map(([layerId, cel]) => [layerId, remapCel(cel)])),
+        });
         const clips = from.clips.map((clip) => ({
             ...clip,
-            frames: clip.frames.map((frame) => ({
-                ...frame,
-                cels: Object.fromEntries(Object.entries(frame.cels).map(([layerId, cel]) => {
-                    const shiftedVecs = (0, vectors_1.shiftVectorShapes)(cel.vectors, offsetX, offsetY);
-                    return [
-                        layerId,
-                        {
-                            ...cel,
-                            buffer: remap(cel.buffer),
-                            ...(shiftedVecs ? { vectors: shiftedVecs } : {}),
-                        },
-                    ];
-                })),
-            })),
+            frames: clip.frames.map(remapFrame),
         }));
+        const trash = from.trash.map((entry) => {
+            const item = entry.item;
+            if (item.kind === 'frame') {
+                return { ...entry, item: { ...item, frame: remapFrame(item.frame) } };
+            }
+            if (item.kind === 'layer') {
+                return {
+                    ...entry,
+                    item: {
+                        ...item,
+                        celsByFrameId: Object.fromEntries(Object.entries(item.celsByFrameId).map(([fid, cel]) => [fid, remapCel(cel)])),
+                    },
+                };
+            }
+            return {
+                ...entry,
+                item: {
+                    ...item,
+                    clip: { ...item.clip, frames: item.clip.frames.map(remapFrame) },
+                },
+            };
+        });
         return {
-            project: { ...from, width, height, clips },
+            project: { ...from, width, height, clips, trash },
             label: `Resize canvas to ${width}×${height} (${anchor})`,
         };
     },

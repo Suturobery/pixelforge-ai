@@ -54,7 +54,7 @@ import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'
 import { useToast } from '@/hooks/use-toast'
 import { cn, friendlyError } from '@/lib/utils'
-import { FileImage, FolderDown, ImageIcon, LayoutGrid, Loader2, Minus, Plus, Scan } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Eye, FileImage, FolderDown, ImageIcon, LayoutGrid, Loader2, Maximize2, Minus, Plus, Scan, Search } from 'lucide-react'
 import type { ExportOutcome, ExportScale } from '@/lib/pixelforge/export'
 
 // ---------------------------------------------------------------------------
@@ -101,6 +101,40 @@ const CHECKER_CLASS =
   'bg-[conic-gradient(from_90deg,#27272a_25%,#18181b_0_50%,#27272a_0_75%,#18181b_0)] bg-[length:16px_16px]'
 
 const PREVIEW_ZOOM_LEVELS = [1, 2, 4, 8, 16, 32] as const
+const FIT_INTEGER_ZOOMS = [16, 12, 8, 6, 4, 3, 2, 1] as const
+
+function computePreviewStyle(
+  dims: { w: number; h: number } | null,
+  fit: boolean,
+  manualZoom: number,
+): { style?: React.CSSProperties; badge: string } {
+  if (!dims || dims.w <= 0 || dims.h <= 0) {
+    return { badge: fit ? 'Fit' : `${manualZoom}× zoom` }
+  }
+  if (!fit) {
+    return {
+      style: { width: dims.w * manualZoom, height: dims.h * manualZoom },
+      badge: `${manualZoom}× zoom`,
+    }
+  }
+  const maxBoxW = 320
+  const maxBoxH = 260
+  if (dims.w <= maxBoxW && dims.h <= maxBoxH) {
+    const z = FIT_INTEGER_ZOOMS.find((n) => dims.w * n <= maxBoxW && dims.h * n <= maxBoxH) ?? 1
+    return {
+      style: { width: dims.w * z, height: dims.h * z },
+      badge: `Fit (${z}×)`,
+    }
+  }
+  const ratio = Math.min(maxBoxW / dims.w, maxBoxH / dims.h)
+  return {
+    style: {
+      width: Math.max(1, Math.round(dims.w * ratio)),
+      height: Math.max(1, Math.round(dims.h * ratio)),
+    },
+    badge: `Fit (${Math.max(1, Math.round(ratio * 100))}%)`,
+  }
+}
 
 // ---------------------------------------------------------------------------
 
@@ -111,9 +145,36 @@ export function ExportDialog({
   open: boolean
   onOpenChange: (v: boolean) => void
 }) {
+  if (!open) return null
+  return <ExportDialogBody open={open} onOpenChange={onOpenChange} />
+}
+
+function ExportDialogBody({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+}) {
   const { toast } = useToast()
+  // subscribe only while open so closed dialogs do zero store work or planExport
+  const project = useEditor((s) => s.project)
+  const activeClipId = useEditor((s) => s.activeClipId)
+  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  const editorTileSize = useEditor((s) => s.tileSize)
+  const activeClip = useMemo(() => getActiveClip({ project, activeClipId }), [project, activeClipId])
+
   const [scope, setScope] = useState<ExportScope>('clip')
   const [format, setFormat] = useState<ExportFormat | 'atlas' | 'gif' | 'godot-tileset'>('sheet')
+  // In-dialog clip/frame selection so users can switch clips without closing Export
+  const [selectedClipId, setSelectedClipId] = useState<string>(() => activeClip.id)
+  const [selectedFrameIdx, setSelectedFrameIdx] = useState<number>(() => activeFrameIndex)
+  // null = all clips selected; string[] = explicit subset for all-clips / master atlas
+  const [selectedMultiClipIds, setSelectedMultiClipIds] = useState<string[] | null>(null)
+  const [clipSearch, setClipSearch] = useState('')
+  const [previewMultiClipId, setPreviewMultiClipId] = useState<string>(() => activeClip.id)
+  const [filesExpanded, setFilesExpanded] = useState(false)
+
   const [exportScale, setExportScale] = useState<ExportScale>(1)
   const [scaleAutoSetForGif, setScaleAutoSetForGif] = useState(false)
   const [gifBg, setGifBg] = useState('#101014')
@@ -124,7 +185,7 @@ export function ExportDialog({
   const [includeJson, setIncludeJson] = useState(true)
   const [jsonFormat, setJsonFormat] = useState<JsonMetadataFormat>('aseprite')
   const [includeGodotTres, setIncludeGodotTres] = useState(false)
-  const [tileSetSize, setTileSetSize] = useState<number>(16)
+  const [tileSetSize, setTileSetSize] = useState<number>(editorTileSize)
   const [godotVersion, setGodotVersion] = useState<GodotMajorVersion>('4')
   const [autotileMode, setAutotileMode] = useState<GodotAutotileMode>('3x3-basic')
   const [terrainName, setTerrainName] = useState('')
@@ -136,25 +197,71 @@ export function ExportDialog({
   const [busy, setBusy] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewDims, setPreviewDims] = useState<{ w: number; h: number } | null>(null)
+  const [previewFit, setPreviewFit] = useState(true)
   const [previewZoomIndex, setPreviewZoomIndex] = useState(3)
   const [actorClipIds, setActorClipIds] = useState<string[]>([])
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
-  // subscribe so the preview + captions track the live document & selection
-  const project = useEditor((s) => s.project)
-  const activeClipId = useEditor((s) => s.activeClipId)
-  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
-  const editorTileSize = useEditor((s) => s.tileSize)
-  const activeClip = useMemo(() => getActiveClip({ project, activeClipId }), [project, activeClipId])
+  const targetClip = useMemo(
+    () => project.clips.find((c) => c.id === selectedClipId) ?? activeClip,
+    [project.clips, selectedClipId, activeClip],
+  )
+  const clampedFrameIndex = Math.min(
+    Math.max(0, selectedFrameIdx),
+    Math.max(0, targetClip.frames.length - 1),
+  )
 
-  useEffect(() => {
-    if (open) setTileSetSize(editorTileSize)
-  }, [open, editorTileSize])
+  const isMultiClipExport =
+    format === 'atlas' || (scope === 'all-clips' && format !== 'gif' && format !== 'godot-tileset')
 
-  const setExport = format === 'atlas' || (scope === 'all-clips' && format !== 'gif' && format !== 'godot-tileset')
+  const selectedClips = useMemo(() => {
+    if (selectedMultiClipIds === null) return project.clips
+    const allowed = new Set(selectedMultiClipIds)
+    return project.clips.filter((c) => allowed.has(c.id))
+  }, [project.clips, selectedMultiClipIds])
+
+  const selectedClipIdSet = useMemo(
+    () => new Set(selectedClips.map((c) => c.id)),
+    [selectedClips],
+  )
+
+  const filteredClipsForPicker = useMemo(() => {
+    const q = clipSearch.trim().toLowerCase()
+    if (!q) return project.clips
+    return project.clips.filter((c) => c.name.toLowerCase().includes(q))
+  }, [project.clips, clipSearch])
+
+  const effectiveMultiProject = useMemo<Project>(
+    () =>
+      selectedClips.length === project.clips.length
+        ? project
+        : { ...project, clips: selectedClips },
+    [project, selectedClips],
+  )
+
+  const multiPreviewClip = useMemo(() => {
+    if (selectedClips.length === 0) return null
+    return selectedClips.find((c) => c.id === previewMultiClipId) ?? selectedClips[0]
+  }, [selectedClips, previewMultiClipId])
+
+  const toggleMultiClip = (clipId: string) => {
+    setSelectedMultiClipIds((prev) => {
+      const current = prev === null ? project.clips.map((c) => c.id) : prev
+      return current.includes(clipId)
+        ? current.filter((id) => id !== clipId)
+        : [...current, clipId]
+    })
+  }
+
   const setReview = useMemo(
-    () => open && setExport ? reviewAssetSet(project, [...actorClipIds, project.settings.styleProfile?.anchor?.clipId ?? '']) : [],
-    [open, setExport, project, actorClipIds],
+    () =>
+      open && isMultiClipExport && selectedClips.length > 0
+        ? reviewAssetSet(effectiveMultiProject, [
+            ...actorClipIds,
+            project.settings.styleProfile?.anchor?.clipId ?? '',
+          ])
+        : [],
+    [open, isMultiClipExport, selectedClips.length, effectiveMultiProject, actorClipIds, project.settings.styleProfile?.anchor?.clipId],
   )
   const setIssues = setReview.filter((row) => row.issues.length > 0).length
 
@@ -169,20 +276,23 @@ export function ExportDialog({
   const exportRequest = useMemo(
     () => ({
       scope,
-      clipId: activeClip.id,
-      frameIndex: activeFrameIndex,
+      clipId: targetClip.id,
+      frameIndex: clampedFrameIndex,
       format: (format === 'gif' || format === 'atlas' || format === 'godot-tileset' ? 'png-frames' : format) as ExportFormat,
       sheet: sheetOptions,
       includeJson,
       baseName: effectiveBase,
       zeroPadFrames: Number(zeroPad),
     }),
-    [scope, activeClip.id, activeFrameIndex, format, sheetOptions, includeJson, effectiveBase, zeroPad],
+    [scope, targetClip.id, clampedFrameIndex, format, sheetOptions, includeJson, effectiveBase, zeroPad],
   )
 
   // Deterministic artifact names for the caption (validated with the same
   // code path the real export uses — errors surface inline).
   const planned = useMemo(() => {
+    if (isMultiClipExport && selectedClips.length === 0) {
+      return { ok: false as const, message: 'Select at least one clip to export.' }
+    }
     if (format === 'godot-tileset') {
       const ruleLabel =
         autotileMode === 'none'
@@ -218,7 +328,7 @@ export function ExportDialog({
         plan: {
           artifacts: [
             {
-              filename: `${effectiveBase}-${slugify(activeClip.name)}.gif`,
+              filename: `${effectiveBase}-${slugify(targetClip.name)}.gif`,
               kind: 'png' as const,
               label: 'Animated GIF',
               build: async () => new Uint8Array(),
@@ -228,7 +338,7 @@ export function ExportDialog({
       }
     if (format === 'atlas') {
       try {
-        const layout = resolveAtlasLayout(project, sheetOptions)
+        const layout = resolveAtlasLayout(effectiveMultiProject, sheetOptions)
         const artifacts: Array<{ filename: string; kind: 'png' | 'json'; label: string; build: () => Promise<Uint8Array> }> = [
           {
             filename: `${effectiveBase}_atlas.png`,
@@ -249,7 +359,7 @@ export function ExportDialog({
           artifacts.push({
             filename: `${effectiveBase}_atlas.tres`,
             kind: 'json',
-            label: 'Godot 4 SpriteFrames (all clips)',
+            label: `Godot 4 SpriteFrames (${layout.clips.length} clip${layout.clips.length === 1 ? '' : 's'})`,
             build: async () => new Uint8Array(),
           })
         }
@@ -259,10 +369,11 @@ export function ExportDialog({
       }
     }
     try {
-      const p = planExport(project, exportRequest)
+      const targetProj = scope === 'all-clips' ? effectiveMultiProject : project
+      const p = planExport(targetProj, exportRequest)
       const artifacts = [...p.artifacts]
       if (format === 'sheet' && includeGodotTres) {
-        const clips = scope === 'all-clips' ? project.clips : [activeClip]
+        const clips = scope === 'all-clips' ? selectedClips : [targetClip]
         for (const c of clips) {
           artifacts.push({
             filename: `${effectiveBase}_${slugify(c.name)}.tres`,
@@ -276,11 +387,10 @@ export function ExportDialog({
     } catch (err) {
       return { ok: false as const, message: friendlyError(err) }
     }
-  }, [project, exportRequest, format, sheetOptions, effectiveBase, activeClip, scope, includeJson, jsonFormat, includeGodotTres, autotileMode, tileSetSize, exportScale, godotVersion, includeCollision])
+  }, [project, effectiveMultiProject, isMultiClipExport, selectedClips, exportRequest, format, sheetOptions, effectiveBase, targetClip, scope, includeJson, jsonFormat, includeGodotTres, autotileMode, tileSetSize, exportScale, godotVersion, includeCollision])
 
   // Live preview: compose through the CORE export service (pixel-identical to
-  // the artifacts). Sheet preview shows the active clip; all-clips previews
-  // its first clip (captions cover the full file list).
+  // the artifacts). Reflects the in-dialog selected clip/frame and multi-clip subset.
   useEffect(() => {
     if (!open) return
     let canceled = false
@@ -288,27 +398,30 @@ export function ExportDialog({
       const cv = canvasRef.current
       if (!cv) return
       try {
-        const st = useEditor.getState()
-        const proj: Project = st.project
-        const clip = getActiveClip(st)
-        const frameIndex = Math.min(Math.max(0, st.activeFrameIndex), clip.frames.length - 1)
+        if (isMultiClipExport && selectedClips.length === 0) {
+          setPreviewDims(null)
+          setPreviewError('Select at least one clip to preview.')
+          return
+        }
+        const clip = isMultiClipExport && format !== 'atlas' ? (multiPreviewClip ?? targetClip) : targetClip
+        const frameIndex = Math.min(Math.max(0, clampedFrameIndex), Math.max(0, clip.frames.length - 1))
         let rgba: Uint8ClampedArray
-        let w = proj.width
-        let h = proj.height
+        let w = project.width
+        let h = project.height
         if (format === 'atlas') {
-          const composed = composeAtlasRgba(proj, sheetOptions)
+          const composed = composeAtlasRgba(effectiveMultiProject, sheetOptions)
           rgba = composed.rgba
           w = composed.layout.width
           h = composed.layout.height
         } else if (format === 'sheet') {
-          const composed = composeSheetRgba(proj, clip, sheetOptions)
+          const composed = composeSheetRgba(project, clip, sheetOptions)
           rgba = composed.rgba
           w = composed.layout.width
           h = composed.layout.height
-        } else if (scope === 'frame') {
-          rgba = composeFrameRgba(proj, clip, clip.frames[frameIndex])
+        } else if (format === 'godot-tileset' || scope === 'frame') {
+          rgba = composeFrameRgba(project, clip, clip.frames[frameIndex] ?? clip.frames[0])
         } else {
-          rgba = composeFrameRgba(proj, clip, clip.frames[0])
+          rgba = composeFrameRgba(project, clip, clip.frames[0])
         }
         if (canceled) return
         cv.width = w
@@ -330,7 +443,7 @@ export function ExportDialog({
       canceled = true
       clearTimeout(timer)
     }
-  }, [open, format, scope, sheetOptions, project, activeClipId, activeFrameIndex])
+  }, [open, format, scope, sheetOptions, project, effectiveMultiProject, isMultiClipExport, selectedClips.length, targetClip, multiPreviewClip, clampedFrameIndex])
 
   const describeOutcome = (outcome: ExportOutcome) => {
     if (outcome.status === 'canceled') {
@@ -355,18 +468,28 @@ export function ExportDialog({
     setBusy(true)
     try {
       const st = useEditor.getState()
+      const liveClip = st.project.clips.find((c) => c.id === targetClip.id) ?? getActiveClip(st)
+      const liveFrameIndex = Math.min(Math.max(0, clampedFrameIndex), Math.max(0, liveClip.frames.length - 1))
+      const liveMultiClips =
+        selectedMultiClipIds === null
+          ? st.project.clips
+          : st.project.clips.filter((c) => selectedMultiClipIds.includes(c.id))
+      const liveMultiProject: Project =
+        liveMultiClips.length === st.project.clips.length
+          ? st.project
+          : { ...st.project, clips: liveMultiClips }
+
       if (format === 'godot-tileset') {
-        const clip = getActiveClip(st)
         const outcome = await runGodotTileSetExport(st.project, {
-          clipId: clip.id,
-          frameIndex: st.activeFrameIndex,
+          clipId: liveClip.id,
+          frameIndex: liveFrameIndex,
           baseName: effectiveBase,
           tileSize: tileSetSize,
           scale: exportScale,
           godotVersion,
           resPath: godotResPath,
           autotile: autotileMode,
-          terrainName: terrainName.trim() || clip.name || st.project.name || 'Terrain',
+          terrainName: terrainName.trim() || liveClip.name || st.project.name || 'Terrain',
           includeCollision,
           overwrite,
         })
@@ -374,24 +497,23 @@ export function ExportDialog({
         return
       }
       if (format === 'gif') {
-        // GIF: animated export of the ACTIVE clip via the existing gifenc path
+        // GIF: animated export of the selected clip via the existing gifenc path
         const { exportGif } = await import('@/lib/pixelforge/exporters')
-        const clip = getActiveClip(st)
-        const frames = clip.frames.map((f) => {
-          const rgba = composeFrameRgba(st.project, clip, f)
+        const frames = liveClip.frames.map((f) => {
+          const rgba = composeFrameRgba(st.project, liveClip, f)
           return { width: st.project.width, height: st.project.height, data: new Uint8ClampedArray(rgba) }
         })
-        const durations = clip.frames.map((f) => f.durationMs > 0 ? f.durationMs : Math.round(1000 / clip.fps))
+        const durations = liveClip.frames.map((f) => f.durationMs > 0 ? f.durationMs : Math.round(1000 / liveClip.fps))
         const gifScale = exportScale
-        await exportGif(frames, durations, `${effectiveBase}-${slugify(clip.name)}.gif`, { scale: gifScale, checker: false, bg: gifBg })
+        await exportGif(frames, durations, `${effectiveBase}-${slugify(liveClip.name)}.gif`, { scale: gifScale, checker: false, bg: gifBg })
         toast({
           title: 'Export complete',
-          description: `1 file → ${isDesktop() ? 'desktop save dialog' : 'browser downloads'} (GIF, ${clip.frames.length} frames, ${st.project.width * gifScale}×${st.project.height * gifScale} px · ${gifScale}×)`,
+          description: `1 file → ${isDesktop() ? 'desktop save dialog' : 'browser downloads'} (GIF · ${liveClip.name}, ${liveClip.frames.length} frames, ${st.project.width * gifScale}×${st.project.height * gifScale} px · ${gifScale}×)`,
         })
         return
       }
       if (format === 'atlas') {
-        const outcome = await runAtlasExport(st.project, {
+        const outcome = await runAtlasExport(liveMultiProject, {
           baseName: effectiveBase,
           columns: sheetOptions.columns,
           padding: sheetOptions.padding,
@@ -405,8 +527,11 @@ export function ExportDialog({
         describeOutcome(outcome)
         return
       }
-      const outcome = await runExport(st.project, {
+      const targetProj = scope === 'all-clips' ? liveMultiProject : st.project
+      const outcome = await runExport(targetProj, {
         ...exportRequest,
+        clipId: liveClip.id,
+        frameIndex: liveFrameIndex,
         overwrite,
         scale: exportScale,
         includeTres: includeGodotTres,
@@ -426,13 +551,25 @@ export function ExportDialog({
 
   const desktop = typeof window !== 'undefined' && isDesktop()
   const namesPreview = planned.ok ? planned.plan.artifacts.map((a) => a.filename) : []
-  const exportDisabled = busy || !planned.ok || activeClip.frames.length === 0
+  const exportDisabled =
+    busy ||
+    !planned.ok ||
+    (isMultiClipExport ? selectedClips.length === 0 : targetClip.frames.length === 0)
   const previewZoom = PREVIEW_ZOOM_LEVELS[previewZoomIndex]
+  const previewVisual = computePreviewStyle(previewDims, previewFit, previewZoom)
+  const previewCaption =
+    format === 'atlas'
+      ? `Master atlas (${selectedClips.length} clip${selectedClips.length === 1 ? '' : 's'})`
+      : isMultiClipExport
+        ? `Previewing "${multiPreviewClip?.name ?? targetClip.name}" (${selectedClips.length} clip${selectedClips.length === 1 ? '' : 's'} selected)`
+        : scope === 'frame' || format === 'godot-tileset'
+          ? `${targetClip.name} · Frame ${clampedFrameIndex + 1}/${targetClip.frames.length}`
+          : `${targetClip.name} · ${targetClip.frames.length} frame${targetClip.frames.length === 1 ? '' : 's'}`
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="pixelforge-scroll max-h-[90dvh] overflow-y-auto border-zinc-800 bg-[#101114] p-0 text-zinc-100 sm:max-w-5xl">
-        <DialogHeader className="border-b border-zinc-800/90 bg-zinc-950/70 px-5 py-4 pr-12 sm:px-6">
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden border-zinc-800 bg-[#101114] p-0 text-zinc-100 sm:max-w-5xl">
+        <DialogHeader className="shrink-0 border-b border-zinc-800/90 bg-zinc-950/70 px-5 py-4 pr-12 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="grid size-9 shrink-0 place-items-center rounded-md border border-teal-400/25 bg-teal-400/10 text-teal-200">
               <ImageIcon className="size-4" />
@@ -445,26 +582,30 @@ export function ExportDialog({
             </div>
           </div>
           <div className="sr-only">
-          <DialogDescription className="font-mono text-xs text-zinc-400">
-            Pixel-exact PNG + JSON metadata, deterministic across web and desktop. Onion skins,
-            selection ants and guides never reach exports.
-          </DialogDescription>
+            <DialogDescription className="font-mono text-xs text-zinc-400">
+              Pixel-exact PNG + JSON metadata, deterministic across web and desktop. Onion skins,
+              selection ants and guides never reach exports.
+            </DialogDescription>
           </div>
         </DialogHeader>
 
-        <div className="grid min-w-0 lg:grid-cols-[minmax(18rem,0.88fr)_minmax(0,1.12fr)]">
-          {/* left column: preview (landscape feel — the visual anchor) */}
-          <section className="min-w-0 border-b border-zinc-800/90 bg-[#15171c] p-4 sm:p-5 lg:border-r lg:border-b-0 lg:p-6">
+        <div className="pixelforge-scroll grid min-h-0 flex-1 min-w-0 overflow-y-auto lg:grid-cols-[minmax(18rem,0.88fr)_minmax(0,1.12fr)]">
+          {/* left column: preview (sticks in view while right column scrolls) */}
+          <section className="min-w-0 border-b border-zinc-800/90 bg-[#15171c] p-4 sm:p-5 lg:sticky lg:top-0 lg:self-start lg:border-r lg:border-b-0 lg:p-6">
             <div className="mb-3 flex items-center justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-zinc-200">Output preview</h3>
-                <p className="mt-0.5 font-mono text-[10px] text-zinc-500">Pixel-accurate, transparent canvas</p>
+                <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400" title={previewCaption}>
+                  {previewCaption}
+                </p>
               </div>
-              <div className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[10px] text-teal-200">{previewZoom}× zoom</div>
+              <div className="shrink-0 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[10px] text-teal-200">
+                {previewVisual.badge}
+              </div>
             </div>
             <div
               className={cn(
-                'grid h-[min(42dvh,22rem)] w-full place-items-center overflow-auto rounded-md border border-zinc-700/80 p-5 shadow-inner',
+                'grid h-[min(40dvh,20rem)] w-full place-items-center overflow-auto rounded-md border border-zinc-700/80 p-4 shadow-inner',
                 CHECKER_CLASS,
               )}
             >
@@ -475,26 +616,29 @@ export function ExportDialog({
               ) : (
                 <canvas
                   ref={canvasRef}
-                  aria-label={`Export preview at ${previewZoom} times zoom`}
+                  aria-label={`Export preview (${previewVisual.badge})`}
                   className="block shrink-0 [image-rendering:pixelated]"
-                  style={previewDims ? { width: previewDims.w * previewZoom, height: previewDims.h * previewZoom } : undefined}
+                  style={previewVisual.style}
                 />
               )}
             </div>
-            <p className="break-words font-mono text-[10px] text-zinc-400">
+            <p className="mt-2 break-words font-mono text-[10px] text-zinc-400">
               {previewDims
                 ? `Output ${previewDims.w * exportScale}×${previewDims.h * exportScale} px · ${exportScale}× nearest-neighbor · ${format === 'gif' ? (gifBg === 'transparent' ? 'transparent GIF' : `solid ${gifBg}`) : 'transparent background'}`
                 : 'Preview unavailable'}
             </p>
             <div className="mt-3 rounded-md border border-zinc-800 bg-zinc-950/50 p-2.5">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
-                  className="size-7 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-                  onClick={() => setPreviewZoomIndex((index) => Math.max(0, index - 1))}
-                  disabled={previewZoomIndex === 0}
+                  className="size-7 shrink-0 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                  onClick={() => {
+                    setPreviewFit(false)
+                    setPreviewZoomIndex((index) => Math.max(0, index - 1))
+                  }}
+                  disabled={!previewFit && previewZoomIndex === 0}
                   aria-label="Zoom preview out"
                   title="Zoom out"
                 >
@@ -502,7 +646,10 @@ export function ExportDialog({
                 </Button>
                 <Slider
                   value={[previewZoomIndex]}
-                  onValueChange={([value]) => setPreviewZoomIndex(value)}
+                  onValueChange={([value]) => {
+                    setPreviewFit(false)
+                    setPreviewZoomIndex(value)
+                  }}
                   min={0}
                   max={PREVIEW_ZOOM_LEVELS.length - 1}
                   step={1}
@@ -513,9 +660,12 @@ export function ExportDialog({
                   type="button"
                   variant="outline"
                   size="icon"
-                  className="size-7 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-                  onClick={() => setPreviewZoomIndex((index) => Math.min(PREVIEW_ZOOM_LEVELS.length - 1, index + 1))}
-                  disabled={previewZoomIndex === PREVIEW_ZOOM_LEVELS.length - 1}
+                  className="size-7 shrink-0 border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                  onClick={() => {
+                    setPreviewFit(false)
+                    setPreviewZoomIndex((index) => Math.min(PREVIEW_ZOOM_LEVELS.length - 1, index + 1))
+                  }}
+                  disabled={!previewFit && previewZoomIndex === PREVIEW_ZOOM_LEVELS.length - 1}
                   aria-label="Zoom preview in"
                   title="Zoom in"
                 >
@@ -525,15 +675,33 @@ export function ExportDialog({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 font-mono text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                  onClick={() => setPreviewZoomIndex(0)}
-                  title="Show each source pixel at its native size"
+                  className={cn(
+                    'h-7 shrink-0 px-2 font-mono text-[10px]',
+                    previewFit
+                      ? 'bg-teal-600/20 text-teal-200 hover:bg-teal-600/30'
+                      : 'text-zinc-400 hover:bg-zinc-800 hover:text-white',
+                  )}
+                  onClick={() => setPreviewFit(true)}
+                  title="Auto-fit preview to box"
                 >
-                  <Scan className="size-3" /> Native
+                  <Maximize2 className="size-3" /> Fit
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 px-2 font-mono text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  onClick={() => {
+                    setPreviewFit(false)
+                    setPreviewZoomIndex(0)
+                  }}
+                  title="Show each source pixel at its native 1× size"
+                >
+                  <Scan className="size-3" /> 1×
                 </Button>
               </div>
               <p className="mt-2 font-mono text-[10px] leading-relaxed text-zinc-500">
-                Use the slider or + / − buttons to inspect individual pixels.
+                Fit keeps large multi-clip sheets tidy; use slider or + / − to inspect pixels.
               </p>
             </div>
           </section>
@@ -542,7 +710,7 @@ export function ExportDialog({
           <section className="min-w-0 space-y-5 p-4 sm:p-5 lg:p-6">
             <div>
               <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-zinc-200">1. Choose what to export</h3>
-              <p className="mt-0.5 font-mono text-[10px] text-zinc-500">Pick content, format, and the final output size.</p>
+              <p className="mt-0.5 font-mono text-[10px] text-zinc-500">Pick clips, format, and output size directly here without closing Export.</p>
             </div>
           {/* scope + format */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -554,9 +722,15 @@ export function ExportDialog({
                 value={scope}
                 onChange={setScope}
                 options={[
-                  { value: 'frame', label: `Frame ${Math.min(activeFrameIndex + 1, activeClip.frames.length)}` },
-                  { value: 'clip', label: `Clip: ${activeClip.name}` },
-                  { value: 'all-clips', label: `All clips (${project.clips.length})` },
+                  { value: 'frame', label: `Single frame (#${clampedFrameIndex + 1})` },
+                  { value: 'clip', label: `Single clip: ${targetClip.name}` },
+                  {
+                    value: 'all-clips',
+                    label:
+                      selectedClips.length === project.clips.length
+                        ? `All clips (${project.clips.length})`
+                        : `Selected clips (${selectedClips.length}/${project.clips.length})`,
+                  },
                 ]}
               />
             </div>
@@ -588,6 +762,179 @@ export function ExportDialog({
               />
             </div>
           </div>
+
+          {/* In-dialog Clip / Frame selector (single-clip dropdown or compact scrollable multi-clip checklist) */}
+          {!isMultiClipExport ? (
+            <div className="grid grid-cols-1 gap-2.5 rounded-md border border-zinc-800 bg-zinc-900/40 p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <div className="min-w-0 space-y-1">
+                <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-400">
+                  Clip to export ({project.clips.length} available)
+                </span>
+                <Select
+                  value={targetClip.id}
+                  onValueChange={(id) => {
+                    setSelectedClipId(id)
+                    setSelectedFrameIdx(0)
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label="Select clip to export"
+                    className="data-[size=default]:h-8 w-full border-zinc-800 bg-zinc-950 font-mono text-xs text-zinc-200"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60 border-zinc-800 bg-zinc-950">
+                    {project.clips.map((c) => (
+                      <SelectItem key={c.id} value={c.id} className="font-mono text-xs">
+                        <span className="truncate">{c.name}</span>
+                        <span className="ml-2 text-[10px] text-zinc-500">
+                          ({c.frames.length}f · {c.fps}fps)
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {(scope === 'frame' || format === 'godot-tileset') && targetClip.frames.length > 1 && (
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-400">Frame</span>
+                  <Select
+                    value={String(clampedFrameIndex)}
+                    onValueChange={(v) => setSelectedFrameIdx(Number(v))}
+                  >
+                    <SelectTrigger
+                      aria-label="Select frame to export"
+                      className="data-[size=default]:h-8 w-[112px] border-zinc-800 bg-zinc-950 font-mono text-xs text-zinc-200"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60 border-zinc-800 bg-zinc-950">
+                      {targetClip.frames.map((f, idx) => (
+                        <SelectItem key={f.id} value={String(idx)} className="font-mono text-xs">
+                          Frame {idx + 1}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2 rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-300">
+                  Clips to export · {selectedClips.length} / {project.clips.length}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMultiClipIds(null)}
+                    className={cn(
+                      'rounded border px-2 py-0.5 font-mono text-[10px] transition-colors',
+                      selectedClips.length === project.clips.length
+                        ? 'border-teal-500/60 bg-teal-600/20 text-teal-200'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200',
+                    )}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMultiClipIds([activeClip.id])
+                      setPreviewMultiClipId(activeClip.id)
+                    }}
+                    className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[10px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                  >
+                    Current
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMultiClipIds([])}
+                    className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[10px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                  >
+                    None
+                  </button>
+                </div>
+              </div>
+              {project.clips.length > 6 && (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-zinc-500" />
+                  <Input
+                    value={clipSearch}
+                    onChange={(e) => setClipSearch(e.target.value)}
+                    placeholder={`Filter ${project.clips.length} clips…`}
+                    aria-label="Filter clips to export"
+                    className="h-7 border-zinc-800 bg-zinc-950 pl-8 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-500"
+                  />
+                </div>
+              )}
+              <div className="pixelforge-scroll max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                {filteredClipsForPicker.length === 0 ? (
+                  <p className="py-2 text-center font-mono text-[10px] text-zinc-500">
+                    No clips match &ldquo;{clipSearch}&rdquo;.
+                  </p>
+                ) : (
+                  filteredClipsForPicker.map((c) => {
+                    const checked = selectedClipIdSet.has(c.id)
+                    const isPreviewed = format !== 'atlas' && multiPreviewClip?.id === c.id
+                    return (
+                      <div
+                        key={c.id}
+                        className={cn(
+                          'flex items-center gap-2 rounded border px-2 py-1 transition-colors',
+                          checked
+                            ? 'border-zinc-700/80 bg-zinc-950/80'
+                            : 'border-zinc-800/60 bg-zinc-950/30 opacity-65',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          onClick={() => toggleMultiClip(c.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <span
+                            className={cn(
+                              'grid size-3.5 shrink-0 place-items-center rounded border',
+                              checked
+                                ? 'border-teal-500 bg-teal-600/30 text-teal-200'
+                                : 'border-zinc-700 bg-zinc-900 text-transparent',
+                            )}
+                          >
+                            <Check className="size-2.5" />
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-200">
+                            {c.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                            {c.frames.length}f · {c.fps}fps
+                          </span>
+                        </button>
+                        {format !== 'atlas' && checked && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewMultiClipId(c.id)}
+                            title={`Preview ${c.name}`}
+                            aria-label={`Preview ${c.name}`}
+                            className={cn(
+                              'shrink-0 rounded p-1 transition-colors',
+                              isPreviewed
+                                ? 'bg-teal-600/20 text-teal-300'
+                                : 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200',
+                            )}
+                          >
+                            <Eye className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          )}
 
           {/* scale multiplier */}
           <div className="space-y-1">
@@ -621,7 +968,7 @@ export function ExportDialog({
                 </h3>
                 <p className="mt-0.5 font-mono text-[10px] text-zinc-500">
                   {format === 'atlas'
-                    ? `Packs all ${project.clips.length} clip${project.clips.length === 1 ? '' : 's'} into one image (one row per clip, or wrapped grid).`
+                    ? `Packs ${selectedClips.length} selected clip${selectedClips.length === 1 ? '' : 's'} into one image (one row per clip, or wrapped grid).`
                     : 'Control how frames are packed into one image.'}
                 </p>
               </div>
@@ -795,7 +1142,7 @@ export function ExportDialog({
                   <Input
                     value={terrainName}
                     onChange={(e) => setTerrainName(e.target.value)}
-                    placeholder={activeClip.name || project.name || 'Terrain'}
+                    placeholder={targetClip.name || project.name || 'Terrain'}
                     aria-label="Terrain name"
                     className="h-8 border-zinc-800 bg-zinc-950 font-mono text-xs text-zinc-100"
                   />
@@ -838,7 +1185,7 @@ export function ExportDialog({
                   />
                 </div>
                 <p className="font-mono text-[10px] leading-snug text-zinc-400">
-                  Animated GIF of the ACTIVE clip ({activeClip.frames.length} frames · loop) — per-frame durations apply. Scale {exportScale}×.
+                  Animated GIF of &ldquo;{targetClip.name}&rdquo; ({targetClip.frames.length} frames · loop) — per-frame durations apply. Scale {exportScale}×.
                   GIF has no soft transparency: color modes flatten alpha onto the background; Trans dithers soft alpha into hard pixels.
                 </p>
               </div>
@@ -881,7 +1228,7 @@ export function ExportDialog({
           </div>
 
           {/* asset set consistency */}
-          {setExport && (
+          {isMultiClipExport && selectedClips.length > 0 && (
             <details className="rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
               <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-wide text-zinc-300">
                 Asset set check · {setIssues === 0 ? `${setReview.length} clips checked` : `${setIssues} clip${setIssues === 1 ? '' : 's'} need attention`}
@@ -944,21 +1291,50 @@ export function ExportDialog({
           </section>
         </div>
 
-        {/* Sticky export footer — always visible without scrolling */}
-        <div className="shrink-0 space-y-2 border-t border-zinc-800/80 bg-zinc-950/95 px-5 py-3">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        {/* Sticky export footer — always pinned & bounded even with 50+ clips */}
+        <div className="shrink-0 min-w-0 space-y-2 border-t border-zinc-800/80 bg-zinc-950/95 px-5 py-3">
+          {filesExpanded && planned.ok && namesPreview.length > 2 && (
+            <div className="pixelforge-scroll max-h-28 overflow-y-auto rounded border border-zinc-800 bg-zinc-900/70 p-2 font-mono text-[10px] text-zinc-300">
+              <div className="grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2">
+                {namesPreview.map((name) => (
+                  <div key={name} className="truncate" title={name}>
+                    {name}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1 space-y-0.5">
               {!planned.ok ? (
                 <p className="font-mono text-[10px] leading-relaxed text-red-400" role="alert">
                   {planned.message}
                 </p>
               ) : (
-                <p
-                  className="truncate font-mono text-[10px] text-zinc-300"
-                  title={namesPreview.join('\n')}
-                >
-                  {namesPreview.length} file{namesPreview.length > 1 ? 's' : ''}: {namesPreview.join(', ')}
-                </p>
+                <div className="flex min-w-0 items-center gap-2 font-mono text-[10px] text-zinc-300">
+                  <span className="min-w-0 truncate" title={namesPreview.join('\n')}>
+                    {namesPreview.length} file{namesPreview.length > 1 ? 's' : ''}:{' '}
+                    {namesPreview.slice(0, 2).join(', ')}
+                    {namesPreview.length > 2 ? ` +${namesPreview.length - 2} more` : ''}
+                  </span>
+                  {namesPreview.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setFilesExpanded((v) => !v)}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[9px] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                    >
+                      {filesExpanded ? (
+                        <>
+                          Hide <ChevronDown className="size-2.5" />
+                        </>
+                      ) : (
+                        <>
+                          List <ChevronUp className="size-2.5" />
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               )}
               <p className="flex items-center gap-1 font-mono text-[10px] text-zinc-500">
                 <FileImage className="h-3 w-3 shrink-0" /> Files never overwrite silently — conflicts are reported before writing.

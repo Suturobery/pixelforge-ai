@@ -163,8 +163,33 @@ export function ensureTimelapseRecorderAttached(): void {
   lastLoadEpoch = useEditor.getState().loadEpoch
   captureTimelapseKeyframe('Start', 'init', true)
 
+  // Defer automatic captures to the next macrotask so mouse-up brush commits stay
+  // 0ms on the paint thread even on multi-layer 256×256 canvases.
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingCapture: { label: string; origin: TimelapseOrigin } | null = null
+  const scheduleCapture = (label: string, origin: TimelapseOrigin) => {
+    pendingCapture = { label, origin }
+    if (pendingTimer !== null) return
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null
+      const job = pendingCapture
+      pendingCapture = null
+      if (job && recording) {
+        captureTimelapseKeyframe(job.label, job.origin)
+      }
+    }, 0)
+  }
+  const cancelPending = () => {
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer)
+      pendingTimer = null
+    }
+    pendingCapture = null
+  }
+
   bus.onChange((ev) => {
     if (ev.reason === 'document-replaced') {
+      cancelPending()
       // Reset keyframes once; avoid duplicate capture when store.newProject /
       // loadProject also increments loadEpoch right after bus.setProject().
       keyframes = []
@@ -173,7 +198,7 @@ export function ensureTimelapseRecorderAttached(): void {
     }
     if (!recording) return
     if (ev.reason === 'undone' || ev.reason === 'redone') {
-      captureTimelapseKeyframe(ev.reason === 'undone' ? 'Undo' : 'Redo', 'ui')
+      scheduleCapture(ev.reason === 'undone' ? 'Undo' : 'Redo', 'ui')
       return
     }
     if (ev.reason === 'executed' || ev.reason === 'stroke-committed') {
@@ -181,7 +206,7 @@ export function ensureTimelapseRecorderAttached(): void {
       if (ev.reason === 'executed' && bus.inTransaction) return
       const origin: TimelapseOrigin = ev.origin === 'mcp' ? 'mcp' : 'ui'
       const label = ev.commandType ?? (ev.reason === 'stroke-committed' ? 'Brush stroke' : 'Edit')
-      captureTimelapseKeyframe(label, origin)
+      scheduleCapture(label, origin)
     }
   })
 
@@ -190,6 +215,7 @@ export function ensureTimelapseRecorderAttached(): void {
       lastLoadEpoch = state.loadEpoch
       // Only reset if bus.onChange('document-replaced') didn't just capture Start
       if (keyframes.length !== 1 || keyframes[0]?.origin !== 'init') {
+        cancelPending()
         keyframes = []
         captureTimelapseKeyframe('Start', 'init', true)
       }

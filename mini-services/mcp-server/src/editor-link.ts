@@ -27,7 +27,7 @@ export interface AttachResult {
 }
 
 const TOOL_TIMEOUT_MS = 30_000;
-const HELLO_TIMEOUT_MS = 5_000;
+const DEFAULT_HELLO_TIMEOUT_MS = 10_000;
 /** bridge pings every 15 s — a holder silent longer than this looks dead */
 const EDITOR_FRESH_MS = 25_000;
 
@@ -39,6 +39,7 @@ interface PendingCall {
 export class EditorLink {
   /** Shared secret the editor must present in hello (see editor-auth.ts). */
   private readonly editorToken: string;
+  private readonly helloTimeoutMs: number;
 
   private socket: EditorSocket | null = null;
   private helloTimer: ReturnType<typeof setTimeout> | null = null;
@@ -50,8 +51,9 @@ export class EditorLink {
   /** last sign of life from the attached editor (hello or ping) */
   private lastAliveAt = 0;
 
-  constructor(opts: { editorToken?: string } = {}) {
+  constructor(opts: { editorToken?: string; helloTimeoutMs?: number } = {}) {
     this.editorToken = opts.editorToken ?? '';
+    this.helloTimeoutMs = opts.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS;
   }
 
   appVersion: string | null = null;
@@ -98,6 +100,7 @@ export class EditorLink {
         // holder went silent (page reload the server has not noticed) — take over
         const stale = this.socket
         this.detach(stale)
+        this.clearCandidate({ exclude: socket, code: 4000, reason: 'replaced by newer editor' });
         console.error(`[pf-mcp] editor REPLACED at ${new Date().toISOString()} — previous editor went quiet (${Date.now() - this.lastAliveAt}ms)`)
         try {
           stale.close(4005, 'replaced by a newer editor')
@@ -109,8 +112,10 @@ export class EditorLink {
         // until its hello — a takeover flag flips ownership, anything else
         // is rejected. Two live editors can no longer steal from each other.
         console.error(`[pf-mcp] editor candidate at ${new Date().toISOString()} — healthy holder present, awaiting hello (takeover?)`)
-        this.clearCandidate();
-        this.candidate = { socket, timer: setTimeout(() => this.rejectCandidate(socket), HELLO_TIMEOUT_MS) };
+        this.clearCandidate({ exclude: socket, code: 4000, reason: 'replaced by newer candidate' });
+        const timer = setTimeout(() => this.rejectCandidate(socket), this.helloTimeoutMs);
+        timer.unref?.();
+        this.candidate = { socket, timer };
         return { ok: true }
       }
     }
@@ -126,15 +131,27 @@ export class EditorLink {
     this.helloTimer = setTimeout(() => {
       if (this.socket === socket) {
         this.detach(socket)
-        socket.close(4001, 'hello timeout')
+        try {
+          socket.close(4001, 'hello timeout')
+        } catch {
+          /* already gone */
+        }
       }
-    }, HELLO_TIMEOUT_MS)
+    }, this.helloTimeoutMs)
+    this.helloTimer.unref?.()
   }
 
-  private clearCandidate(): void {
-    if (this.candidate) {
-      clearTimeout(this.candidate.timer)
-      this.candidate = null
+  private clearCandidate(closeDisplaced?: { exclude?: EditorSocket; code?: number; reason?: string }): void {
+    if (!this.candidate) return;
+    const prev = this.candidate.socket;
+    clearTimeout(this.candidate.timer);
+    this.candidate = null;
+    if (closeDisplaced && prev !== closeDisplaced.exclude) {
+      try {
+        prev.close(closeDisplaced.code ?? 4000, closeDisplaced.reason ?? 'replaced by newer connection');
+      } catch {
+        /* already gone */
+      }
     }
   }
 
@@ -195,11 +212,14 @@ export class EditorLink {
     switch (msg.type) {
       case 'hello': {
         // AUTH: every hello must present the editor token (see editor-auth.ts).
-        const keyOk =
-          this.editorToken !== '' &&
-          typeof msg.editorKey === 'string' &&
-          msg.editorKey.length === this.editorToken.length &&
-          timingSafeEqual(Buffer.from(msg.editorKey), Buffer.from(this.editorToken));
+        // Compare UTF-8 byte lengths BEFORE timingSafeEqual so non-ASCII keys
+        // never throw RangeError.
+        let keyOk = false;
+        if (this.editorToken !== '' && typeof msg.editorKey === 'string') {
+          const providedBuf = Buffer.from(msg.editorKey, 'utf8');
+          const expectedBuf = Buffer.from(this.editorToken, 'utf8');
+          keyOk = providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+        }
         if (!keyOk) {
           const unauthorized = from;
           console.error(`[pf-mcp] editor REJECTED (unauthorized) at ${new Date().toISOString()} — missing/invalid editor key`);
@@ -208,13 +228,12 @@ export class EditorLink {
           } catch {
             /* already gone */
           }
-          if (from) this.detach(from); // never leave an unauthorized socket in the slot
-          this.clearCandidate();
+          if (from) this.detach(from); // never leave an unauthorized socket in the slot or candidate
           return;
         }
         if (from && from !== this.socket) {
-          this.clearCandidate();
           if (msg.takeover === true) {
+            this.clearCandidate({ exclude: from, code: 4000, reason: 'replaced by editor takeover' });
             // lock-holding fresh page claims the slot from a stale holder
             const stale = this.socket;
             if (stale) this.detach(stale);
@@ -227,6 +246,7 @@ export class EditorLink {
             this.lastAliveAt = Date.now();
             console.error(`[pf-mcp] editor TAKEOVER at ${new Date().toISOString()} — new editor claimed the slot from the stale holder`);
           } else {
+            if (this.candidate?.socket === from) this.clearCandidate();
             console.error(`[pf-mcp] editor REJECTED at ${new Date().toISOString()} — healthy editor already connected (candidate sent no takeover)`);
             try {
               from.close(4000, 'another editor is connected');

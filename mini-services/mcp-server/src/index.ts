@@ -41,6 +41,7 @@ const PORT = Number(process.env.PF_MCP_PORT ?? 3030);
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // §5.5 request cap
 const MCP_HOSTS = new Set([`${HOST}:${PORT}`, `localhost:${PORT}`]);
+const WS_HELLO_TIMEOUT_MS = Number(process.env.PF_WS_HELLO_TIMEOUT_MS ?? 10_000);
 
 function storeDataDir(): string {
   return process.env.PF_MCP_DATA_DIR ?? path.resolve(import.meta.dir, '../../../db');
@@ -351,6 +352,14 @@ function editorOriginAllowed(origin: string | null, requestHost: string | null):
 interface WsData {
   pendingHello: boolean;
   editorSocket: EditorSocket | null;
+  helloTimer: ReturnType<typeof setTimeout> | null;
+}
+
+function clearWsHelloTimer(data: WsData): void {
+  if (data.helloTimer) {
+    clearTimeout(data.helloTimer);
+    data.helloTimer = null;
+  }
 }
 
 export function createPixelForgeServer() {
@@ -368,7 +377,7 @@ export function createPixelForgeServer() {
         }
         console.error(`[pf-mcp] ws upgrade from origin=${request.headers.get('origin') ?? 'none'} ua=${(request.headers.get('user-agent') ?? 'unknown').slice(0, 80)}`);
         const ok = server.upgrade(request, {
-          data: { pendingHello: true, editorSocket: null },
+          data: { pendingHello: true, editorSocket: null, helloTimer: null },
         });
         if (ok) return undefined as unknown as Response;
         return new Response('upgrade failed', { status: 400 });
@@ -407,13 +416,16 @@ export function createPixelForgeServer() {
           return json(403, { ok: false, error: { code: 'untrusted_origin', message: 'Cross-origin MCP access is rejected.' } });
         }
 
-        if (request.method === 'DELETE') {
-          // session teardown — the SDK checks the session itself
-          return host.handleDelete(request);
-        }
-        if (request.method !== 'POST' && request.method !== 'GET') {
+        if (request.method !== 'POST' && request.method !== 'GET' && request.method !== 'DELETE') {
           await drainBody(request);
           return json(405, { ok: false, error: { code: 'method_not_allowed', message: 'Use POST/GET/DELETE.' } });
+        }
+        // DELETE without a session header touches no session — reject as 400
+        // before auth so malformed DELETE probes stay contract-compliant while
+        // any DELETE targeting a session ID must pass full authentication below.
+        if (request.method === 'DELETE' && !request.headers.get('mcp-session-id')) {
+          await drainBody(request);
+          return json(400, { ok: false, error: { code: 'missing_session', message: 'Mcp-Session-Id header required.' } });
         }
 
         const auth = resolveIdentity(request);
@@ -431,6 +443,9 @@ export function createPixelForgeServer() {
           authThrottle.recordFailure();
           store.audit({ kind: 'security', clientId: null, clientName: 'anonymous', tool: 'auth_failed', tier: null, argsHash: null, ok: false, errorCode: auth.code, durationMs: 0, summary: null });
           return json(auth.status, { ok: false, error: { code: auth.code, message: auth.message, hint: auth.hint } });
+        }
+        if (request.method === 'DELETE') {
+          return host.handleDelete(request, auth);
         }
         try {
           return await host.handleHttp(request, auth);
@@ -450,21 +465,34 @@ export function createPixelForgeServer() {
 
     websocket: {
       open(ws) {
-        // hello timeout is enforced by EditorLink.attach after the first
-        // message — a silent socket is dropped there.
-        void ws;
+        // Enforce a handshake timeout immediately on open so silent sockets
+        // that never send `hello` are closed cleanly instead of leaking.
+        const timer = setTimeout(() => {
+          if (ws.data.pendingHello) {
+            ws.data.helloTimer = null;
+            try {
+              ws.close(4001, 'hello timeout');
+            } catch {
+              /* already gone */
+            }
+          }
+        }, WS_HELLO_TIMEOUT_MS);
+        timer.unref?.();
+        ws.data.helloTimer = timer;
       },
       message(ws, raw) {
         let msg: EditorInbound;
         try {
           msg = JSON.parse(String(raw)) as EditorInbound;
         } catch {
+          clearWsHelloTimer(ws.data);
           ws.close(4002, 'malformed json');
           return;
         }
         const data = ws.data;
         if (msg.type === 'hello') {
           if (!data.pendingHello) return;
+          clearWsHelloTimer(data);
           const adapter: EditorSocket = {
             send: (json: string) => ws.send(json),
             close: (code: number, reason: string) => ws.close(code, reason),
@@ -477,13 +505,13 @@ export function createPixelForgeServer() {
           data.pendingHello = false;
           data.editorSocket = adapter;
           // hello arbitration: takeover flips ownership, plain hello from a
-          // second connection is rejected inside handleInbound
+          // second connection or an invalid editorKey is rejected inside handleInbound
           link.handleInbound(msg, adapter);
+          if (!link.isEditor(adapter)) return; // unauthorized or rejected candidate — never apply settings or send hello-ok
           if (typeof msg.mcpEnabled === 'boolean') mcpEnabled = msg.mcpEnabled;
           if (msg.mcpToolProfile === 'compact' || msg.mcpToolProfile === 'full') {
             host.setToolProfile(msg.mcpToolProfile);
           }
-          if (!link.isEditor(adapter)) return; // candidate was rejected — no hello-ok to a dead socket
           link.send({
             type: 'hello-ok',
             server: {
@@ -502,6 +530,7 @@ export function createPixelForgeServer() {
           return;
         }
         if (data.pendingHello) {
+          clearWsHelloTimer(data);
           ws.close(4003, 'hello required');
           return;
         }
@@ -512,6 +541,7 @@ export function createPixelForgeServer() {
             link.handleInbound(msg, data.editorSocket ?? undefined);
             return;
           case 'status-update':
+            if (!data.editorSocket || !link.isEditor(data.editorSocket)) return;
             if (typeof msg.mcpEnabled === 'boolean') mcpEnabled = msg.mcpEnabled;
             if (msg.mcpToolProfile === 'compact' || msg.mcpToolProfile === 'full') {
               host.setToolProfile(msg.mcpToolProfile);
@@ -544,6 +574,7 @@ export function createPixelForgeServer() {
       },
       close(ws) {
         const data = ws.data;
+        clearWsHelloTimer(data);
         if (data.editorSocket) link.detach(data.editorSocket);
       },
     },
@@ -614,6 +645,7 @@ if (import.meta.main) {
   console.log(`[mcp] data dir: ${store.dataDir}`);
   const shutdown = () => {
     console.log('[mcp] shutting down…');
+    store.flush();
     void host.shutdown();
     server.stop(true);
     process.exit(0);

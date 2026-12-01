@@ -80,11 +80,13 @@ export function MotionPanel() {
   const project = useEditor((s) => s.project)
   const activeClipId = useEditor((s) => s.activeClipId)
   const selection = useEditor((s) => s.selection)
+  const rightTab = useEditor((s) => s.rightTab)
   const setRightTab = useEditor((s) => s.setRightTab)
   const setClipParts = useEditor((s) => s.setClipParts)
   const applyMotionPreset = useEditor((s) => s.applyMotionPreset)
   const docVersion = useEditor((s) => s.docVersion)
   const { toast } = useToast()
+  const isMotionVisible = rightTab === 'motion'
 
   const clip = getActiveClip({ project, activeClipId })
   const layerId = clip.layers.at(-1)?.id ?? ''
@@ -185,8 +187,9 @@ export function MotionPanel() {
     setNewClipName(`${presetId}-${project.clips.length}`)
   }
 
-  // draw the source canvas (anchor composite + part rects overlay)
+  // draw the source canvas (anchor composite + part rects overlay) — skipped while tab is hidden
   useEffect(() => {
+    if (!isMotionVisible) return
     const canvas = sourceCanvasRef.current
     if (!canvas || !anchorFrame) return
     canvas.width = project.width
@@ -210,11 +213,11 @@ export function MotionPanel() {
     ctx.moveTo(project.width / 2 + 0.5, 0)
     ctx.lineTo(project.width / 2 + 0.5, project.height)
     ctx.stroke()
-  }, [project, clip, anchorFrame, draftParts, showOverlay, docVersion])
+  }, [isMotionVisible, project, clip, anchorFrame, draftParts, showOverlay, docVersion])
 
-  // draw the current preview frame + the strip thumbnails
+  // draw the current preview frame (only when Motion tab is visible)
   useEffect(() => {
-    if (!plan || !previewCanvasRef.current) return
+    if (!isMotionVisible || !plan || !previewCanvasRef.current) return
     const canvas = previewCanvasRef.current
     canvas.width = project.width
     canvas.height = project.height
@@ -230,7 +233,12 @@ export function MotionPanel() {
       ctx.lineTo(project.width, project.height - 0.5)
       ctx.stroke()
     }
-    plan.frames.forEach((f, i) => {
+  }, [isMotionVisible, plan, previewIdx, showOverlay, docVersion, project, clip, anchorFrame])
+
+  // draw the strip thumbnails ONLY when the plan or document changes (never on every previewIdx playback tick!)
+  useEffect(() => {
+    if (!isMotionVisible || !plan) return
+    plan.frames.forEach((_f, i) => {
       const c = stripRefs.current[i]
       if (!c) return
       c.width = project.width
@@ -240,11 +248,11 @@ export function MotionPanel() {
       const r = displayBuffer(project, clip, anchorFrame, plan, i)
       cctx.putImageData(new ImageData(new Uint8ClampedArray(r), project.width, project.height), 0, 0)
     })
-  }, [plan, previewIdx, showOverlay, docVersion])
+  }, [isMotionVisible, plan, docVersion, project, clip, anchorFrame])
 
-  // playback timer (clip fps; play-once presets stop on the last frame)
+  // playback timer (clip fps; paused when Motion tab is hidden or window is hidden)
   useEffect(() => {
-    if (!playing || !plan || plan.frames.length <= 1) return
+    if (!isMotionVisible || !playing || !plan || plan.frames.length <= 1) return
     const ms = Math.max(30, Math.round((1000 / clip.fps) / speed))
     let curIdx = previewIdx
     const t = setInterval(() => {
@@ -262,7 +270,7 @@ export function MotionPanel() {
       setPreviewIdx(curIdx)
     }, ms)
     return () => clearInterval(t)
-  }, [playing, plan, clip.fps, preset, speed])
+  }, [isMotionVisible, playing, plan, clip.fps, preset, speed])
 
   // --- actions -----------------------------------------------------------------
   const addDraftPart = () => {

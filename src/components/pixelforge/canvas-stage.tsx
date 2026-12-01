@@ -135,6 +135,8 @@ interface Interaction {
   changed: boolean
   /** paint: which pointer button started the stroke (2 = secondary color) */
   btn?: number
+  /** shape: last observed shiftKey state so toggling Shift updates without pixel movement */
+  lastShift?: boolean
   /** paint: pixel-perfect freehand state (pencil/eraser, 1px, no mirror) */
   pp?: PixelPerfectState
   /** shade: visited pixel indices so one stroke steps each pixel at most once */
@@ -189,12 +191,12 @@ export function CanvasStage() {
   const onionPrevTint = useAppSettings((s) => s.onionPrevTint)
   const onionNextTint = useAppSettings((s) => s.onionNextTint)
   const tool = useEditor((s) => s.tool)
-  const primary = useEditor((s) => s.primary)
   const brushSize = useEditor((s) => s.brushSize)
   const brushShape = useEditor((s) => s.brushShape)
   const customBrush = useEditor((s) => s.customBrush)
   const grayscale = useEditor((s) => s.grayscale)
   const [dragOver, setDragOver] = useState(false)
+  const dragDepthRef = useRef(0)
   const { toast } = useToast()
   const mirrorX = useEditor((s) => s.mirrorX)
   const mirrorY = useEditor((s) => s.mirrorY)
@@ -208,16 +210,14 @@ export function CanvasStage() {
   const playing = useEditor((s) => s.playing)
   const renderTick = useEditor((s) => s.renderTick)
   const hover = useEditor((s) => s.hover)
-  const projectId = useEditor((s) => s.projectId)
-  const filePath = useEditor((s) => s.filePath)
   const loadEpoch = useEditor((s) => s.loadEpoch)
   const fitEpoch = useEditor((s) => s.fitEpoch)
   const zoomByRequest = useEditor((s) => s.zoomByRequest)
   const centerZoomRequest = useEditor((s) => s.centerZoomRequest)
   const paletteOpen = useEditor((s) => s.paletteOpen)
-  const [, forceRedraw] = useState(0)
-  // marching-ants animation tick (only runs while a selection exists)
-  const [antsTick, setAntsTick] = useState(0)
+  const [hoveredScaleHandle, setHoveredScaleHandle] = useState<ScaleHandleId | null>(null)
+  // marching-ants animation phase (ref-driven to avoid 8fps React re-renders of CanvasStage)
+  const antsPhaseRef = useRef(0)
   // free-scale draft: the in-progress selection rect while a scale handle is
   // being dragged (drives the ants overlay; commits as ONE scaleTo op on
   // release). The ref mirrors the state so pointerup reads the latest value.
@@ -378,16 +378,18 @@ export function CanvasStage() {
       }
       if (hasPixel) break
     }
-    setFrameEmpty((cur) => (cur === hasPixel ? cur : !hasPixel))
+    setFrameEmpty((cur) => (cur === !hasPixel ? cur : !hasPixel))
   }, [project, activeClipId, activeFrameIndex, activeLayerId, vectorDraft, renderTick, onionSkin, onionOpacity, onionPrevTint, onionNextTint, W, H])
 
-  // marching ants: step the dash offset while a selection is visible (paused when window is hidden)
+  // marching ants: step the dash offset imperatively (zero React re-renders while a selection is active)
   useEffect(() => {
     if (!selection || playing) return
     const t = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
-      setAntsTick((v) => v + 1)
-    }, 120)
+      antsPhaseRef.current = antsPhaseRef.current === 0 ? 1 : 0
+      const src = aiDisplayOverrideRef.current && revealOffRef.current ? revealOffRef.current : offRef.current
+      if (src) paintBoardRef.current?.(src)
+    }, 180)
     return () => clearInterval(t)
   }, [selection, playing])
 
@@ -752,10 +754,10 @@ export function CanvasStage() {
         ctx.save()
         ctx.lineWidth = 1
         ctx.setLineDash([dash, dash])
-        ctx.lineDashOffset = -(antsTick % 2) * dash // crawl
+        ctx.lineDashOffset = -antsPhaseRef.current * dash // crawl
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)'
         ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1)
-        ctx.lineDashOffset = -(antsTick % 2) * dash + dash / 2
+        ctx.lineDashOffset = -antsPhaseRef.current * dash + dash / 2
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
         ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1)
         ctx.restore()
@@ -771,7 +773,7 @@ export function CanvasStage() {
     // NOTE: the onion values must be deps too — toggling the switch or changing
     // opacity/tints re-composites the offscreen buffer only; without these deps
     // the visible canvas keeps showing the pre-onion blit (stale ghosts).
-  }, [project, W, H, zoom, panX, panY, showGrid, tileSnap, tileStamp, tileBrush, tileSize, tiledWrap, mirrorX, mirrorY, rightTab, motionDraftParts, craftPins, renderTick, hover, tool, brushSize, brushShape, customBrush, playing, activeFrameIndex, activeLayerId, selectedVectorId, vectorDraft, selection, scaleDraft, ellipseFilled, antsTick, onionSkin, onionOpacity, onionPrevTint, onionNextTint])
+  }, [project, W, H, zoom, panX, panY, showGrid, tileSnap, tileStamp, tileBrush, tileSize, tiledWrap, mirrorX, mirrorY, rightTab, motionDraftParts, craftPins, renderTick, hover, tool, brushSize, brushShape, customBrush, playing, activeFrameIndex, activeLayerId, selectedVectorId, vectorDraft, selection, scaleDraft, ellipseFilled, onionSkin, onionOpacity, onionPrevTint, onionNextTint])
 
   // ------------------------------------------- live AI progressive reveal + before/after peek
   // Runs completely outside React state (zero re-renders during the 60fps reveal sweep).
@@ -959,7 +961,7 @@ export function CanvasStage() {
   // Run before paint so new/loaded/resized canvases never flash at stale zoom/pan
   useLayoutEffect(() => {
     fitView()
-  }, [W, H, projectId, filePath, loadEpoch, fitEpoch, fitView])
+  }, [W, H, loadEpoch, fitEpoch, fitView])
 
   // When PalettePanel opens/closes while in auto-fit mode, re-center cleanly
   useEffect(() => {
@@ -1050,6 +1052,46 @@ export function CanvasStage() {
   }, [])
 
   // ------------------------------------------------------------- pointers
+  const cancelInteraction = useCallback(() => {
+    const it = interactionRef.current
+    interactionRef.current = null
+    if (scaleDraftRef.current) {
+      scaleDraftRef.current = null
+      setScaleDraft(null)
+    }
+    if (vectorDraftRef.current) {
+      vectorDraftRef.current = null
+      setVectorDraft(null)
+    }
+    if (!it) return
+    if (it.mode === 'paint' || it.mode === 'shape' || it.mode === 'move' || it.mode === 'sel-move') {
+      useEditor.getState().cancelStroke()
+    }
+  }, [])
+
+  // Sync Escape cancellation from useKeyboardShortcuts with in-progress canvas interactions
+  useEffect(() => {
+    const onCancel = () => {
+      cancelInteraction()
+    }
+    window.addEventListener('pixelforge:cancel-interaction', onCancel)
+    return () => window.removeEventListener('pixelforge:cancel-interaction', onCancel)
+  }, [cancelInteraction])
+
+  // Clear drag-over highlight if drag ends outside the window or focus is lost
+  useEffect(() => {
+    const clearDrag = () => {
+      dragDepthRef.current = 0
+      setDragOver(false)
+    }
+    window.addEventListener('dragend', clearDrag)
+    window.addEventListener('blur', clearDrag)
+    return () => {
+      window.removeEventListener('dragend', clearDrag)
+      window.removeEventListener('blur', clearDrag)
+    }
+  }, [])
+
   // pinch-zoom: track two touch pointers on the container; spread → zoom anchored at midpoint
   const pinchRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const pinchStartRef = useRef<{ dist: number; zoom: number; panX: number; panY: number; midX: number; midY: number } | null>(null)
@@ -1069,9 +1111,8 @@ export function CanvasStage() {
         midX: (a.x + b.x) / 2 - (rect?.left ?? 0),
         midY: (a.y + b.y) / 2 - (rect?.top ?? 0),
       }
-      // cancel any in-progress paint when the second finger lands
-      finishInteraction()
-      interactionRef.current = null
+      // cancel (never commit) any in-progress paint when the second finger lands
+      cancelInteraction()
     }
   }
 
@@ -1284,11 +1325,18 @@ export function CanvasStage() {
         break
       }
       case 'eyedropper': {
-        const off = offRef.current
-        if (off && px.x >= 0 && px.y >= 0 && px.x < w && px.y < h) {
-          const octx = off.getContext('2d', { willReadFrequently: true })
-          if (octx) {
-            const d = octx.getImageData(px.x, px.y, 1, 1).data
+        if (px.x >= 0 && px.y >= 0 && px.x < w && px.y < h) {
+          // Composite ONLY the active frame's layers (no onion-skin ghosts) so
+          // sampling never picks up tinted ghost colors.
+          const clip = getActiveClip(st)
+          const frame = getActiveFrame(st)
+          const sample = document.createElement('canvas')
+          sample.width = w
+          sample.height = h
+          const sctx = sample.getContext('2d', { willReadFrequently: true })
+          if (sctx) {
+            drawFrame(sctx, clip, frame, w, h)
+            const d = sctx.getImageData(px.x, px.y, 1, 1).data
             if (d[3] > 0) {
               const hex = `#${[d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`
               st.setPrimary(hex)
@@ -1312,6 +1360,7 @@ export function CanvasStage() {
           snapshot: new Uint8ClampedArray(handle.buffer),
           changed: false,
           btn: e.button,
+          lastShift: e.shiftKey,
         }
         break
       }
@@ -1530,6 +1579,24 @@ export function CanvasStage() {
     const st = useEditor.getState()
     const px = toPixel(e.clientX, e.clientY)
     st.setHover({ x: px.x, y: px.y })
+
+    // Hit-test marquee scale handles in exact fractional canvas coords so the
+    // resize cursor remains reachable at 16×, 32×, and 64× zoom.
+    const activeScaleRect = st.tool === 'marquee' && !playing ? (scaleDraftRef.current ?? st.selection) : null
+    if (activeScaleRect && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect()
+      const fx = (e.clientX - rect.left - st.panX) / st.zoom
+      const fy = (e.clientY - rect.top - st.panY) / st.zoom
+      const radius = (e.pointerType === 'touch' ? 14 : 6) / st.zoom
+      const hit = handlePoints(activeScaleRect).find(
+        (h) => Math.abs(h.x - fx) <= radius && Math.abs(h.y - fy) <= radius,
+      )
+      const nextId = hit?.id ?? null
+      setHoveredScaleHandle((cur) => (cur === nextId ? cur : nextId))
+    } else {
+      setHoveredScaleHandle((cur) => (cur === null ? cur : null))
+    }
+
     const it = interactionRef.current
     if (!it || playing) return
 
@@ -1705,6 +1772,7 @@ export function CanvasStage() {
         st.bump()
         return
       }
+      if (px.x === it.last.x && px.y === it.last.y) return
       if (it.tool === 'shade') {
         const mode: ShadeMode = it.shadeMode ?? 'darken'
         const stepChanged = applyShadeLine(
@@ -1804,6 +1872,8 @@ export function CanvasStage() {
     }
 
     if (it.mode === 'shape' && it.snapshot) {
+      if (px.x === it.last.x && px.y === it.last.y && e.shiftKey === it.lastShift) return
+      it.lastShift = e.shiftKey
       handle.buffer.set(it.snapshot)
       if (it.tool === 'line') {
         const c = hexToRgba(st.primary)
@@ -1867,10 +1937,12 @@ export function CanvasStage() {
     }
 
     if (it.mode === 'move' && it.snapshot) {
+      if (px.x === it.last.x && px.y === it.last.y) return
       const dx = px.x - it.start.x
       const dy = px.y - it.start.y
       const moved = moveBuffer(it.snapshot, w, h, dx, dy)
       handle.buffer.set(moved)
+      it.last = px
       it.changed = dx !== 0 || dy !== 0
       st.bump()
     }
@@ -1958,25 +2030,24 @@ export function CanvasStage() {
   }
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    finishInteraction()
     const canvas = canvasRef.current
     if (canvas?.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
-    finishInteraction()
+  }
+
+  const onPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    cancelInteraction()
+    const canvas = canvasRef.current
+    if (canvas?.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
   }
 
   const scaleRect = tool === 'marquee' && !playing ? scaleDraft ?? selection : null
-  const handleHover =
-    scaleRect && hover
-      ? handlePoints(scaleRect).find(
-          (h) =>
-            Math.abs(h.x - (hover.x + 0.5)) <= 6 / zoom &&
-            Math.abs(h.y - (hover.y + 0.5)) <= 6 / zoom
-        )
-      : undefined
+  const activeScaleHandle = scaleRect ? hoveredScaleHandle : null
 
   const cursor = playing
     ? 'default'
-    : handleHover
-      ? HANDLE_CURSOR[handleHover.id]
+    : activeScaleHandle
+      ? HANDLE_CURSOR[activeScaleHandle]
       : tool === 'move'
         ? 'move'
         : tool === 'marquee' && selection && hover && pointInSelection(selection, hover.x, hover.y)
@@ -1988,15 +2059,23 @@ export function CanvasStage() {
       className={`@container relative min-w-0 flex-1 overflow-hidden bg-zinc-900/60 ${
         dragOver ? 'ring-2 ring-inset ring-frost-400/60' : ''
       }`}
-      onDragOver={(e) => {
-        e.preventDefault()
+      onDragEnter={(e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return
+        dragDepthRef.current += 1
         setDragOver(true)
       }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return
+        e.preventDefault()
+      }}
       onDragLeave={(e) => {
-        if (e.target === e.currentTarget) setDragOver(false)
+        if (!e.dataTransfer?.types?.includes('Files')) return
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setDragOver(false)
       }}
       onDrop={(e) => {
         e.preventDefault()
+        dragDepthRef.current = 0
         setDragOver(false)
         const f = e.dataTransfer.files?.[0]
         if (!f || !f.type.startsWith('image/')) return
@@ -2077,8 +2156,11 @@ export function CanvasStage() {
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={onPointerCancel}
+            onLostPointerCapture={onPointerCancel}
             onPointerLeave={(e) => {
               useEditor.getState().setHover(null)
+              setHoveredScaleHandle(null)
               onPointerUp(e)
             }}
           />

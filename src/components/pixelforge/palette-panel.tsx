@@ -115,7 +115,204 @@ function loadSaved(): PalettePersist {
   }
 }
 
+function SkinVariantsPopoverBody({
+  activeClipName,
+  selectedSkins,
+  setSelectedSkins,
+  onClose,
+}: {
+  activeClipName: string
+  selectedSkins: string[]
+  setSelectedSkins: React.Dispatch<React.SetStateAction<string[]>>
+  onClose: () => void
+}) {
+  const { toast } = useToast()
+  const project = useEditor((s) => s.project)
+  const activeClipId = useEditor((s) => s.activeClipId)
+  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  const createSkinVariants = useEditor((s) => s.createSkinVariants)
+  const activeClip = project.clips.find((c) => c.id === activeClipId) ?? project.clips[0]
+
+  const skinPreviewSource = useMemo(() => {
+    if (!activeClip) return null
+    const frame = activeClip.frames[Math.min(activeFrameIndex, activeClip.frames.length - 1)]
+    if (!frame) return null
+    const rgba = composeFrameRgba(project, activeClip, frame)
+    const colors = collectUniqueOpaqueColors([rgba])
+    if (colors.length === 0) return null
+    return { rgba, colors }
+  }, [project, activeClip, activeFrameIndex])
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <p className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
+          Sprite Skin Variants
+        </p>
+        <span className="min-w-0 truncate font-mono text-[9px] text-zinc-500">
+          from &ldquo;{activeClipName}&rdquo;
+        </span>
+      </div>
+      <p className="font-mono text-[9px] leading-tight text-zinc-400">
+        Clones the active clip into new palette-swapped clips (original stays intact) — ready for batch spritesheet or Master Atlas export.
+      </p>
+      <div className="pixelforge-scroll max-h-60 space-y-1 overflow-y-auto pr-0.5">
+        {listSkinPresets().map((preset) => {
+          const active = selectedSkins.includes(preset.id)
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() =>
+                setSelectedSkins((prev) =>
+                  prev.includes(preset.id) ? prev.filter((id) => id !== preset.id) : [...prev, preset.id],
+                )
+              }
+              className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1.5 text-left transition-colors ${
+                active
+                  ? 'border-teal-500/50 bg-teal-950/30 text-zinc-100'
+                  : 'border-zinc-800/80 bg-zinc-900/40 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+              }`}
+            >
+              <SkinPreviewThumb
+                sourceRgba={skinPreviewSource?.rgba ?? null}
+                sourceColors={skinPreviewSource?.colors ?? []}
+                width={project.width}
+                height={project.height}
+                skinPalette={preset.palette}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-mono text-[10px] font-medium">{preset.name}</p>
+                <p className="truncate font-mono text-[8px] text-zinc-500">
+                  {activeClipName}_{preset.suffix}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                {preset.palette.slice(0, 6).map((hex) => (
+                  <span
+                    key={hex}
+                    className="h-3 w-2.5 rounded-[2px] border border-black/40"
+                    style={{ background: hex }}
+                  />
+                ))}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+      <Button
+        size="sm"
+        className="h-7 w-full bg-teal-600 font-mono text-[10px] text-white hover:bg-teal-500"
+        disabled={selectedSkins.length === 0}
+        onClick={() => {
+          const presets = listSkinPresets().filter((p) => selectedSkins.includes(p.id))
+          const created = createSkinVariants(
+            presets.map((p) => ({ name: `${activeClipName}_${p.suffix}`, palette: p.palette })),
+            { mode: 'ramp' },
+          )
+          if (created.length > 0) {
+            toast({
+              title: `Created ${created.length} skin clip${created.length === 1 ? '' : 's'}`,
+              description: `${created.map((c) => c.name).join(', ')} (Ctrl+Z to undo).`,
+            })
+            onClose()
+          }
+        }}
+      >
+        <Sparkles className="mr-1 h-3 w-3" />
+        Generate {selectedSkins.length} Skin Clip{selectedSkins.length === 1 ? '' : 's'}
+      </Button>
+    </>
+  )
+}
+
 export function PalettePanel() {
+  const floatBtnSize = useAppSettings((s) => s.floatBtnSize)
+  // visibility lives in the editor store so the P shortcut can toggle it
+  const open = useEditor((s) => s.paletteOpen)
+  const setOpen = useEditor((s) => s.setPaletteOpen)
+  const [pos, setPos] = useState<PxPos | null>(null)
+  const [pillPos, setPillPos] = useState<PxPos | null>(null)
+  const hydratedRef = useRef(false)
+
+  // load persisted position / visibility once (deferred to rAF like the
+  // other floating panels so the first paint is the stable anchor).
+  // On phones the floating panel starts CLOSED (it would cover most of the
+  // canvas — mobile audit) but phone sessions never PERSIST that state, so
+  // the desktop preference in storage stays untouched.
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const phone =
+        typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+      if (phone) {
+        // local-only closed state; hydratedRef stays false → nothing is saved
+        setOpen(false)
+        setPos(null)
+        setPillPos(null)
+        return
+      }
+      const saved = loadSaved()
+      setOpen(saved.open)
+      setPos(saved.pos)
+      setPillPos(saved.pillPos)
+      hydratedRef.current = true
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [setOpen])
+
+  // one-time stale pill-position discard (v2 layout reset) — before any
+  // panel reads its saved shape
+  resetPanelLayoutsOnce()
+
+  // desktop settings-file hydration (Task 13a) — skipped on phones so the
+  // phone's local-only closed state is never overwritten or persisted
+  useEffect(
+    () =>
+      onPanelsHydrated(() => {
+        if (window.matchMedia('(max-width: 767px)').matches) return
+        const saved = loadSaved()
+        setOpen(saved.open)
+        setPos(saved.pos)
+        setPillPos(saved.pillPos)
+      }),
+    [setOpen],
+  )
+
+  // persist on change (after hydration so we never wipe the stored value)
+  useEffect(() => {
+    if (!hydratedRef.current || typeof window === 'undefined') return
+    savePanelRaw(STORE_KEY, { open, pos, pillPos })
+  }, [open, pos, pillPos])
+
+  if (!open) {
+    return (
+      <FloatPill
+        label="Palette"
+        ariaLabel="Show palette panel"
+        icon={<Palette className={`text-teal-400 ${floatBtnSize === 'lg' ? 'h-4 w-4' : 'h-3.5 w-3.5'}`} aria-hidden />}
+        size={floatBtnSize}
+        pos={pillPos}
+        defaultAnchorClass="top-3 left-3"
+        onActivate={() => setOpen(true)}
+        onMoved={setPillPos}
+        onReset={() => setPillPos(null)}
+      />
+    )
+  }
+
+  return <PalettePanelBody pos={pos} setPos={setPos} onHide={() => setOpen(false)} />
+}
+
+function PalettePanelBody({
+  pos,
+  setPos,
+  onHide,
+}: {
+  pos: PxPos | null
+  setPos: React.Dispatch<React.SetStateAction<PxPos | null>>
+  onHide: () => void
+}) {
   const palette = useEditor((s) => s.project.palette)
   const { toast } = useToast()
   const primary = useEditor((s) => s.primary)
@@ -129,19 +326,10 @@ export function PalettePanel() {
   const sortPalette = useEditor((s) => s.sortPalette)
   const replaceColor = useEditor((s) => s.replaceColor)
   const remapToPalette = useEditor((s) => s.remapToPalette)
-  const createSkinVariants = useEditor((s) => s.createSkinVariants)
-  const project = useEditor((s) => s.project)
-  const activeClipId = useEditor((s) => s.activeClipId)
-  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
-  const activeClip = project.clips.find((c) => c.id === activeClipId) ?? project.clips[0]
-  const activeClipName = activeClip?.name ?? 'clip'
-  const floatBtnSize = useAppSettings((s) => s.floatBtnSize)
+  const activeClipName = useEditor(
+    (s) => (s.project.clips.find((c) => c.id === s.activeClipId) ?? s.project.clips[0])?.name ?? 'clip',
+  )
 
-  // visibility lives in the editor store so the P shortcut can toggle it
-  const open = useEditor((s) => s.paletteOpen)
-  const setOpen = useEditor((s) => s.setPaletteOpen)
-  const [pos, setPos] = useState<PxPos | null>(null)
-  const [pillPos, setPillPos] = useState<PxPos | null>(null)
   const [dragging, setDragging] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [addColor, setAddColor] = useState('#2ce8f5')
@@ -178,24 +366,26 @@ export function PalettePanel() {
   const [skinsOpen, setSkinsOpen] = useState(false)
   const [selectedSkins, setSelectedSkins] = useState<string[]>(['fire', 'ice'])
   const [searchQuery, setSearchQuery] = useState('')
-
-  const skinPreviewSource = useMemo(() => {
-    if (!skinsOpen || !activeClip) return null
-    const frame = activeClip.frames[Math.min(activeFrameIndex, activeClip.frames.length - 1)]
-    if (!frame) return null
-    const rgba = composeFrameRgba(project, activeClip, frame)
-    const colors = collectUniqueOpaqueColors([rgba])
-    if (colors.length === 0) return null
-    return { rgba, colors }
-  }, [skinsOpen, project, activeClip, activeFrameIndex])
   const [filterSize, setFilterSize] = useState<'all' | '8' | '16' | '32'>('all')
   const [library, setLibrary] = useState<PalettePreset[] | null>(null)
   const [libError, setLibError] = useState(false)
 
-  // match current document palette against built-in presets or loaded library
-  const currentPreset = PALETTES.find((p) => sameColors(p.colors, palette))
-  const currentLibPreset = library?.find((p) => sameColors(p.colors, palette))
-  const matchedPreset = currentPreset ?? currentLibPreset
+  // O(1) lookup of current document palette against built-in presets or 2k+ library
+  const paletteKey = useMemo(() => palette.map((c) => c.toLowerCase()).join('|'), [palette])
+  const libraryByKey = useMemo(() => {
+    if (!library) return null
+    const map = new Map<string, PalettePreset>()
+    for (const p of library) {
+      const k = p.colors.map((c) => c.toLowerCase()).join('|')
+      if (!map.has(k)) map.set(k, p)
+    }
+    return map
+  }, [library])
+  const matchedPreset = useMemo(() => {
+    const builtin = PALETTES.find((p) => sameColors(p.colors, palette))
+    if (builtin) return builtin
+    return libraryByKey?.get(paletteKey)
+  }, [palette, paletteKey, libraryByKey])
   const currentPaletteName = matchedPreset ? matchedPreset.name : `Custom (${palette.length})`
 
   const filteredPresets = useMemo(() => {
@@ -237,56 +427,6 @@ export function PalettePanel() {
   }, [filteredLibrary, searchQuery])
   const rootRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
-  const hydratedRef = useRef(false)
-
-  // load persisted position / visibility once (deferred to rAF like the
-  // other floating panels so the first paint is the stable anchor).
-  // On phones the floating panel starts CLOSED (it would cover most of the
-  // canvas — mobile audit) but phone sessions never PERSIST that state, so
-  // the desktop preference in storage stays untouched.
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => {
-      const phone =
-        typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
-      if (phone) {
-        // local-only closed state; hydratedRef stays false → nothing is saved
-        setOpen(false)
-        setPos(null)
-        setPillPos(null)
-        return
-      }
-      const saved = loadSaved()
-      setOpen(saved.open)
-      setPos(saved.pos)
-      setPillPos(saved.pillPos)
-      hydratedRef.current = true
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [])
-
-  // one-time stale pill-position discard (v2 layout reset) — before any
-  // panel reads its saved shape
-  resetPanelLayoutsOnce()
-
-  // desktop settings-file hydration (Task 13a) — skipped on phones so the
-  // phone's local-only closed state is never overwritten or persisted
-  useEffect(
-    () =>
-      onPanelsHydrated(() => {
-        if (window.matchMedia('(max-width: 767px)').matches) return
-        const saved = loadSaved()
-        setOpen(saved.open)
-        setPos(saved.pos)
-        setPillPos(saved.pillPos)
-      }),
-    [],
-  )
-
-  // persist on change (after hydration so we never wipe the stored value)
-  useEffect(() => {
-    if (!hydratedRef.current || typeof window === 'undefined') return
-    savePanelRaw(STORE_KEY, { open, pos, pillPos })
-  }, [open, pos, pillPos])
 
   // library loads once, on first browser open (lazy chunk)
   useEffect(() => {
@@ -350,22 +490,6 @@ export function PalettePanel() {
     setDragging(false)
   }
 
-  if (!open) {
-    return (
-      <FloatPill
-        label="Palette"
-        ariaLabel="Show palette panel"
-        icon={<Palette className={`text-teal-400 ${floatBtnSize === 'lg' ? 'h-4 w-4' : 'h-3.5 w-3.5'}`} aria-hidden />}
-        size={floatBtnSize}
-        pos={pillPos}
-        defaultAnchorClass="top-3 left-3"
-        onActivate={() => setOpen(true)}
-        onMoved={setPillPos}
-        onReset={() => setPillPos(null)}
-      />
-    )
-  }
-
   return (
     <div
       ref={rootRef}
@@ -378,6 +502,8 @@ export function PalettePanel() {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onLostPointerCapture={onPointerUp}
     >
       {/* header (drag grip) */}
       <div className="flex items-center gap-1.5 border-b border-zinc-800 px-3 py-1.5">
@@ -390,7 +516,7 @@ export function PalettePanel() {
             <button
               type="button"
               className="shrink-0 rounded p-0.5 text-zinc-400 hover:text-zinc-100"
-              onClick={() => setOpen(false)}
+              onClick={onHide}
               aria-label="Hide palette panel"
             >
               <EyeOff className="h-3 w-3" />
@@ -652,17 +778,39 @@ export function PalettePanel() {
                         im.onerror = () => reject(new Error('Could not decode image'))
                         im.src = dataUrl
                       })
+                      const MAX_HARVEST_EDGE = 256
+                      const natW = Math.max(1, img.naturalWidth)
+                      const natH = Math.max(1, img.naturalHeight)
+                      const scale = Math.min(1, MAX_HARVEST_EDGE / Math.max(natW, natH))
+                      const targetW = Math.max(1, Math.round(natW * scale))
+                      const targetH = Math.max(1, Math.round(natH * scale))
                       const cvs = document.createElement('canvas')
-                      cvs.width = img.naturalWidth
-                      cvs.height = img.naturalHeight
-                      cvs.getContext('2d')?.drawImage(img, 0, 0)
-                      const rgba = cvs.getContext('2d')?.getImageData(0, 0, cvs.width, cvs.height)
-                      if (!rgba) throw new Error('Could not read image pixels')
+                      cvs.width = targetW
+                      cvs.height = targetH
+                      const ctx = cvs.getContext('2d')
+                      if (!ctx) throw new Error('Could not read image pixels')
+                      ctx.imageSmoothingEnabled = scale < 1
+                      ctx.drawImage(img, 0, 0, targetW, targetH)
+                      const rgba = ctx.getImageData(0, 0, targetW, targetH)
                       // harvest locally — core median cut handles any format the
                       // browser decoded (PNG/JPEG/WebP), no MCP roundtrip
                       const colors = harvestPalette(rgba.data, 16)
                       if (colors.length === 0) throw new Error('Image has no visible pixels')
-                      for (const hexv of colors) addPaletteColor(hexv)
+                      const currentPalette = useEditor.getState().project.palette
+                      const existing = new Set(currentPalette.map((c) => c.toLowerCase()))
+                      const fresh = colors.filter((hexv) => !existing.has(hexv.toLowerCase()))
+                      if (fresh.length === 0) {
+                        toast({
+                          title: 'Colors already in palette',
+                          description: 'All harvested colors are already present.',
+                        })
+                        return
+                      }
+                      setPalette([...currentPalette, ...fresh], `Harvest ${fresh.length} colors from image`)
+                      toast({
+                        title: `Harvested ${fresh.length} color${fresh.length === 1 ? '' : 's'}`,
+                        description: 'Added to document palette in one undoable step (Ctrl+Z to undo).',
+                      })
                     } catch (err) {
                       toast({
                         title: 'Palette harvest failed',
@@ -852,84 +1000,14 @@ export function PalettePanel() {
               <TooltipContent side="top">Generate palette-swapped skin variant clips</TooltipContent>
             </Tooltip>
             <PopoverContent side="top" align="end" className="w-80 space-y-2 border-zinc-800 bg-zinc-950 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
-                  Sprite Skin Variants
-                </p>
-                <span className="min-w-0 truncate font-mono text-[9px] text-zinc-500">
-                  from &ldquo;{activeClipName}&rdquo;
-                </span>
-              </div>
-              <p className="font-mono text-[9px] leading-tight text-zinc-400">
-                Clones the active clip into new palette-swapped clips (original stays intact) — ready for batch spritesheet or Master Atlas export.
-              </p>
-              <div className="pixelforge-scroll max-h-60 space-y-1 overflow-y-auto pr-0.5">
-                {listSkinPresets().map((preset) => {
-                  const active = selectedSkins.includes(preset.id)
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        setSelectedSkins((prev) =>
-                          prev.includes(preset.id) ? prev.filter((id) => id !== preset.id) : [...prev, preset.id],
-                        )
-                      }
-                      className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1.5 text-left transition-colors ${
-                        active
-                          ? 'border-teal-500/50 bg-teal-950/30 text-zinc-100'
-                          : 'border-zinc-800/80 bg-zinc-900/40 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                      }`}
-                    >
-                      <SkinPreviewThumb
-                        sourceRgba={skinPreviewSource?.rgba ?? null}
-                        sourceColors={skinPreviewSource?.colors ?? []}
-                        width={project.width}
-                        height={project.height}
-                        skinPalette={preset.palette}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-mono text-[10px] font-medium">{preset.name}</p>
-                        <p className="truncate font-mono text-[8px] text-zinc-500">
-                          {activeClipName}_{preset.suffix}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        {preset.palette.slice(0, 6).map((hex) => (
-                          <span
-                            key={hex}
-                            className="h-3 w-2.5 rounded-[2px] border border-black/40"
-                            style={{ background: hex }}
-                          />
-                        ))}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-              <Button
-                size="sm"
-                className="h-7 w-full bg-teal-600 font-mono text-[10px] text-white hover:bg-teal-500"
-                disabled={selectedSkins.length === 0}
-                onClick={() => {
-                  const presets = listSkinPresets().filter((p) => selectedSkins.includes(p.id))
-                  const created = createSkinVariants(
-                    presets.map((p) => ({ name: `${activeClipName}_${p.suffix}`, palette: p.palette })),
-                    { mode: 'ramp' },
-                  )
-                  if (created.length > 0) {
-                    toast({
-                      title: `Created ${created.length} skin clip${created.length === 1 ? '' : 's'}`,
-                      description: `${created.map((c) => c.name).join(', ')} (Ctrl+Z to undo).`,
-                    })
-                    setSkinsOpen(false)
-                  }
-                }}
-              >
-                <Sparkles className="mr-1 h-3 w-3" />
-                Generate {selectedSkins.length} Skin Clip{selectedSkins.length === 1 ? '' : 's'}
-              </Button>
+              {skinsOpen && (
+                <SkinVariantsPopoverBody
+                  activeClipName={activeClipName}
+                  selectedSkins={selectedSkins}
+                  setSelectedSkins={setSelectedSkins}
+                  onClose={() => setSkinsOpen(false)}
+                />
+              )}
             </PopoverContent>
           </Popover>
 

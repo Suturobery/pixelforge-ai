@@ -39,6 +39,7 @@ interface AvailableUpdateMeta {
 
 export class UpdateService {
   private autoUpdater: import('electron-updater').AppUpdater | null = null;
+  private updaterInitPromise: Promise<import('electron-updater').AppUpdater | null> | null = null;
   private status: UpdateStatus = { state: 'no-feed', info: 'not packaged' };
   private availableMeta: AvailableUpdateMeta = {};
   private listeners = new Set<(s: UpdateStatus) => void>();
@@ -124,68 +125,76 @@ export class UpdateService {
   private async ensureUpdater(): Promise<import('electron-updater').AppUpdater | null> {
     if (this.autoUpdater) return this.autoUpdater;
     if (!this.feedConfigured()) return null;
-    try {
-      const { autoUpdater } = await import('electron-updater');
-      autoUpdater.autoDownload = false;
-      autoUpdater.autoInstallOnAppQuit = false;
-      autoUpdater.on('checking-for-update', () => this.set({ state: 'checking', info: 'checking for updates…' }));
-      autoUpdater.on('update-available', (i) => {
-        const version = i?.version;
-        const releaseNotes = normalizeReleaseNotes(i?.releaseNotes);
-        const releaseDate = typeof i?.releaseDate === 'string' && i.releaseDate ? i.releaseDate : undefined;
-        const releaseUrl = buildReleaseUrl(version);
-        this.availableMeta = { version, releaseNotes, releaseDate, releaseUrl };
-        this.set({
-          state: 'available',
-          ...this.availableMeta,
-          info: version ? `Update v${version} available` : 'New update available',
-        });
-        if (!releaseNotes && version) {
-          void this.fetchReleaseNotesFallback(version);
+    if (this.updaterInitPromise) return this.updaterInitPromise;
+    this.updaterInitPromise = (async () => {
+      try {
+        const { autoUpdater } = await import('electron-updater');
+        autoUpdater.autoDownload = false;
+        autoUpdater.autoInstallOnAppQuit = false;
+        if (process.env.PF_UPDATE_PUBLISH) {
+          autoUpdater.setFeedURL({ provider: 'generic', url: process.env.PF_UPDATE_PUBLISH });
         }
-      });
-      autoUpdater.on('update-not-available', () => {
-        this.availableMeta = {};
-        this.set({ state: 'not-available', info: 'you are up to date' });
-      });
-      autoUpdater.on('download-progress', (p) =>
-        this.set({
-          state: 'downloading',
-          ...this.availableMeta,
-          progress: Math.max(0, Math.min(100, Math.round(p.percent))),
-          info: this.availableMeta.version
-            ? `Downloading v${this.availableMeta.version}… ${Math.round(p.percent)}%`
-            : `Downloading… ${Math.round(p.percent)}%`,
-        }),
-      );
-      autoUpdater.on('update-downloaded', (i) => {
-        const version = i?.version ?? this.availableMeta.version;
-        const releaseNotes = normalizeReleaseNotes(i?.releaseNotes) ?? this.availableMeta.releaseNotes;
-        const releaseDate =
-          (typeof i?.releaseDate === 'string' && i.releaseDate ? i.releaseDate : undefined) ??
-          this.availableMeta.releaseDate;
-        const releaseUrl = buildReleaseUrl(version) ?? this.availableMeta.releaseUrl;
-        this.availableMeta = { version, releaseNotes, releaseDate, releaseUrl };
-        this.set({
-          state: 'downloaded',
-          ...this.availableMeta,
-          progress: 100,
-          info: version ? `Update v${version} ready — restart to install` : 'Update ready — restart to install',
+        autoUpdater.on('checking-for-update', () => this.set({ state: 'checking', info: 'checking for updates…' }));
+        autoUpdater.on('update-available', (i) => {
+          const version = i?.version;
+          const releaseNotes = normalizeReleaseNotes(i?.releaseNotes);
+          const releaseDate = typeof i?.releaseDate === 'string' && i.releaseDate ? i.releaseDate : undefined;
+          const releaseUrl = buildReleaseUrl(version);
+          this.availableMeta = { version, releaseNotes, releaseDate, releaseUrl };
+          this.set({
+            state: 'available',
+            ...this.availableMeta,
+            info: version ? `Update v${version} available` : 'New update available',
+          });
+          if (!releaseNotes && version) {
+            void this.fetchReleaseNotesFallback(version);
+          }
         });
-      });
-      autoUpdater.on('error', (e) =>
-        this.set({
-          state: 'error',
-          ...this.availableMeta,
-          info: String(e?.message ?? e).slice(0, 200),
-        }),
-      );
-      this.autoUpdater = autoUpdater;
-      return autoUpdater;
-    } catch (err) {
-      this.logger.error('update.init.failed', { err: String(err) });
-      return null;
-    }
+        autoUpdater.on('update-not-available', () => {
+          this.availableMeta = {};
+          this.set({ state: 'not-available', info: 'you are up to date' });
+        });
+        autoUpdater.on('download-progress', (p) =>
+          this.set({
+            state: 'downloading',
+            ...this.availableMeta,
+            progress: Math.max(0, Math.min(100, Math.round(p.percent))),
+            info: this.availableMeta.version
+              ? `Downloading v${this.availableMeta.version}… ${Math.round(p.percent)}%`
+              : `Downloading… ${Math.round(p.percent)}%`,
+          }),
+        );
+        autoUpdater.on('update-downloaded', (i) => {
+          const version = i?.version ?? this.availableMeta.version;
+          const releaseNotes = normalizeReleaseNotes(i?.releaseNotes) ?? this.availableMeta.releaseNotes;
+          const releaseDate =
+            (typeof i?.releaseDate === 'string' && i.releaseDate ? i.releaseDate : undefined) ??
+            this.availableMeta.releaseDate;
+          const releaseUrl = buildReleaseUrl(version) ?? this.availableMeta.releaseUrl;
+          this.availableMeta = { version, releaseNotes, releaseDate, releaseUrl };
+          this.set({
+            state: 'downloaded',
+            ...this.availableMeta,
+            progress: 100,
+            info: version ? `Update v${version} ready — restart to install` : 'Update ready — restart to install',
+          });
+        });
+        autoUpdater.on('error', (e) =>
+          this.set({
+            state: 'error',
+            ...this.availableMeta,
+            info: String(e?.message ?? e).slice(0, 200),
+          }),
+        );
+        this.autoUpdater = autoUpdater;
+        return autoUpdater;
+      } catch (err) {
+        this.logger.error('update.init.failed', { err: String(err) });
+        this.updaterInitPromise = null;
+        return null;
+      }
+    })();
+    return this.updaterInitPromise;
   }
 
   private set(next: UpdateStatus): void {
@@ -198,7 +207,9 @@ export class UpdateService {
       hasReleaseNotes: Boolean(next.releaseNotes),
     });
     for (const w of BrowserWindow.getAllWindows()) {
-      w.webContents.send('pf:app-update-status', next);
+      if (!w.isDestroyed() && !w.webContents.isDestroyed()) {
+        w.webContents.send('pf:app-update-status', next);
+      }
     }
     for (const fn of this.listeners) fn(next);
   }

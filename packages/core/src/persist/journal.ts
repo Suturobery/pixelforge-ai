@@ -190,7 +190,9 @@ export function recordsToLines(records: JournalRecord[]): string[] {
 export function linesToRecords(lines: string[]): { records: JournalRecord[]; corruptLines: number } {
   const records: JournalRecord[] = [];
   let corruptLines = 0;
-  for (const line of lines) {
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
     try {
       const parsed = decodeJsonSafe(line) as Partial<JournalRecord> | null;
       if (

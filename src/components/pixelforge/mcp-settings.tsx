@@ -26,17 +26,22 @@ import {
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import {
+  Activity,
   Bot,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   KeyRound,
   Loader2,
   PlugZap,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlink,
+  Users,
 } from 'lucide-react'
 
 interface PairingClient {
@@ -122,6 +127,11 @@ export function McpConnections() {
   const [detectedIdes, setDetectedIdes] = useState<PfDetectedMcpClient[]>([])
   const [ideActionBusy, setIdeActionBusy] = useState<PfMcpClientId | null>(null)
   const [showAllIdes, setShowAllIdes] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [manualPairOpen, setManualPairOpen] = useState(false)
+  const [clientsOpen, setClientsOpen] = useState(false)
+  const [diagOpen, setDiagOpen] = useState(false)
+  const [troubleshootOpen, setTroubleshootOpen] = useState(false)
 
   const refreshIdes = useCallback(async () => {
     const fn = getBridge()?.mcp?.detectClients
@@ -313,17 +323,35 @@ export function McpConnections() {
       })
     : null
 
+  const hasOneClickIdes = detectedIdes.length > 0
+  const showManualPairing = !hasOneClickIdes || manualPairOpen || pairing !== null
+
   return (
-    <div className="min-w-0 space-y-3 pb-2 pt-1">
-      {/* ------------------------------------------------ server status */}
+    <div className="min-w-0 space-y-2.5 pb-2 pt-1">
+      {/* ------------------------------------------------ 1. Server status */}
       <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <Bot className="h-3.5 w-3.5 shrink-0 text-frost-400" />
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Bot className="h-4 w-4 shrink-0 text-frost-400" />
             <div className="min-w-0 flex-1">
-              <p className="font-mono text-xs text-zinc-100">MCP server</p>
-              <p className="break-words font-mono text-[10px] leading-tight text-zinc-400">
-                Model Context Protocol — real tools, real protocol (127.0.0.1 only)
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-mono text-xs font-medium text-zinc-100">Local MCP server</p>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] ${
+                    !agentApiEnabled
+                      ? 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                      : serverReady
+                        ? 'border-teal-500/40 bg-teal-500/10 text-teal-300'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                  }`}
+                >
+                  <StatusDot ok={serverReady} warn={agentApiEnabled && !serverReady} />
+                  {!agentApiEnabled ? 'Disabled' : serverReady ? 'Ready' : 'Connecting…'}
+                </span>
+              </div>
+              <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                {bridge.server?.clientsPaired ?? activeClients.length} paired · {bridge.server?.clientsConnected ?? 0} active session{(bridge.server?.clientsConnected ?? 0) === 1 ? '' : 's'}
+                {bridge.server?.activeToolCount ? ` · ${bridge.server.activeToolCount} tools` : ''}
               </p>
             </div>
           </div>
@@ -333,26 +361,6 @@ export function McpConnections() {
             onCheckedChange={(v) => setSetting('agentApiEnabled', v)}
             aria-label="Enable MCP server"
           />
-        </div>
-        <div className="mt-2 grid min-w-0 gap-x-4 gap-y-1 font-mono text-[10px] text-zinc-400 sm:grid-cols-2">
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <StatusDot ok={bridge.status === 'connected'} />
-            <span className="truncate">editor link: {bridge.status}</span>
-          </span>
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <StatusDot ok={serverReady} warn={agentApiEnabled && !serverReady} />
-            <span className="truncate">
-              server: {!agentApiEnabled ? 'disabled' : serverReady ? 'accepting tools' : 'starting / reconnecting'}
-            </span>
-          </span>
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <StatusDot ok={!!bridge.server?.clientsPaired} />
-            <span className="truncate">paired clients: {bridge.server?.clientsPaired ?? activeClients.length}</span>
-          </span>
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <StatusDot ok={!!bridge.server?.clientsConnected} warn={!bridge.server} />
-            <span className="truncate">mcp sessions: {bridge.server?.clientsConnected ?? 0}</span>
-          </span>
         </div>
         <div className="mt-2 flex min-w-0 items-center gap-1.5">
           <code className="min-w-0 flex-1 truncate rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-300">
@@ -380,8 +388,7 @@ export function McpConnections() {
         </div>
         {bridge.status !== 'connected' && (
           <p className="mt-1.5 break-words font-mono text-[10px] leading-tight text-amber-400/90">
-            Editor link down{bridge.lastError ? ` — ${bridge.lastError}` : ''}. Start the MCP mini-service
-            (<code className="text-zinc-300">bun run dev</code> in mini-services/mcp-server) and keep this app open.
+            Editor link offline{bridge.lastError ? ` — ${bridge.lastError}` : ''}. Keep PixelForge open while the local MCP server starts.
           </p>
         )}
         {bridge.status !== 'connected' && bridge.lastError?.includes('another editor') && (
@@ -390,77 +397,23 @@ export function McpConnections() {
             variant="outline"
             className="mt-1.5 h-6 border-amber-600/60 px-2 font-mono text-[10px] text-amber-300 hover:bg-amber-900/20"
             onClick={() => forceBridgeTakeover()}
-            title="Claim the editor slot from the other PixelForge tab/window that currently holds it"
+            title="Claim the editor slot from the other PixelForge tab or window"
           >
-            Take over the bridge
+            Take over bridge
           </Button>
         )}
       </div>
 
-      {/* ----------------------------------------- Token-Saver MCP Profile (Universal) */}
-      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="font-mono text-xs text-zinc-100">Token-Saver MCP Profile</p>
-            <p className="break-words font-mono text-[10px] leading-tight text-zinc-400">
-              Works universally across all IDE agents (Cursor, Claude Code, Codex, Windsurf, Antigravity).
-            </p>
-          </div>
-          {bridge.server?.activeToolCount ? (
-            <span className="shrink-0 rounded border border-teal-500/40 bg-teal-500/10 px-1.5 py-0.5 font-mono text-[9px] text-teal-300">
-              {bridge.server.activeToolCount} tools live
-            </span>
-          ) : null}
-        </div>
-        <div className="mt-2 grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSetting('mcpToolProfile', 'compact')}
-            className={`flex flex-col items-start rounded-md border px-2.5 py-2 text-left font-mono transition-colors ${
-              mcpToolProfile === 'compact'
-                ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
-                : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-            }`}
-          >
-            <span className="text-xs font-semibold">Compact (28 tools)</span>
-            <span className="text-[10px] text-zinc-400">~65% smaller schema · fastest</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSetting('mcpToolProfile', 'full')}
-            className={`flex flex-col items-start rounded-md border px-2.5 py-2 text-left font-mono transition-colors ${
-              mcpToolProfile === 'full'
-                ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
-                : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-            }`}
-          >
-            <span className="text-xs font-semibold">Full Studio (111 tools)</span>
-            <span className="text-[10px] text-zinc-400">~17k tokens · every studio feature</span>
-          </button>
-        </div>
-        <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-zinc-800/80 pt-2.5">
-          <div className="min-w-0">
-            <p className="font-mono text-xs text-zinc-200">Auto-Eyes Eco Mode</p>
-            <p className="font-mono text-[10px] leading-snug text-zinc-400">
-              Skip per-edit preview PNG &amp; ASCII grid (agents still call get_frame_png / get_region_png on demand)
-            </p>
-          </div>
-          <Switch
-            className="shrink-0"
-            checked={mcpAutoEyesMode === 'eco'}
-            onCheckedChange={(v) => setSetting('mcpAutoEyesMode', v ? 'eco' : 'full')}
-            aria-label="Enable Auto-Eyes Eco Mode"
-          />
-        </div>
-      </div>
-
-      {/* -------------------------------------------- 1-click IDE setup (desktop) */}
-      {detectedIdes.length > 0 && (
+      {/* -------------------------------------- 2. 1-Click IDE Setup (desktop) */}
+      {hasOneClickIdes && (
         <div className="min-w-0 overflow-hidden rounded-lg border border-teal-800/60 bg-teal-950/20 p-2.5">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-teal-400" />
-              <p className="font-mono text-xs text-zinc-100">1-Click IDE Setup</p>
+              <p className="font-mono text-xs font-medium text-zinc-100">1-Click IDE Setup</p>
+              <span className="rounded border border-teal-600/40 bg-teal-950/60 px-1.5 py-0.5 font-mono text-[9px] text-teal-300">
+                {pairTier}
+              </span>
             </div>
             <button
               type="button"
@@ -470,8 +423,8 @@ export function McpConnections() {
               {showAllIdes ? 'Detected only' : `Show all (${detectedIdes.length})`}
             </button>
           </div>
-          <p className="mt-1 break-words font-mono text-[10px] leading-tight text-zinc-400">
-            Automatically pairs and writes the PixelForge MCP config (with a <code className="text-zinc-300">.bak</code> backup) using tier <span className="text-teal-300">{pairTier}</span> — no manual JSON editing.
+          <p className="mt-1 font-mono text-[10px] leading-snug text-zinc-400">
+            Pairs and writes your IDE config automatically (with a <code className="text-zinc-300">.bak</code> backup). Reload MCP in your IDE once after connecting.
           </p>
           {(() => {
             const visible = showAllIdes
@@ -480,7 +433,7 @@ export function McpConnections() {
             if (visible.length === 0) {
               return (
                 <p className="mt-2 font-mono text-[10px] text-zinc-500">
-                  No supported AI IDEs detected yet. Click <span className="text-zinc-300">Show all</span> to pre-configure Cursor, Claude Code, Codex, Windsurf, or Antigravity.
+                  No installed IDEs detected yet. Click <span className="text-zinc-300">Show all</span> to configure Cursor, Claude Code, Codex, Windsurf, or Antigravity.
                 </p>
               )
             }
@@ -547,278 +500,365 @@ export function McpConnections() {
         </div>
       )}
 
-      {/* ------------------------------------------------ connect assistant */}
-      <div className="min-w-0 overflow-hidden rounded-lg border border-frost-900/60 bg-frost-950/20 p-2.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <KeyRound className="h-3.5 w-3.5 shrink-0 text-frost-400" />
-          <p className="font-mono text-xs text-zinc-100">Connect AI Assistant</p>
-        </div>
-        <p className="mt-1 break-words font-mono text-[10px] leading-tight text-zinc-400">
-          Generate a one-time pairing code for Cursor, Claude Code, Codex, Windsurf, Antigravity, or any MCP-capable
-          IDE. Your client exchanges the code for its own token via <code className="text-zinc-300">pair_client</code>.
-          Codes expire in 15 minutes and work once.
-        </p>
-        {!pairing ? (
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
-            <Select value={ideName} onValueChange={setIdeName}>
-              <SelectTrigger className="data-[size=default]:h-7 w-[130px] border-zinc-800 bg-zinc-900 px-2 font-mono text-[10px] text-zinc-300" aria-label="IDE assistant">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="border-zinc-800 bg-zinc-950">
-                {['Codex', 'Claude', 'Cursor', 'Windsurf', 'Antigravity', 'Other IDE'].map((name) => <SelectItem key={name} value={name} className="font-mono text-[11px] text-zinc-200">{name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={pairTier} onValueChange={(v) => setPairTier(v as 'L0' | 'L1' | 'L2')}>
-              <SelectTrigger
-                className="data-[size=default]:h-7 max-w-full w-[210px] gap-1 border-zinc-800 bg-zinc-900 px-2 font-mono text-[10px] text-zinc-300"
-                aria-label="Pairing permission tier"
+      {/* ------------------------------ 3. Tool Profile & Auto-Eyes (collapsible) */}
+      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50">
+        <button
+          type="button"
+          aria-expanded={profileOpen}
+          onClick={() => setProfileOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-zinc-800/40"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-zinc-100">
+            {profileOpen ? <ChevronDown className="h-3.5 w-3.5 text-teal-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />}
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            Tool profile &amp; token saver
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-teal-300">
+            {mcpToolProfile === 'compact' ? 'Compact (28)' : 'Full (111)'}
+            {mcpAutoEyesMode === 'eco' ? ' · Eco' : ''}
+          </span>
+        </button>
+        {profileOpen && (
+          <div className="space-y-2.5 border-t border-zinc-800/80 p-2.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSetting('mcpToolProfile', 'compact')}
+                className={`flex flex-col items-start rounded-md border px-2.5 py-2 text-left font-mono transition-colors ${
+                  mcpToolProfile === 'compact'
+                    ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
+                    : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                }`}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="border-zinc-800 bg-zinc-950">
-                <SelectItem value="L0" className="font-mono text-[11px] text-zinc-200">
-                  L0 — read-only
-                </SelectItem>
-                <SelectItem value="L1" className="font-mono text-[11px] text-zinc-200">
-                  L1 — read + undoable edits
-                </SelectItem>
-                <SelectItem value="L2" className="font-mono text-[11px] text-zinc-200">
-                  L2 — full project control (recommended)
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 shrink-0 border-zinc-800 px-2.5 font-mono text-[10px] text-zinc-200 hover:text-frost-300"
-              onClick={generate}
-              disabled={pairingBusy || bridge.status !== 'connected'}
-            >
-              {pairingBusy ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <ShieldCheck className="mr-1 h-3 w-3" />}
-              Generate pairing code
-            </Button>
+                <span className="text-xs font-semibold">Compact (28 tools)</span>
+                <span className="text-[10px] text-zinc-400">~65% fewer tokens · fastest</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSetting('mcpToolProfile', 'full')}
+                className={`flex flex-col items-start rounded-md border px-2.5 py-2 text-left font-mono transition-colors ${
+                  mcpToolProfile === 'full'
+                    ? 'border-teal-500/60 bg-teal-500/15 text-teal-100'
+                    : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                }`}
+              >
+                <span className="text-xs font-semibold">Full Studio (111 tools)</span>
+                <span className="text-[10px] text-zinc-400">All studio tools enabled</span>
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-3 border-t border-zinc-800/80 pt-2">
+              <div className="min-w-0">
+                <p className="font-mono text-xs text-zinc-200">Auto-Eyes Eco Mode</p>
+                <p className="font-mono text-[10px] leading-snug text-zinc-400">
+                  Skips automatic preview images after edits (agents can still request previews on demand).
+                </p>
+              </div>
+              <Switch
+                className="shrink-0"
+                checked={mcpAutoEyesMode === 'eco'}
+                onCheckedChange={(v) => setSetting('mcpAutoEyesMode', v ? 'eco' : 'full')}
+                aria-label="Enable Auto-Eyes Eco Mode"
+              />
+            </div>
           </div>
-        ) : (
-          <div className="mt-2 min-w-0 space-y-1.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <code
-                className="min-w-[140px] flex-1 truncate rounded border border-frost-800/60 bg-zinc-950 px-2 py-1.5 font-mono text-xs tracking-wide text-frost-200"
-                aria-label="Pairing code"
-              >
-                {pairing.token}
-              </code>
-              <div className="flex shrink-0 items-center gap-1">
+        )}
+      </div>
+
+      {/* ------------------------------ 4. Manual pairing code (collapsible on desktop) */}
+      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50">
+        <button
+          type="button"
+          aria-expanded={showManualPairing}
+          onClick={() => setManualPairOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-zinc-800/40"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-zinc-100">
+            {showManualPairing ? <ChevronDown className="h-3.5 w-3.5 text-teal-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />}
+            <KeyRound className="h-3.5 w-3.5 shrink-0 text-frost-400" />
+            Manual pairing code &amp; permission tier
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+            {pairing ? 'Code active' : `Tier ${pairTier}`}
+          </span>
+        </button>
+        {showManualPairing && (
+          <div className="border-t border-zinc-800/80 p-2.5">
+            <p className="break-words font-mono text-[10px] leading-snug text-zinc-400">
+              Generate a one-time pairing code (valid for 15 minutes) for any MCP client, or change the default permission tier used by 1-Click Setup.
+            </p>
+            {!pairing ? (
+              <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
+                <Select value={ideName} onValueChange={setIdeName}>
+                  <SelectTrigger className="data-[size=default]:h-7 w-[124px] border-zinc-800 bg-zinc-950 px-2 font-mono text-[10px] text-zinc-300" aria-label="IDE assistant">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-zinc-800 bg-zinc-950">
+                    {['Codex', 'Claude', 'Cursor', 'Windsurf', 'Antigravity', 'Other IDE'].map((name) => (
+                      <SelectItem key={name} value={name} className="font-mono text-[11px] text-zinc-200">{name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={pairTier} onValueChange={(v) => setPairTier(v as 'L0' | 'L1' | 'L2')}>
+                  <SelectTrigger
+                    className="data-[size=default]:h-7 max-w-full w-[210px] gap-1 border-zinc-800 bg-zinc-950 px-2 font-mono text-[10px] text-zinc-300"
+                    aria-label="Pairing permission tier"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-zinc-800 bg-zinc-950">
+                    <SelectItem value="L0" className="font-mono text-[11px] text-zinc-200">
+                      L0 — read-only
+                    </SelectItem>
+                    <SelectItem value="L1" className="font-mono text-[11px] text-zinc-200">
+                      L1 — read + undoable edits
+                    </SelectItem>
+                    <SelectItem value="L2" className="font-mono text-[11px] text-zinc-200">
+                      L2 — full project control (recommended)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6 shrink-0 text-zinc-400 hover:text-zinc-200"
-                  onClick={() => copy(pairing.token, 'code')}
-                  aria-label="Copy pairing code"
-                >
-                  {copied === 'code' ? <Check className="h-3 w-3 text-frost-400" /> : <Copy className="h-3 w-3" />}
-                </Button>
-                <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-zinc-200"
-                  onClick={() => ideGuide && void copy(ideGuide, 'guide')}
-                  aria-label="Copy IDE connection guide"
-                  title="Copy endpoint, pairing steps and full-access instructions"
+                  className="h-7 shrink-0 border-zinc-700 px-2.5 font-mono text-[10px] text-zinc-200 hover:text-frost-300"
+                  onClick={generate}
+                  disabled={pairingBusy || bridge.status !== 'connected'}
                 >
-                  {copied === 'guide' ? <Check className="mr-1 h-3 w-3 text-frost-400" /> : <Copy className="mr-1 h-3 w-3" />} IDE guide
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-red-300"
-                  onClick={cancelPairing}
-                  aria-label="Cancel pairing code"
-                >
-                  <Unlink className="h-3 w-3" />
+                  {pairingBusy ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <ShieldCheck className="mr-1 h-3 w-3" />}
+                  Generate code
                 </Button>
               </div>
+            ) : (
+              <div className="mt-2 min-w-0 space-y-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <code
+                    className="min-w-[140px] flex-1 truncate rounded border border-frost-800/60 bg-zinc-950 px-2 py-1.5 font-mono text-xs tracking-wide text-frost-200"
+                    aria-label="Pairing code"
+                  >
+                    {pairing.token}
+                  </code>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 shrink-0 text-zinc-400 hover:text-zinc-200"
+                      onClick={() => copy(pairing.token, 'code')}
+                      aria-label="Copy pairing code"
+                    >
+                      {copied === 'code' ? <Check className="h-3 w-3 text-frost-400" /> : <Copy className="h-3 w-3" />}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-zinc-200"
+                      onClick={() => ideGuide && void copy(ideGuide, 'guide')}
+                      aria-label="Copy IDE connection guide"
+                      title="Copy endpoint, pairing steps, and setup instructions"
+                    >
+                      {copied === 'guide' ? <Check className="mr-1 h-3 w-3 text-frost-400" /> : <Copy className="mr-1 h-3 w-3" />} IDE guide
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-red-300"
+                      onClick={cancelPairing}
+                      aria-label="Cancel pairing code"
+                    >
+                      <Unlink className="h-3 w-3" />
+                    </Button>
+                  </div>
+                </div>
+                <p className="font-mono text-[10px] text-zinc-400">
+                  {tierSummary(pairing.tier)} · expires in{' '}
+                  <span className={secsLeft < 60 ? 'text-amber-400' : 'text-zinc-300'}>
+                    {Math.floor(secsLeft / 60)}:{String(secsLeft % 60).padStart(2, '0')}
+                  </span>
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ----------------------------------- 5. Connected clients (collapsible) */}
+      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50">
+        <button
+          type="button"
+          aria-expanded={clientsOpen}
+          onClick={() => setClientsOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-zinc-800/40"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-zinc-100">
+            {clientsOpen ? <ChevronDown className="h-3.5 w-3.5 text-teal-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />}
+            <Users className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            Connected clients
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+            {activeClients.length} active
+          </span>
+        </button>
+        {clientsOpen && (
+          <div className="border-t border-zinc-800/80 p-2.5">
+            {clients.length === 0 ? (
+              <p className="font-mono text-[10px] text-zinc-400">No assistants paired yet.</p>
+            ) : (
+              <ul className="pixelforge-scroll max-h-48 min-w-0 space-y-1 overflow-y-auto pr-1">
+                {clients.map((c) => (
+                  <li key={c.clientId} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded border border-zinc-800/70 bg-zinc-950/60 px-2 py-1.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-[11px] text-zinc-200">
+                        {c.name}
+                        {c.revoked && <span className="ml-1.5 text-[9px] uppercase text-red-400">revoked</span>}
+                      </p>
+                      <p className="truncate font-mono text-[9px] text-zinc-400">
+                        {c.tier} · last seen {timeAgo(c.lastSeen)} · paired {new Date(c.createdAt).toLocaleDateString()}
+                      </p>
+                    </div>
+                    {!c.revoked ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-red-300"
+                        onClick={() => void revoke(c)}
+                        aria-label={`Revoke ${c.name}`}
+                      >
+                        <Unlink className="mr-1 h-3 w-3" /> Revoke
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-red-300"
+                        onClick={() => void removeRevoked(c)}
+                        aria-label={`Remove revoked ${c.name}`}
+                        title="Remove this revoked entry from the list"
+                      >
+                        <Trash2 className="mr-1 h-3 w-3" /> Remove
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ---------------------- 6. Diagnostics & recent operations (collapsible) */}
+      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50">
+        <button
+          type="button"
+          aria-expanded={diagOpen}
+          onClick={() => setDiagOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-zinc-800/40"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-zinc-100">
+            {diagOpen ? <ChevronDown className="h-3.5 w-3.5 text-teal-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />}
+            <Activity className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            Connection check &amp; recent calls
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+            {ops.length} recent
+          </span>
+        </button>
+        {diagOpen && (
+          <div className="space-y-3 border-t border-zinc-800/80 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-mono text-[10px] text-zinc-400">
+                Verify that your IDE agent can reach PixelForge and read the active project.
+              </p>
+              <Button size="sm" variant="outline" className="h-7 shrink-0 border-zinc-700 font-mono text-[10px]" onClick={() => void checkConnection()} disabled={checking}>
+                {checking ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
+                Run check
+              </Button>
             </div>
-            <p className="font-mono text-[10px] text-zinc-400">
-              {tierSummary(pairing.tier)} · expires in{' '}
-              <span className={secsLeft < 60 ? 'text-amber-400' : 'text-zinc-300'}>
-                {Math.floor(secsLeft / 60)}:{String(secsLeft % 60).padStart(2, '0')}
-              </span>
-            </p>
-            <p className="break-words font-mono text-[10px] leading-tight text-zinc-400">
-              The client connects to <span className="break-all text-zinc-300">{bridge.server?.endpoint ?? 'http://127.0.0.1:3030/mcp'}</span> with
-              <span className="text-zinc-300"> Authorization: Bearer &lt;code&gt;</span> and calls{' '}
-              <span className="text-zinc-300">pair_client</span> — the returned token replaces the code immediately.
-            </p>
+            {connectionCheck && (
+              <div className="grid gap-1 rounded border border-zinc-800/80 bg-zinc-950/60 p-2 font-mono text-[10px] sm:grid-cols-2" role="status">
+                {([
+                  ['MCP server on', connectionCheck.server],
+                  ['Editor attached', connectionCheck.editor],
+                  ['Assistant paired', connectionCheck.paired],
+                  ['Recent project read', connectionCheck.recentRead],
+                ] as const).map(([label, ok]) => (
+                  <p key={label} className={ok ? 'text-emerald-300' : 'text-amber-300'}>
+                    {ok ? '✓' : '○'} {label}
+                  </p>
+                ))}
+                {connectionCheck.error && <p className="text-amber-300 sm:col-span-2">{connectionCheck.error}</p>}
+              </div>
+            )}
+            <div className="border-t border-zinc-800/70 pt-2">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">Recent tool calls</p>
+              {ops.length === 0 ? (
+                <p className="mt-1 font-mono text-[10px] text-zinc-500">No MCP tool calls yet.</p>
+              ) : (
+                <ul className="pixelforge-scroll mt-1.5 max-h-44 min-w-0 space-y-1 overflow-y-auto pr-1">
+                  {ops.map((op, i) => (
+                    <li key={`${op.ts}-${i}`} className="min-w-0 rounded border border-zinc-800/70 bg-zinc-950/50 px-2 py-1">
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                        <span className={`min-w-0 truncate font-mono text-[10px] ${op.ok ? 'text-frost-300' : 'text-red-300'}`}>
+                          {op.ok ? '✓' : '✗'} {op.tool}
+                        </span>
+                        <span className="shrink-0 font-mono text-[9px] text-zinc-400">
+                          {op.clientName} · {op.durationMs} ms · {new Date(op.ts).toLocaleTimeString()}
+                        </span>
+                      </div>
+                      {op.summary && (
+                        <p className="truncate font-mono text-[10px] text-zinc-400" title={op.summary}>
+                          {op.summary}
+                        </p>
+                      )}
+                      {!op.ok && op.errorCode && (
+                        <p className="truncate font-mono text-[9px] text-red-400/80">{op.errorCode}</p>
+                      )}
+                      {!op.ok && operationFailureHint(op) && (
+                        <p className="mt-0.5 break-words font-mono text-[9px] leading-snug text-amber-300/90">{operationFailureHint(op)}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      <div className="min-w-0 rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="font-mono text-xs text-zinc-100">Connection check</p>
-            <p className="mt-0.5 text-[10px] text-zinc-500">After pairing, ask the IDE agent to call get_project_state, then run this check.</p>
-          </div>
-          <Button size="sm" variant="outline" className="h-7 border-zinc-700 font-mono text-[10px]" onClick={() => void checkConnection()} disabled={checking}>
-            {checking ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}Check connection
-          </Button>
-        </div>
-        {connectionCheck && (
-          <div className="mt-2 grid gap-1 font-mono text-[10px] sm:grid-cols-2" role="status">
-            {([
-              ['MCP service on', connectionCheck.server],
-              ['Editor attached', connectionCheck.editor],
-              ['Assistant paired', connectionCheck.paired],
-              ['Recent project read', connectionCheck.recentRead],
-            ] as const).map(([label, ok]) => <p key={label} className={ok ? 'text-emerald-300' : 'text-amber-300'}>{ok ? '✓' : '○'} {label}</p>)}
-            {connectionCheck.error && <p className="sm:col-span-2 text-amber-300">{connectionCheck.error}</p>}
-            {!connectionCheck.recentRead && connectionCheck.paired && connectionCheck.editor && <p className="sm:col-span-2 text-zinc-400">No successful get_project_state call was observed in the last 30 minutes. Ask the paired IDE agent to run it, then check again.</p>}
-          </div>
-        )}
-      </div>
-
-      {/* --------------------------------------------------- client list */}
-      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <p className="font-mono text-xs text-zinc-100">Connected clients</p>
-          <span className="shrink-0 font-mono text-[10px] text-zinc-400">{activeClients.length} active</span>
-        </div>
-        {clients.length === 0 ? (
-          <p className="mt-1.5 font-mono text-[10px] text-zinc-400">No assistants paired yet.</p>
-        ) : (
-          <ul className="pixelforge-scroll mt-1.5 max-h-56 min-w-0 space-y-1 overflow-y-auto pr-1">
-            {clients.map((c) => (
-              <li key={c.clientId} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded border border-zinc-800/70 bg-zinc-900/40 px-2 py-1.5">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-[11px] text-zinc-200">
-                    {c.name}
-                    {c.revoked && <span className="ml-1.5 text-[9px] uppercase text-red-400">revoked</span>}
-                  </p>
-                  <p className="truncate font-mono text-[9px] text-zinc-400">
-                    {c.tier} · last seen {timeAgo(c.lastSeen)} · paired {new Date(c.createdAt).toLocaleDateString()}
-                  </p>
-                </div>
-                {!c.revoked ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-red-300"
-                    onClick={() => void revoke(c)}
-                    aria-label={`Revoke ${c.name}`}
-                  >
-                    <Unlink className="mr-1 h-3 w-3" /> Revoke
-                  </Button>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 shrink-0 px-1.5 font-mono text-[10px] text-zinc-400 hover:text-red-300"
-                    onClick={() => void removeRevoked(c)}
-                    aria-label={`Remove revoked ${c.name}`}
-                    title="Remove this already-revoked client from the list"
-                  >
-                    <Trash2 className="mr-1 h-3 w-3" /> Remove
-                  </Button>
-                )}
-              </li>
-            ))}
+      {/* ----------------------------------- 7. Troubleshooting (essential only) */}
+      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50">
+        <button
+          type="button"
+          aria-expanded={troubleshootOpen}
+          onClick={() => setTroubleshootOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-zinc-800/40"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-zinc-100">
+            {troubleshootOpen ? <ChevronDown className="h-3.5 w-3.5 text-teal-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />}
+            <PlugZap className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            Troubleshooting
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-zinc-500">5 quick fixes</span>
+        </button>
+        {troubleshootOpen && (
+          <ul className="min-w-0 space-y-2 border-t border-zinc-800/80 p-2.5 break-words font-mono text-[10px] leading-relaxed text-zinc-400">
+            <li>
+              • <span className="text-zinc-200">IDE not showing PixelForge?</span> Restart or reload MCP servers in your IDE once after running 1-Click Setup.
+            </li>
+            <li>
+              • <span className="text-zinc-200">High token usage or tool-limit warnings?</span> Switch to{' '}
+              <span className="text-zinc-200">Compact (28 tools)</span> and enable{' '}
+              <span className="text-zinc-200">Auto-Eyes Eco Mode</span> above.
+            </li>
+            <li>
+              • <span className="text-zinc-200">Editor offline or busy?</span> Keep the PixelForge window open and finish any active brush stroke before retrying.
+            </li>
+            <li>
+              • <span className="text-zinc-200">Agent paused?</span> Click <span className="text-zinc-200">Resume</span> on the AI HUD bar above the canvas to allow edits again.
+            </li>
+            <li>
+              • <span className="text-zinc-200">Unsaved project or auth error?</span> Save first (<span className="text-zinc-200">Ctrl+S</span>) before switching projects, or click <span className="text-zinc-200">Reconnect</span> if a token was revoked.
+            </li>
           </ul>
         )}
-      </div>
-
-
-
-      {/* ------------------------------------------------- op history */}
-      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
-        <p className="font-mono text-xs text-zinc-100">Recent MCP operations</p>
-        <p className="mt-0.5 break-words font-mono text-[9px] leading-tight text-zinc-500">
-          Security failures stay visible here. An auth failure from an IDE means it needs a fresh pairing token; it does not mean the server is exposed.
-        </p>
-        {ops.length === 0 ? (
-          <p className="mt-1.5 font-mono text-[10px] text-zinc-400">No MCP tool calls yet.</p>
-        ) : (
-          <ul className="pixelforge-scroll mt-1.5 max-h-56 min-w-0 space-y-1 overflow-y-auto pr-1">
-            {ops.map((op, i) => (
-              <li key={`${op.ts}-${i}`} className="min-w-0 rounded border border-zinc-800/70 bg-zinc-900/40 px-2 py-1">
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                  <span className={`min-w-0 truncate font-mono text-[10px] ${op.ok ? 'text-frost-300' : 'text-red-300'}`}>
-                    {op.ok ? '✓' : '✗'} {op.tool}
-                  </span>
-                  <span className="shrink-0 font-mono text-[9px] text-zinc-400">
-                    {op.clientName} · {op.durationMs} ms · {new Date(op.ts).toLocaleTimeString()}
-                  </span>
-                </div>
-                {op.summary && (
-                  <p className="truncate font-mono text-[10px] text-zinc-400" title={op.summary}>
-                    {op.summary}
-                  </p>
-                )}
-                {!op.ok && op.errorCode && (
-                  <p className="truncate font-mono text-[9px] text-red-400/80">{op.errorCode}</p>
-                )}
-                {!op.ok && operationFailureHint(op) && (
-                  <p className="mt-0.5 break-words font-mono text-[9px] leading-snug text-amber-300/90">{operationFailureHint(op)}</p>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {/* ----------------------------------------------- troubleshooting */}
-      <div className="min-w-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <PlugZap className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <p className="font-mono text-xs text-zinc-100">Troubleshooting</p>
-        </div>
-        <ul className="mt-1.5 min-w-0 space-y-1.5 break-words font-mono text-[10px] leading-snug text-zinc-400">
-          <li>
-            • <span className="text-zinc-300">Local-only bridge</span> — binds{' '}
-            <span className="break-all text-zinc-300">{bridge.server?.endpoint ?? 'http://127.0.0.1:3030/mcp'}</span>{' '}
-            on loopback only; other devices on your network cannot reach it.
-          </li>
-          <li>
-            • <span className="text-zinc-300">After 1-Click IDE Setup</span> — restart or reload MCP servers in your IDE
-            once so it loads the new PixelForge entry.
-          </li>
-          <li>
-            • <span className="text-zinc-300">Tool limit warnings or high token use</span> — switch to{' '}
-            <span className="text-zinc-300">Compact (28 tools)</span> and enable{' '}
-            <span className="text-zinc-300">Auto-Eyes Eco Mode</span> above (~65% lighter schema; works in Cursor,
-            Claude Code, Codex, Windsurf, Antigravity, etc.).
-          </li>
-          <li>
-            • <span className="text-zinc-300">artist_paused</span> → click <span className="text-zinc-300">Resume</span>{' '}
-            on the AI HUD pill above the canvas so the agent can edit again.
-          </li>
-          <li>
-            • <span className="text-zinc-300">editor_busy</span> → finish your active brush stroke and let the agent
-            retry.
-          </li>
-          <li>
-            • <span className="text-zinc-300">editor_not_connected</span> → keep the PixelForge window open (it executes
-            all pixel, layer, and animation tools).
-          </li>
-          <li>
-            • <span className="text-zinc-300">dirty_project</span> → save your project (<span className="text-zinc-300">Ctrl+S</span>),
-            then retry project-switching or destructive actions.
-          </li>
-          <li>
-            • <span className="text-zinc-300">rate_limited</span> → per permission tier: L0 60/min, L1 120/min, L2
-            60/min. Agents can check remaining budget with <span className="text-zinc-300">get_quota</span>.
-          </li>
-          <li>
-            • <span className="text-zinc-300">Manual / stdio clients</span> — send{' '}
-            <span className="text-zinc-300">Authorization: Bearer &lt;paired_token&gt;</span> (not the one-time pairing
-            code), or run <span className="text-zinc-300">mini-services/mcp-server/src/stdio-proxy.ts</span> with{' '}
-            <span className="text-zinc-300">PF_MCP_TOKEN</span>.
-          </li>
-          <li>
-            • <span className="text-zinc-300">Desktop vs browser dev</span> — the Desktop app starts and supervises the
-            local MCP server automatically (no terminal needed). In browser dev mode, start it with{' '}
-            <span className="text-zinc-300">bun run mcp:dev</span> or <span className="text-zinc-300">bun run dev</span>.
-          </li>
-        </ul>
       </div>
     </div>
   )

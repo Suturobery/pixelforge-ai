@@ -137,9 +137,9 @@ exports.applyPixelOpsCommand = {
     defaultLabel: 'Pixel edit',
     validate(payload, ctx) {
         const p = (0, validate_1.assertObject)(payload, 'pixels.applyOp payload');
-        (0, validate_1.getString)(p, 'clipId', 'pixels.applyOp');
-        (0, validate_1.getString)(p, 'frameId', 'pixels.applyOp');
-        (0, validate_1.getString)(p, 'layerId', 'pixels.applyOp');
+        const clipId = (0, validate_1.getString)(p, 'clipId', 'pixels.applyOp');
+        const frameId = (0, validate_1.getString)(p, 'frameId', 'pixels.applyOp');
+        const layerId = (0, validate_1.getString)(p, 'layerId', 'pixels.applyOp');
         let hasColor = false;
         let color;
         if (p.color !== undefined) {
@@ -154,6 +154,10 @@ exports.applyPixelOpsCommand = {
         for (let i = 0; i < p.ops.length; i++) {
             validateOp(p.ops[i], hasColor, ctx, i);
         }
+        const loc = (0, access_1.locateCel)(ctx.project, clipId, frameId, layerId);
+        if (loc?.layer.locked) {
+            throw new errors_1.CommandError('LAYER_LOCKED', `pixels.applyOp: layer "${loc.layer.name}" is locked`);
+        }
         void color;
     },
     apply(payload, ctx) {
@@ -161,6 +165,9 @@ exports.applyPixelOpsCommand = {
         const loc = (0, access_1.locateCel)(ctx.project, clipId, frameId, layerId);
         if (!loc)
             (0, errors_1.failNotFound)(`pixels.applyOp: cel target ${clipId}/${frameId}/${layerId} not found`);
+        if (loc.layer.locked) {
+            throw new errors_1.CommandError('LAYER_LOCKED', `pixels.applyOp: layer "${loc.layer.name}" is locked`);
+        }
         const { width, height } = ctx.project;
         // Missing cel = transparent (C2): painting creates the cel.
         const base = loc.cel

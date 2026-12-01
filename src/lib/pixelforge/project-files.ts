@@ -31,7 +31,15 @@ import { confirmDialog } from '@/components/ui/confirm-dialog'
 // single-file save discipline (no external .journal / .autosave sidecar spam)
 // ---------------------------------------------------------------------------
 
+interface PendingDesktopSave {
+  path: string
+  previousPath?: string
+  silent: boolean
+  resolvers: Array<(ok: boolean) => void>
+}
+
 let desktopSaveInFlight = false
+let pendingDesktopSave: PendingDesktopSave | null = null
 
 /** Clear any legacy sidecar flush hook so saving never spawns extra files. */
 function setFileTarget(_filePath: string | null): void {
@@ -88,6 +96,7 @@ export async function openProjectFromPath(path: string): Promise<boolean> {
   try {
     const result = await loadPixelforgeproj(fs, path, { id: null })
     let project: Project = result.project
+    let recovered = false
 
     const pending = result.recovery.pendingRecords.length
     const newerAutosave = result.recovery.autosaveExists && result.recovery.autosaveNewerThanMain
@@ -114,6 +123,7 @@ export async function openProjectFromPath(path: string): Promise<boolean> {
           } else {
             project = result.replayPending().project
           }
+          recovered = true
         } catch (err) {
           toast({
             title: 'Recovery failed',
@@ -124,8 +134,12 @@ export async function openProjectFromPath(path: string): Promise<boolean> {
       }
     }
 
-    useEditor.getState().loadProject(project, { filePath: path, projectId: null })
-    useEditor.getState().markSaved()
+    useEditor.getState().loadProject(project, { filePath: path, projectId: null, dirty: recovered })
+    if (recovered) {
+      useEditor.getState().markDirty()
+    } else {
+      useEditor.getState().markSaved()
+    }
     setFileTarget(path)
     rememberRecentProjectFile(path, project.name)
     const warnings = result.warnings.filter((w) => !w.startsWith('journal holds') && !w.startsWith('an autosave'))
@@ -201,32 +215,38 @@ export async function saveProjectFileAs(): Promise<boolean> {
   return await saveProjectToPath(picked.path)
 }
 
-/** Core atomic save to a known path (dialog flows + autosave + dev harness).
- *  Writes strictly to `path` in-place (via atomic `.tmp` rename) without
- *  creating extra backup folders, `.journal` sidecars, or `.autosave` copies. */
-export async function saveProjectToPath(
+async function performDesktopSave(
   path: string,
   previousPath?: string,
   opts?: { silent?: boolean },
 ): Promise<boolean> {
   const bridge = getBridge()
   if (!bridge) return false
-  if (desktopSaveInFlight) return false
-  desktopSaveInFlight = true
-  const st = useEditor.getState()
-  st.setSavingFile(true)
+  const savedState = useEditor.getState()
+  const savedDocVersion = savedState.docVersion
+  const savedLoadEpoch = savedState.loadEpoch
+  const savedProject = getBus().getProject()
   try {
     const fs = makeBridgeFs()
-    await savePixelforgeproj(fs, path, getBus().getProject(), {
+    await savePixelforgeproj(fs, path, savedProject, {
       noBackup: true,
       keepBackups: 0,
       journalRecords: [],
     })
-    await bridge.project.rememberCurrentPath(path)
-    useEditor.getState().setFilePath(path)
-    useEditor.getState().markSaved()
-    setFileTarget(path)
-    rememberRecentProjectFile(path, useEditor.getState().project.name)
+    const currentState = useEditor.getState()
+    if (currentState.loadEpoch === savedLoadEpoch) {
+      await bridge.project.rememberCurrentPath(path)
+      currentState.setFilePath(path)
+      const unchangedDuringSave =
+        currentState.docVersion === savedDocVersion &&
+        getBus().getProject() === savedProject &&
+        !getBus().activeStroke
+      if (unchangedDuringSave) {
+        currentState.markSaved()
+      }
+      setFileTarget(path)
+    }
+    rememberRecentProjectFile(path, savedProject.name)
 
     // Clean up any legacy autosave sidecar if one existed from an older build
     const legacyAutosave = autosavePathFor(path)
@@ -257,7 +277,53 @@ export async function saveProjectToPath(
       console.warn('[pixelforge] autosave failed:', describePersistError(err))
     }
     return false
+  }
+}
+
+/** Core atomic save to a known path (dialog flows + autosave + dev harness).
+ *  Writes strictly to `path` in-place (via atomic `.tmp` rename) without
+ *  creating extra backup folders, `.journal` sidecars, or `.autosave` copies. */
+export async function saveProjectToPath(
+  path: string,
+  previousPath?: string,
+  opts?: { silent?: boolean },
+): Promise<boolean> {
+  const bridge = getBridge()
+  if (!bridge) return false
+  if (desktopSaveInFlight) {
+    return await new Promise<boolean>((resolve) => {
+      if (pendingDesktopSave) {
+        pendingDesktopSave.path = path
+        if (previousPath !== undefined) pendingDesktopSave.previousPath = previousPath
+        pendingDesktopSave.silent = pendingDesktopSave.silent && !!opts?.silent
+        pendingDesktopSave.resolvers.push(resolve)
+      } else {
+        pendingDesktopSave = {
+          path,
+          previousPath,
+          silent: !!opts?.silent,
+          resolvers: [resolve],
+        }
+      }
+    })
+  }
+  desktopSaveInFlight = true
+  useEditor.getState().setSavingFile(true)
+  try {
+    const firstOk = await performDesktopSave(path, previousPath, opts)
+    while (pendingDesktopSave) {
+      const next = pendingDesktopSave
+      pendingDesktopSave = null
+      const nextOk = await performDesktopSave(next.path, next.previousPath, { silent: next.silent })
+      for (const resolve of next.resolvers) resolve(nextOk)
+    }
+    return firstOk
   } finally {
+    if (pendingDesktopSave) {
+      const leftover = pendingDesktopSave
+      pendingDesktopSave = null
+      for (const resolve of leftover.resolvers) resolve(false)
+    }
     desktopSaveInFlight = false
     useEditor.getState().setSavingFile(false)
   }

@@ -42,12 +42,48 @@ export type McpSupervisorState =
   | { kind: 'running'; pid: number | null }
   | { kind: 'failed'; reason: string };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function createAttemptSignal(timeoutMs: number, parent?: AbortSignal): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+  if (parent) {
+    if (parent.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      parent.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parent?.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
 
 export class McpSupervisor {
   private service: SpawnedService | null = null;
   private stopping = false;
   private restarts = 0;
+  private generation = 0;
+  private runAbort: AbortController | null = null;
 
   state: McpSupervisorState = { kind: 'stopped' };
 
@@ -61,14 +97,16 @@ export class McpSupervisor {
     this.options.logger[level](`[mcp-supervisor] ${msg}`, data ?? '');
   }
 
-  private async healthy(): Promise<boolean> {
+  private async healthy(parentSignal?: AbortSignal): Promise<boolean> {
+    if (parentSignal?.aborted) return false;
+    const { signal, cleanup } = createAttemptSignal(1500, parentSignal);
     try {
-      const res = await this.options.fetchImpl(`${this.url()}/health`, {
-        signal: AbortSignal.timeout(1500),
-      });
+      const res = await this.options.fetchImpl(`${this.url()}/health`, { signal });
       return res.ok;
     } catch {
       return false;
+    } finally {
+      cleanup();
     }
   }
 
@@ -78,10 +116,15 @@ export class McpSupervisor {
    */
   async start(): Promise<McpSupervisorState> {
     if (this.state.kind === 'running' || this.state.kind === 'adopted') return this.state;
+    const gen = ++this.generation;
+    this.runAbort?.abort();
+    const abort = new AbortController();
+    this.runAbort = abort;
     this.stopping = false;
     this.restarts = 0;
 
-    if (await this.healthy()) {
+    if (await this.healthy(abort.signal)) {
+      if (this.stopping || this.generation !== gen) return this.state;
       if (this.options.adoptExisting === false) {
         this.state = { kind: 'failed', reason: 'MCP port is already occupied by an unverified process' };
         this.say('error', this.state.reason);
@@ -91,51 +134,83 @@ export class McpSupervisor {
       this.say('log', 'adopted — a healthy MCP server already answers on the port');
       return this.state;
     }
-    return this.runUntilHealthy();
+    if (this.stopping || this.generation !== gen) return this.state;
+    return this.runUntilHealthy(gen, abort.signal);
   }
 
-  private runUntilHealthy(): Promise<McpSupervisorState> {
-    return new Promise<McpSupervisorState>((resolve) => {
-      const started = this.options.startService();
-      if (!started) {
+  private async runUntilHealthy(gen: number, signal: AbortSignal): Promise<McpSupervisorState> {
+    if (this.stopping || this.generation !== gen || signal.aborted) {
+      return this.state;
+    }
+    const started = this.options.startService();
+    if (!started) {
+      if (this.generation === gen && !this.stopping) {
         this.state = { kind: 'failed', reason: 'could not start the local MCP service' };
         this.say('error', this.state.reason);
-        resolve(this.state);
-        return;
       }
-      this.service = started;
-      started.onExit((code) => {
-        if (this.stopping) return;
-        this.say('warn', 'service exited unexpectedly', { code });
-        this.service = null;
-        void this.scheduleRestart();
-      });
+      return this.state;
+    }
+    this.service = started;
+    let startedExited = false;
+    const attemptAbort = new AbortController();
+    const onRunAbort = () => attemptAbort.abort();
+    signal.addEventListener('abort', onRunAbort, { once: true });
 
-      const deadline = Date.now() + (this.options.healthTimeoutMs ?? 15_000);
-      const poll = async (): Promise<void> => {
-        while (Date.now() < deadline && !this.stopping) {
-          if (await this.healthy()) {
-            this.state = { kind: 'running', pid: this.service?.pid ?? null };
-            this.say('log', 'healthy', { pid: this.service?.pid ?? null, port: this.options.port });
-            resolve(this.state);
-            return;
-          }
-          await sleep(400);
-        }
-        if (!this.stopping) {
-          this.state = { kind: 'failed', reason: 'health check timeout' };
-          this.say('error', 'health check timeout — stopping the service we own');
-          this.service?.stop();
-          resolve(this.state);
-        }
-      };
-      void poll();
+    started.onExit((code) => {
+      startedExited = true;
+      attemptAbort.abort();
+      if (this.stopping || this.generation !== gen || this.service !== started) return;
+      this.say('warn', 'service exited unexpectedly', { code });
+      this.service = null;
+      void this.scheduleRestart(gen, signal);
     });
+
+    try {
+      const deadline = Date.now() + (this.options.healthTimeoutMs ?? 15_000);
+      while (Date.now() < deadline && !this.stopping && this.generation === gen && !startedExited) {
+        if (await this.healthy(attemptAbort.signal)) {
+          if (this.stopping || this.generation !== gen || startedExited || this.service !== started) {
+            return this.state;
+          }
+          this.state = { kind: 'running', pid: started.pid ?? null };
+          this.say('log', 'healthy', { pid: started.pid ?? null, port: this.options.port });
+          return this.state;
+        }
+        await sleepAbortable(400, attemptAbort.signal);
+      }
+
+      // Stopped or superseded by a newer start/restart: resolve cleanly without hanging
+      // and without touching any newly restarted child process.
+      if (this.stopping || this.generation !== gen) {
+        if (this.service === started) {
+          this.service = null;
+          started.stop();
+        }
+        return this.state;
+      }
+
+      // Child exited mid-poll: onExit already cleared this.service and scheduled restart.
+      if (startedExited) {
+        return this.state;
+      }
+
+      // Genuine health timeout for THIS child instance only.
+      this.state = { kind: 'failed', reason: 'health check timeout' };
+      this.say('error', 'health check timeout — stopping the service we own');
+      if (this.service === started) {
+        this.service = null;
+      }
+      started.stop();
+      return this.state;
+    } finally {
+      signal.removeEventListener('abort', onRunAbort);
+    }
   }
 
-  private async scheduleRestart(): Promise<void> {
+  private async scheduleRestart(gen: number, signal: AbortSignal): Promise<void> {
     const maxRestarts = this.options.maxRestarts ?? 3;
-    if (this.stopping || this.restarts >= maxRestarts) {
+    if (this.stopping || this.generation !== gen || signal.aborted) return;
+    if (this.restarts >= maxRestarts) {
       this.state = { kind: 'failed', reason: `service kept exiting (restarts: ${this.restarts})` };
       this.say('error', 'restart budget exhausted — giving up');
       return;
@@ -143,9 +218,10 @@ export class McpSupervisor {
     this.restarts += 1;
     const backoff = Math.min(8000, 500 * 2 ** this.restarts);
     this.say('log', `restart ${this.restarts}/${maxRestarts} in ${backoff}ms`);
-    await sleep(backoff);
-    if (this.stopping) return;
-    if (await this.healthy()) {
+    await sleepAbortable(backoff, signal);
+    if (this.stopping || this.generation !== gen || signal.aborted) return;
+    if (await this.healthy(signal)) {
+      if (this.stopping || this.generation !== gen || signal.aborted) return;
       if (this.options.adoptExisting === false) {
         this.state = { kind: 'failed', reason: 'MCP port was claimed by an unverified process' };
         this.say('error', this.state.reason);
@@ -156,19 +232,24 @@ export class McpSupervisor {
       this.say('log', 'port recovered by another owner — adopted');
       return;
     }
-    await this.runUntilHealthy();
+    if (this.stopping || this.generation !== gen || signal.aborted) return;
+    await this.runUntilHealthy(gen, signal);
   }
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.generation += 1;
+    this.runAbort?.abort();
+    this.runAbort = null;
     if (this.state.kind === 'adopted') {
       // we did NOT start it — its owner (dev.sh, terminal) owns the lifecycle
       this.say('log', 'stopping supervisor — adopted server left running');
       this.state = { kind: 'stopped' };
       return;
     }
-    this.service?.stop();
+    const owned = this.service;
     this.service = null;
+    owned?.stop();
     this.state = { kind: 'stopped' };
   }
 }

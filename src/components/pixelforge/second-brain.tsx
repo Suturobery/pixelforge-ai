@@ -95,6 +95,7 @@ export function SecondBrain() {
   const activeClipId = useEditor((s) => s.activeClipId)
   const activeLayerId = useEditor((s) => s.activeLayerId)
   const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  const rightTab = useEditor((s) => s.rightTab)
   const selection = useEditor((s) => s.selection)
   const setReferenceDraft = useEditor((s) => s.setReferenceDraft)
   const { toast } = useToast()
@@ -261,36 +262,37 @@ export function SecondBrain() {
     }
   }
 
-  // Poll the MCP agent task board + overview facts on one timer
+  // Poll the MCP agent task board + overview facts in parallel ONLY while Brain tab is active
   const pollBoard = useCallback(async () => {
-    const res = await mcpCtrl<{ tasks: BoardTask[] }>({
-      kind: 'brain-tasks',
-    })
+    const [res, statusRes, clientsRes] = await Promise.all([
+      mcpCtrl<{ tasks: BoardTask[] }>({ kind: 'brain-tasks' }),
+      mcpCtrl<{
+        mcpEnabled: boolean
+        editorConnected: boolean
+        clientsPaired: number
+        clientsConnected: number
+        sessions: number
+        lastProjectName: string | null
+        lastStateHash: string | null
+      }>({ kind: 'status' }),
+      mcpCtrl<{
+        clients: Array<{ clientId: string; name: string; tier: string; lastSeen: string | null; revoked: boolean }>
+      }>({ kind: 'clients-list' }),
+    ])
     if (res.ok && res.data?.tasks) setBoardTasks(res.data.tasks)
-    const statusRes = await mcpCtrl<{
-      mcpEnabled: boolean
-      editorConnected: boolean
-      clientsPaired: number
-      clientsConnected: number
-      sessions: number
-      lastProjectName: string | null
-      lastStateHash: string | null
-    }>({ kind: 'status' })
     if (statusRes.ok && statusRes.data) setMcpStatus(statusRes.data)
-    const clientsRes = await mcpCtrl<{
-      clients: Array<{ clientId: string; name: string; tier: string; lastSeen: string | null; revoked: boolean }>
-    }>({ kind: 'clients-list' })
     if (clientsRes.ok && clientsRes.data?.clients) setMcpClients(clientsRes.data.clients)
   }, [])
 
   useEffect(() => {
+    if (rightTab !== 'brain') return
     void pollBoard()
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       void pollBoard()
     }, 8000)
     return () => clearInterval(timer)
-  }, [pollBoard])
+  }, [rightTab, pollBoard])
 
   const clearFinishedTasks = useCallback(async () => {
     const res = await mcpCtrl<{ tasks: typeof boardTasks }>({ kind: 'brain-clear' })
