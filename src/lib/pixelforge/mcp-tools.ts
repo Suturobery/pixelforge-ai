@@ -98,7 +98,15 @@ import {
   type TileSize,
   type VectorShape,
 } from '@pixelforge/core'
-import { generateGodot4AtlasTres, generateGodot4SpriteFramesTres, type ExportScale } from './export'
+import {
+  detectNonEmptyTiles,
+  generateGodot4AtlasTres,
+  generateGodot4SpriteFramesTres,
+  generateGodotTileSetTres,
+  type ExportScale,
+  type GodotAutotileMode,
+  type GodotMajorVersion,
+} from './export'
 import { getBackupSnapshot, listBackupSnapshots, pushBackupSnapshot } from './backup-snapshots'
 import { reviewAssetSet } from './asset-set-review'
 import { materializeSkinVariants, type SkinVariantRequest } from './skin-variants'
@@ -2894,12 +2902,89 @@ const handlers: Record<string, ToolHandler> = {
   async export_godot_tres(args) {
     const project = getBus().getProject()
     if (project.clips.length === 0) return fail('not_found', 'project has no clips')
-    const scope = args.scope === 'atlas' ? 'atlas' : 'clip'
+    const scope = args.scope === 'atlas' ? 'atlas' : args.scope === 'tileset' ? 'tileset' : 'clip'
     const scale: ExportScale = args.scale === 2 || args.scale === 4 || args.scale === 8 ? args.scale : 1
     const padding = optInt(args.padding, 'padding', 0, 64) ?? 0
     const spacing = optInt(args.spacing, 'spacing', 0, 64) ?? 0
     const includePng = args.includePng !== false
     const customSheet = args.sheetFilename !== undefined ? asString(args.sheetFilename, 'sheetFilename', 120) : undefined
+
+    if (scope === 'tileset') {
+      const clip = resolveClipRef(project, args)
+      if (clip.frames.length === 0) return fail('not_found', `clip "${clip.name}" has no frames`)
+      const { frame } = resolveFrameRef(clip, args)
+      const st = useEditor.getState()
+      const tileSize =
+        typeof args.tileSize === 'number' && Number.isFinite(args.tileSize)
+          ? Math.max(4, Math.min(256, Math.round(args.tileSize)))
+          : st.tileSize
+      const godotVersion: GodotMajorVersion = args.godotVersion === '3' || args.godotVersion === 3 ? '3' : '4'
+      const resPath = args.resPath !== undefined ? asString(args.resPath, 'resPath', 160) : undefined
+      const includeCollision = args.includeCollision === true
+      const autotile: GodotAutotileMode =
+        args.autotile === '3x3-basic' || args.autotile === 'wang-16' || args.autotile === 'blob-47'
+          ? args.autotile
+          : 'none'
+      const terrainName =
+        args.terrainName !== undefined
+          ? asString(args.terrainName, 'terrainName', 80)
+          : clip.name || project.name || 'Terrain'
+
+      const rgba = composeFrameRgba(project, clip, frame)
+      const outW = project.width * scale
+      const outH = project.height * scale
+      const sheetFilename = customSheet ?? `${slugify(project.name)}_tileset.png`
+      const tresFilename = `${slugify(project.name)}_tileset.tres`
+      const columns = Math.max(1, Math.floor(project.width / tileSize))
+      const rows = Math.max(1, Math.floor(project.height / tileSize))
+      const nonEmpty = detectNonEmptyTiles(rgba, project.width, project.height, tileSize)
+      const tres = generateGodotTileSetTres({
+        sheetFilename,
+        godotVersion,
+        resPath,
+        tileSize,
+        scale,
+        columns,
+        rows,
+        tiles: nonEmpty.length > 0 ? nonEmpty : undefined,
+        autotile,
+        terrainName,
+        includeCollision,
+      })
+
+      let png: string | undefined
+      if (includePng) {
+        const outRgba = scale > 1 ? upscaleRgbaNearest(rgba, project.width, project.height, scale) : rgba
+        png = await pngDataUrl(outW, outH, outRgba)
+        if (png.length > MAX_EXPORT_BYTES) {
+          return fail('response_too_large', `Encoded tileset PNG is ${(png.length / 1e6).toFixed(1)} MB — reduce scale or set includePng:false.`)
+        }
+      }
+
+      return withStateHash(
+        {
+          scope: 'tileset',
+          godotVersion,
+          clipId: clip.id,
+          clipName: clip.name,
+          filename: tresFilename,
+          sheetFilename,
+          tileSize: tileSize * scale,
+          tileCount: nonEmpty.length > 0 ? nonEmpty.length : columns * rows,
+          autotile,
+          terrainName,
+          includeCollision,
+          scale,
+          width: outW,
+          height: outH,
+          tres,
+          ...(png ? { png } : {}),
+        },
+        {
+          summary: `Exported Godot ${godotVersion}.x TileSet "${tresFilename}" (${tileSize * scale}px tiles, autotile=${autotile}, collision=${includeCollision}, ${nonEmpty.length || columns * rows} tiles)`,
+        },
+      )
+    }
 
     if (scope === 'atlas') {
       const columns = optInt(args.columns, 'columns', 0, 64) ?? 0
@@ -3574,17 +3659,30 @@ const handlers: Record<string, ToolHandler> = {
     if (typeof args.mirrorX === 'boolean') st.setMirrorX(args.mirrorX)
     if (typeof args.mirrorY === 'boolean') st.setMirrorY(args.mirrorY)
     if (typeof args.grayscale === 'boolean') st.setGrayscale(args.grayscale)
-    if (typeof args.zoom === 'number' && Number.isFinite(args.zoom)) {
-      st.setZoom(Math.max(0.25, Math.min(64, args.zoom)))
-    }
-    if (
-      (typeof args.panX === 'number' && Number.isFinite(args.panX)) ||
-      (typeof args.panY === 'number' && Number.isFinite(args.panY))
-    ) {
-      const cur = useEditor.getState()
-      const nx = typeof args.panX === 'number' && Number.isFinite(args.panX) ? args.panX : cur.panX
-      const ny = typeof args.panY === 'number' && Number.isFinite(args.panY) ? args.panY : cur.panY
-      st.setPan(nx, ny)
+    const hasZoom = typeof args.zoom === 'number' && Number.isFinite(args.zoom)
+    const hasPanX = typeof args.panX === 'number' && Number.isFinite(args.panX)
+    const hasPanY = typeof args.panY === 'number' && Number.isFinite(args.panY)
+    const isResetOriginPan = hasPanX && hasPanY && args.panX === 0 && args.panY === 0
+
+    if (args.fit === true) {
+      st.requestFitView()
+    } else if (hasZoom && (!hasPanX && !hasPanY || isResetOriginPan)) {
+      // Center the canvas inside the safe stage rect at the requested zoom so
+      // AI zoom changes (or panX:0, panY:0 "reset" calls) never push the canvas
+      // flush against the top-left corner behind the Palette panel.
+      st.requestCenterAtZoom(Math.max(0.25, Math.min(64, args.zoom as number)))
+    } else if (!hasZoom && isResetOriginPan) {
+      st.requestFitView()
+    } else {
+      if (hasZoom) {
+        st.setZoom(Math.max(0.25, Math.min(64, args.zoom as number)))
+      }
+      if (hasPanX || hasPanY) {
+        const cur = useEditor.getState()
+        const nx = hasPanX ? (args.panX as number) : cur.panX
+        const ny = hasPanY ? (args.panY as number) : cur.panY
+        st.setPan(nx, ny)
+      }
     }
     if (typeof args.tileSize === 'number') {
       const ts = Math.round(args.tileSize)

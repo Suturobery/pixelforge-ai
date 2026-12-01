@@ -336,11 +336,11 @@ const GUIDE_SECTIONS: GuideSection[] = [
     summary: 'Game-ready spritesheets, atlases, GIFs, Aseprite interop, and speedpaint videos.',
     icon: <Download className="h-3.5 w-3.5" aria-hidden />,
     accent: 'text-teal-300',
-    keywords: ['export', 'png', 'spritesheet', 'atlas', 'json', 'phaser', 'godot', 'unity', 'gif', 'aseprite', 'pixelforgeproj', 'timelapse', 'webm', 'save'],
+    keywords: ['export', 'png', 'spritesheet', 'atlas', 'json', 'phaser', 'godot', 'tileset', 'autotile', 'tres', 'unity', 'gif', 'aseprite', 'pixelforgeproj', 'timelapse', 'webm', 'save'],
     bullets: [
       {
-        label: 'Pixel-True Exports',
-        detail: 'Export single PNGs, Horizontal/Grid Spritesheets + JSON metadata (Phaser, Godot, Unity, Aseprite), packed Texture Atlases, Animated GIFs, and native .aseprite files.',
+        label: 'Pixel-True Exports & Godot 3 / 4',
+        detail: 'Export single PNGs, Spritesheets + JSON metadata (Phaser, Godot, Unity, Aseprite), Master Atlases, Animated GIFs, native .aseprite files, Godot 4 SpriteFrames (.tres), and Godot 4.x / 3.x TileSets (.tres) with autotile rules (Atlas, 3×3 9-tile, 4-Bit 16-tile, 47-tile Blob), optional solid collision boxes, and custom res:// folder paths.',
       },
       {
         label: '1-Click Speedpaint Timelapse',

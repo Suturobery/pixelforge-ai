@@ -4,6 +4,17 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.10] — 2026-12-02
+- **Native Godot 4.x & Godot 3.x `TileSet` (`.tres`) Export + Autotile Rules, Physics Collisions & Custom `res://` Path:**
+  - Added `src/lib/pixelforge/godot-tileset.ts` and a new **Godot TileSet** format tab in Export Assets + MCP `export_godot_tres(scope="tileset")` supporting both **Godot 4.0–4.4+ (`format=3`)** (`TileSetAtlasSource`, `terrain_set_0` peering bits, `physics_layer_0`) and **Godot 3.1–3.6 (`format=2`)** (`AUTO_TILE`/`ATLAS_TILE`, exact 9-bit `bitmask_flags`, `ConvexPolygonShape2D`).
+  - Automatically skips transparent empty grid cells and supports 4 autotile presets: **Atlas only (`none`)**, **3×3 Platformer (`3x3-basic`, 9-tile)**, **4-Bit Cardinal Sides (`wang-16`, 16-tile)**, and **3×3 Minimal Blob (`blob-47`, 47-tile)**.
+  - Added optional **Solid physics collision boxes** (`includeCollision`) and customizable **Godot `res://` resource folder** (`resPath`, default `res://`).
+- **Fixed Canvas Drifting Left During AI Live:**
+  - Added `computeCenteredZoomViewport()` and independent axis clamping in `computeSmartPanForBBox()` so AI `set_studio_view({ zoom })` and `panX: 0, panY: 0` reset calls cleanly center inside the unobstructed safe stage rect (never slamming behind the Palette panel).
+  - Added `fit: true` support to `set_studio_view` and ensured one-shot `centerZoomRequest` clears immediately after firing so later canvas resizes never replay stale zoom requests.
+- **MCP Security Hardening & Docs:**
+  - Inlined the literal `http://127.0.0.1:${loopbackPort}/mcp` loopback URL directly at the `fetch()` call site in `stdio-proxy.ts`, synced **Settings → Guide** with Godot 3/4 TileSets, and added a clear **License & Commercial Use** callout to `README.md`.
+
 ## [0.9.9] — 2026-12-01
 - **Built-in Settings → `Guide` Tab (Offline Studio Reference):**
   - Added a searchable, collapsible **Guide** tab inside Settings (`src/components/pixelforge/settings-guide.tsx`) audited against all 36 studio components across 11 concise topics: Workspace & Viewport, 13 Drawing Tools & Selection Transforms, Palette & Color Studio, Layers / Live FX / Templates & Craft Audit, Timeline / Clips & Contact Sheet, Tiles & Level Mockup Room, VFX Studio (244 effects & Depth Layering), Motion Composer, Trace Overlay vs. Style Tab, Second Brain / Agent Console & MCP, and Export / Timelapse & File Formats.

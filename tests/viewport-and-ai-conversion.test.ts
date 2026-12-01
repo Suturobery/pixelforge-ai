@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { createProject, encodePng } from '@pixelforge/core'
 import {
   computeAnchoredZoom,
+  computeCenteredZoomViewport,
   computeFitViewport,
   computeSmartPanForBBox,
 } from '../src/lib/pixelforge/viewport'
@@ -149,6 +150,38 @@ describe('dynamic viewport fitting & safe-area centering', () => {
     })
     expect(recovered).not.toBeNull()
     expect(recovered!.panX).toBeGreaterThanOrEqual(236)
+  })
+
+  test('computeCenteredZoomViewport centers canvas inside safe area and AI set_studio_view never slams canvas to (0,0)', async () => {
+    const centered = computeCenteredZoomViewport({
+      stageW: 1000,
+      stageH: 700,
+      canvasW: 64,
+      canvasH: 64,
+      zoom: 6,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
+      paletteOpen: true,
+      isMobile: false,
+    })
+    expect(centered).not.toBeNull()
+    expect(centered!.zoom).toBe(6)
+    // Safe rect left=236, width=740 -> board=384 -> panX = 236 + (740 - 384)/2 = 414 (dead center!)
+    expect(centered!.panX).toBe(414)
+    expect(centered!.panX).toBeGreaterThanOrEqual(236)
+
+    // AI calling set_studio_view({ zoom: 6, panX: 0, panY: 0 }) requests centered zoom instead of slamming panX=0
+    useEditor.setState({ panX: 400, panY: 180, centerZoomRequest: null })
+    const prevFit = useEditor.getState().fitEpoch
+    const res1 = await executeMcpTool('set_studio_view', { zoom: 6, panX: 0, panY: 0 }, mcpCtx)
+    expect(res1.ok).toBe(true)
+    expect(useEditor.getState().centerZoomRequest?.zoom).toBe(6)
+    expect(useEditor.getState().panX).not.toBe(0)
+
+    // AI calling set_studio_view({ fit: true }) bumps fitEpoch
+    const res2 = await executeMcpTool('set_studio_view', { fit: true }, mcpCtx)
+    expect(res2.ok).toBe(true)
+    expect(useEditor.getState().fitEpoch).toBeGreaterThan(prevFit)
   })
 })
 

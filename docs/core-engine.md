@@ -7,7 +7,7 @@ it runs identically in the renderer, in tests and in any Node or Bun process.
 
 | Fact | Value |
 | --- | --- |
-| Package | `@pixelforge/core`, version `0.9.9` (`CORE_VERSION = '0.9.9'`) |
+| Package | `@pixelforge/core`, version `0.9.10` (`CORE_VERSION = '0.9.10'`) |
 | Entry | `dist/index.js` (TypeScript build output) |
 | Schema version | `2` (`SCHEMA_VERSION`) |
 | Build | `tsc -p tsconfig.json` |

@@ -1686,17 +1686,24 @@ export const TOOL_CATALOG: ToolDef[] = [
   // ----------------------------------------- v0.8.0 Full Studio Co-Pilot
   {
     name: 'export_godot_tres',
-    title: 'Export Godot 4 SpriteFrames (.tres)',
+    title: 'Export Godot SpriteFrames or TileSet (.tres)',
     description:
-      'Generate a native Godot 4 SpriteFrames (.tres) resource for a single clip (scope="clip") or the entire ' +
-      'multi-clip Master Atlas (scope="atlas"), plus its matching sprite sheet PNG data URL (when includePng=true) ' +
-      'so IDE agents can write both files straight into a Godot 4 project.',
+      'Generate a native Godot resource (.tres): Godot 4 SpriteFrames for one clip (scope="clip") or a multi-clip ' +
+      'Master Atlas (scope="atlas"), OR a Godot 4.x (format=3) / Godot 3.x (format=2) TileSet with optional autotile ' +
+      'rules (none, 3x3-basic, wang-16, blob-47), solid physics collision boxes, and custom res:// path.',
     tier: 'L2',
     relay: true,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
-      scope: z.enum(['clip', 'atlas']).optional().describe('"clip" = one clip sheet (default); "atlas" = all clips in one Master Atlas.'),
+      scope: z.enum(['clip', 'atlas', 'tileset']).optional().describe('"clip" = SpriteFrames sheet (default); "atlas" = all clips Master Atlas; "tileset" = Godot 3.x/4.x TileSet with optional autotile rules & collisions.'),
       ...clipRef,
+      ...frameRef,
+      godotVersion: z.enum(['4', '3']).optional().describe('Target Godot version for scope="tileset": "4" (Godot 4.0–4.4+ format=3, default) or "3" (Godot 3.2–3.6 format=2).'),
+      tileSize: z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32), z.literal(48), z.literal(64)]).optional().describe('Tile size in px for scope="tileset" (defaults to active editor tileSize).'),
+      autotile: z.enum(['none', '3x3-basic', 'wang-16', 'blob-47']).optional().describe('Autotile terrain rules for scope="tileset": "none" (atlas only), "3x3-basic" (9-tile platformer), "wang-16" (4-bit sides), or "blob-47" (3×3 minimal 47-tile blob).'),
+      terrainName: z.string().trim().min(1).max(80).optional().describe('Terrain / TileSet name for scope="tileset".'),
+      resPath: z.string().trim().max(160).optional().describe('Godot resource folder prefix for scope="tileset" (e.g. "res://assets/tiles/", default "res://").'),
+      includeCollision: z.boolean().optional().describe('When true, emit full-tile solid physics collision shapes on every registered tile (default false).'),
       scale: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional().describe('Nearest-neighbor integer upscale (default 1).'),
       columns: z.number().int().min(0).max(64).optional().describe('Optional column wrap for atlas layout (0 = auto).'),
       padding: z.number().int().min(0).max(64).optional().describe('Outer border in pixels (default 0).'),
@@ -1949,7 +1956,8 @@ export const TOOL_CATALOG: ToolDef[] = [
       mirrorX: z.boolean().optional().describe('Toggle horizontal mirror symmetry guide.'),
       mirrorY: z.boolean().optional().describe('Toggle vertical mirror symmetry guide.'),
       grayscale: z.boolean().optional().describe('Toggle grayscale value-check preview.'),
-      zoom: z.number().min(0.25).max(64).optional().describe('Canvas zoom multiplier (0.25–64).'),
+      fit: z.boolean().optional().describe('Re-fit and center the canvas cleanly inside the visible safe stage area.'),
+      zoom: z.number().min(0.25).max(64).optional().describe('Canvas zoom multiplier (0.25–64); automatically centers canvas unless explicit non-zero panX/panY are given.'),
       panX: z.number().min(-4096).max(4096).optional().describe('Canvas pan X offset.'),
       panY: z.number().min(-4096).max(4096).optional().describe('Canvas pan Y offset.'),
       tileSize: z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32), z.literal(48), z.literal(64)]).optional().describe('Active tileset grid size in px.'),

@@ -520,8 +520,8 @@ export const MCP_TOOLS: McpToolInfo[] = [
   {
     name: 'export_godot_tres',
     tier: 'L2',
-    description: 'Export native Godot 4 SpriteFrames (.tres) resource text + matching sprite sheet PNG for one clip or the entire multi-clip Master Atlas.',
-    example: { scope: 'atlas', scale: 1, includePng: true },
+    description: 'Export native Godot 4 SpriteFrames (.tres) for one clip or Master Atlas, OR a Godot 4.x / 3.x TileSet (.tres) with optional autotile rules (none, 3x3-basic, wang-16, blob-47), solid physics collisions, and custom res:// path.',
+    example: { scope: 'tileset', godotVersion: '4', tileSize: 16, autotile: '3x3-basic', includeCollision: true, resPath: 'res://tilesets/', scale: 1, includePng: true },
   },
   {
     name: 'import_and_normalize_image',

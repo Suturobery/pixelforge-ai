@@ -28,6 +28,7 @@ import {
 import { useEditor, getActiveClip, getActiveFrame, MIN_ZOOM, MAX_ZOOM } from '@/lib/pixelforge/store'
 import {
   computeAnchoredZoom,
+  computeCenteredZoomViewport,
   computeFitViewport,
   computeSafeStageRect,
   computeSmartPanForBBox,
@@ -212,6 +213,7 @@ export function CanvasStage() {
   const loadEpoch = useEditor((s) => s.loadEpoch)
   const fitEpoch = useEditor((s) => s.fitEpoch)
   const zoomByRequest = useEditor((s) => s.zoomByRequest)
+  const centerZoomRequest = useEditor((s) => s.centerZoomRequest)
   const paletteOpen = useEditor((s) => s.paletteOpen)
   const [, forceRedraw] = useState(0)
   // marching-ants animation tick (only runs while a selection exists)
@@ -268,6 +270,28 @@ export function CanvasStage() {
   }, [zoomByRequest, zoomBy])
 
   const { width: W, height: H } = project
+
+  useLayoutEffect(() => {
+    if (!centerZoomRequest) return
+    const container = containerRef.current
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+    const st = useEditor.getState()
+    const next = computeCenteredZoomViewport({
+      stageW: rect.width,
+      stageH: rect.height,
+      canvasW: W,
+      canvasH: H,
+      zoom: centerZoomRequest.zoom,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
+      paletteOpen: st.paletteOpen,
+      isMobile,
+    })
+    if (!next) return
+    userMovedViewportRef.current = true
+    useEditor.setState({ ...next, centerZoomRequest: null })
+  }, [centerZoomRequest, W, H, isMobile])
   const activeClipForOverlay = getActiveClip({ project, activeClipId })
   const activeFrameForOverlay =
     activeClipForOverlay.frames[Math.min(activeFrameIndex, activeClipForOverlay.frames.length - 1)] ??

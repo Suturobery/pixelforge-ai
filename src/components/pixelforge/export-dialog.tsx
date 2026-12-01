@@ -22,7 +22,14 @@ import {
   type ExportScope,
   type Project,
 } from '@pixelforge/core'
-import { runAtlasExport, runExport, type JsonMetadataFormat } from '@/lib/pixelforge/export'
+import {
+  runAtlasExport,
+  runExport,
+  runGodotTileSetExport,
+  type GodotAutotileMode,
+  type GodotMajorVersion,
+  type JsonMetadataFormat,
+} from '@/lib/pixelforge/export'
 import { reviewAssetSet } from '@/lib/pixelforge/asset-set-review'
 import { isDesktop } from '@/lib/pixelforge/desktop-bridge'
 import { Button } from '@/components/ui/button'
@@ -106,7 +113,7 @@ export function ExportDialog({
 }) {
   const { toast } = useToast()
   const [scope, setScope] = useState<ExportScope>('clip')
-  const [format, setFormat] = useState<ExportFormat | 'atlas' | 'gif'>('sheet')
+  const [format, setFormat] = useState<ExportFormat | 'atlas' | 'gif' | 'godot-tileset'>('sheet')
   const [exportScale, setExportScale] = useState<ExportScale>(1)
   const [scaleAutoSetForGif, setScaleAutoSetForGif] = useState(false)
   const [gifBg, setGifBg] = useState('#101014')
@@ -117,6 +124,12 @@ export function ExportDialog({
   const [includeJson, setIncludeJson] = useState(true)
   const [jsonFormat, setJsonFormat] = useState<JsonMetadataFormat>('aseprite')
   const [includeGodotTres, setIncludeGodotTres] = useState(false)
+  const [tileSetSize, setTileSetSize] = useState<number>(16)
+  const [godotVersion, setGodotVersion] = useState<GodotMajorVersion>('4')
+  const [autotileMode, setAutotileMode] = useState<GodotAutotileMode>('3x3-basic')
+  const [terrainName, setTerrainName] = useState('')
+  const [includeCollision, setIncludeCollision] = useState(false)
+  const [godotResPath, setGodotResPath] = useState('res://')
   const [zeroPad, setZeroPad] = useState('2')
   const [baseName, setBaseName] = useState('')
   const [overwrite, setOverwrite] = useState(false)
@@ -131,8 +144,14 @@ export function ExportDialog({
   const project = useEditor((s) => s.project)
   const activeClipId = useEditor((s) => s.activeClipId)
   const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  const editorTileSize = useEditor((s) => s.tileSize)
   const activeClip = useMemo(() => getActiveClip({ project, activeClipId }), [project, activeClipId])
-  const setExport = format === 'atlas' || (scope === 'all-clips' && format !== 'gif')
+
+  useEffect(() => {
+    if (open) setTileSetSize(editorTileSize)
+  }, [open, editorTileSize])
+
+  const setExport = format === 'atlas' || (scope === 'all-clips' && format !== 'gif' && format !== 'godot-tileset')
   const setReview = useMemo(
     () => open && setExport ? reviewAssetSet(project, [...actorClipIds, project.settings.styleProfile?.anchor?.clipId ?? '']) : [],
     [open, setExport, project, actorClipIds],
@@ -152,7 +171,7 @@ export function ExportDialog({
       scope,
       clipId: activeClip.id,
       frameIndex: activeFrameIndex,
-      format: (format === 'gif' || format === 'atlas' ? 'png-frames' : format) as ExportFormat,
+      format: (format === 'gif' || format === 'atlas' || format === 'godot-tileset' ? 'png-frames' : format) as ExportFormat,
       sheet: sheetOptions,
       includeJson,
       baseName: effectiveBase,
@@ -164,6 +183,35 @@ export function ExportDialog({
   // Deterministic artifact names for the caption (validated with the same
   // code path the real export uses — errors surface inline).
   const planned = useMemo(() => {
+    if (format === 'godot-tileset') {
+      const ruleLabel =
+        autotileMode === 'none'
+          ? 'Atlas only'
+          : autotileMode === '3x3-basic'
+            ? '3×3 Platformer autotile'
+            : autotileMode === 'wang-16'
+              ? '4-Bit Sides (16-tile) autotile'
+              : '3×3 Minimal Blob (47-tile) autotile'
+      return {
+        ok: true as const,
+        plan: {
+          artifacts: [
+            {
+              filename: `${effectiveBase}_tileset.png`,
+              kind: 'png' as const,
+              label: `Tileset atlas PNG (${project.width * exportScale}×${project.height * exportScale})`,
+              build: async () => new Uint8Array(),
+            },
+            {
+              filename: `${effectiveBase}_tileset.tres`,
+              kind: 'json' as const,
+              label: `Godot ${godotVersion}.x TileSet (${tileSetSize * exportScale}px · ${ruleLabel}${includeCollision ? ' · collision' : ''})`,
+              build: async () => new Uint8Array(),
+            },
+          ],
+        },
+      }
+    }
     if (format === 'gif')
       return {
         ok: true as const,
@@ -228,7 +276,7 @@ export function ExportDialog({
     } catch (err) {
       return { ok: false as const, message: friendlyError(err) }
     }
-  }, [project, exportRequest, format, sheetOptions, effectiveBase, activeClip, scope, includeJson, jsonFormat, includeGodotTres])
+  }, [project, exportRequest, format, sheetOptions, effectiveBase, activeClip, scope, includeJson, jsonFormat, includeGodotTres, autotileMode, tileSetSize, exportScale, godotVersion, includeCollision])
 
   // Live preview: compose through the CORE export service (pixel-identical to
   // the artifacts). Sheet preview shows the active clip; all-clips previews
@@ -307,6 +355,24 @@ export function ExportDialog({
     setBusy(true)
     try {
       const st = useEditor.getState()
+      if (format === 'godot-tileset') {
+        const clip = getActiveClip(st)
+        const outcome = await runGodotTileSetExport(st.project, {
+          clipId: clip.id,
+          frameIndex: st.activeFrameIndex,
+          baseName: effectiveBase,
+          tileSize: tileSetSize,
+          scale: exportScale,
+          godotVersion,
+          resPath: godotResPath,
+          autotile: autotileMode,
+          terrainName: terrainName.trim() || clip.name || st.project.name || 'Terrain',
+          includeCollision,
+          overwrite,
+        })
+        describeOutcome(outcome)
+        return
+      }
       if (format === 'gif') {
         // GIF: animated export of the ACTIVE clip via the existing gifenc path
         const { exportGif } = await import('@/lib/pixelforge/exporters')
@@ -517,6 +583,7 @@ export function ExportDialog({
                   { value: 'sheet', label: 'Sprite sheet' },
                   { value: 'atlas', label: 'Master atlas' },
                   { value: 'gif', label: 'GIF (clip)' },
+                  { value: 'godot-tileset', label: 'Godot TileSet' },
                 ]}
               />
             </div>
@@ -644,6 +711,110 @@ export function ExportDialog({
                   </p>
                 </div>
                 <Switch id="exp-tres" checked={includeGodotTres} onCheckedChange={setIncludeGodotTres} />
+              </div>
+            </div>
+          )}
+
+          {format === 'godot-tileset' && (
+            <div className="space-y-3 rounded-md border border-teal-500/30 bg-zinc-900/50 p-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-teal-200">
+                    Godot TileSet (.tres) &amp; Autotile Rules
+                  </h3>
+                  <p className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                    {godotVersion === '4'
+                      ? <>Godot 4.0–4.4+ (<code className="text-zinc-200">format=3</code>) with <code className="text-zinc-200">TileSetAtlasSource</code>, <code className="text-zinc-200">terrain_sets</code> &amp; optional <code className="text-zinc-200">physics_layer_0</code>.</>
+                      : <>Godot 3.2–3.6 (<code className="text-zinc-200">format=2</code>) with <code className="text-zinc-200">AUTO_TILE</code> <code className="text-zinc-200">bitmask_flags</code> &amp; optional <code className="text-zinc-200">ConvexPolygonShape2D</code>.</>}
+                  </p>
+                </div>
+                <div className="w-36 shrink-0">
+                  <Segmented
+                    className="grid-cols-2"
+                    ariaLabel="Godot version"
+                    value={godotVersion}
+                    onChange={setGodotVersion}
+                    options={[
+                      { value: '4', label: 'Godot 4.x' },
+                      { value: '3', label: 'Godot 3.x' },
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-400">Tile size (px)</span>
+                  <Segmented
+                    className="grid-cols-3"
+                    ariaLabel="TileSet tile size"
+                    value={String(tileSetSize) as '8' | '16' | '24' | '32' | '48' | '64'}
+                    onChange={(v) => setTileSetSize(Number(v))}
+                    options={[
+                      { value: '8', label: '8px' },
+                      { value: '16', label: '16px' },
+                      { value: '24', label: '24px' },
+                      { value: '32', label: '32px' },
+                      { value: '48', label: '48px' },
+                      { value: '64', label: '64px' },
+                    ]}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-400">Autotile terrain rules</span>
+                  <Segmented
+                    className="grid-cols-2"
+                    ariaLabel="Godot autotile mode"
+                    value={autotileMode}
+                    onChange={setAutotileMode}
+                    options={[
+                      { value: 'none', label: 'Atlas only' },
+                      { value: '3x3-basic', label: '3×3 (9-tile)' },
+                      { value: 'wang-16', label: '4-Bit (16)' },
+                      { value: 'blob-47', label: '3×3 Blob (47)' },
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-400">
+                    Godot resource folder
+                  </span>
+                  <Input
+                    value={godotResPath}
+                    onChange={(e) => setGodotResPath(e.target.value)}
+                    placeholder="res://assets/tiles/"
+                    aria-label="Godot resource folder"
+                    className="h-8 border-zinc-800 bg-zinc-950 font-mono text-xs text-zinc-100"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-400">
+                    {autotileMode !== 'none' ? 'Terrain name' : 'TileSet name'}
+                  </span>
+                  <Input
+                    value={terrainName}
+                    onChange={(e) => setTerrainName(e.target.value)}
+                    placeholder={activeClip.name || project.name || 'Terrain'}
+                    aria-label="Terrain name"
+                    className="h-8 border-zinc-800 bg-zinc-950 font-mono text-xs text-zinc-100"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-2">
+                <div>
+                  <Label htmlFor="exp-tileset-collision" className="font-mono text-xs text-zinc-200">
+                    Solid physics collision boxes
+                  </Label>
+                  <p className="font-mono text-[10px] text-zinc-500">
+                    Auto-adds full-tile collision shapes on every non-empty tile (off for background decor).
+                  </p>
+                </div>
+                <Switch
+                  id="exp-tileset-collision"
+                  checked={includeCollision}
+                  onCheckedChange={setIncludeCollision}
+                />
               </div>
             </div>
           )}

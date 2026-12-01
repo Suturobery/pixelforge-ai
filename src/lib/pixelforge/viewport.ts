@@ -111,6 +111,31 @@ export function computeFitViewport(input: FitViewportInput): ViewportTransform |
 }
 
 /**
+ * Center the canvas inside the safe stage rect at a specific explicit zoom
+ * (used when an AI agent or toolbar requests a target zoom without an explicit
+ * screen-space pan, preventing top-left drift).
+ */
+export function computeCenteredZoomViewport(input: FitViewportInput & { zoom: number }): ViewportTransform | null {
+  const { stageW, stageH, canvasW, canvasH, minZoom, maxZoom, paletteOpen, isMobile } = input
+  if (
+    !Number.isFinite(stageW) ||
+    !Number.isFinite(stageH) ||
+    !Number.isFinite(input.zoom) ||
+    stageW <= 0 ||
+    stageH <= 0 ||
+    canvasW <= 0 ||
+    canvasH <= 0
+  ) {
+    return null
+  }
+  const safe = computeSafeStageRect({ stageW, stageH, paletteOpen, isMobile })
+  const zoom = Math.max(minZoom, Math.min(maxZoom, input.zoom))
+  const panX = Math.round(safe.left + (safe.width - canvasW * zoom) / 2)
+  const panY = Math.round(safe.top + (safe.height - canvasH * zoom) / 2)
+  return { zoom, panX, panY }
+}
+
+/**
  * Zoom around a specific screen-space anchor point `(anchorX, anchorY)`
  * relative to the stage container so the canvas pixel under the anchor never
  * drifts off-screen (used by wheel zoom, keyboard +/-, and touch pinch-zoom).
@@ -180,8 +205,26 @@ export function computeSmartPanForBBox(params: {
     }
   }
 
+  // Clamp each axis independently: if one axis fits inside the safe rect, keep
+  // it dead-center; if it overflows, center on the edited bbox while preventing
+  // empty-margin overshoot past the stage edges.
+  const targetX =
+    boardW <= safe.width
+      ? safe.left + (safe.width - boardW) / 2
+      : Math.max(
+          safe.left + safe.width - boardW,
+          Math.min(safe.left, safe.left + safe.width / 2 - (bbox.x + bbox.w / 2) * zoom),
+        )
+  const targetY =
+    boardH <= safe.height
+      ? safe.top + (safe.height - boardH) / 2
+      : Math.max(
+          safe.top + safe.height - boardH,
+          Math.min(safe.top, safe.top + safe.height / 2 - (bbox.y + bbox.h / 2) * zoom),
+        )
+
   return {
-    panX: Math.round(safe.left + safe.width / 2 - (bbox.x + bbox.w / 2) * zoom),
-    panY: Math.round(safe.top + safe.height / 2 - (bbox.y + bbox.h / 2) * zoom),
+    panX: Math.round(targetX),
+    panY: Math.round(targetY),
   }
 }

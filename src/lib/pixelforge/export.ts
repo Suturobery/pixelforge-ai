@@ -15,6 +15,7 @@ import {
   buildAsepriteJson,
   buildAtlasAsepriteJson,
   composeAtlasRgba,
+  composeFrameRgba,
   decodePng,
   encodeExportPng,
   planExport,
@@ -26,8 +27,26 @@ import {
   type Project,
 } from '@pixelforge/core'
 import { getBridge, isDesktop, makeBridgeFs } from './desktop-bridge'
+import {
+  detectNonEmptyTiles,
+  generateGodot3TileSetTres,
+  generateGodot4TileSetTres,
+  generateGodotTileSetTres,
+  normalizeGodotResPath,
+  type GodotAutotileMode,
+  type GodotMajorVersion,
+  type GodotTileSetTresInput,
+} from './godot-tileset'
 
 export type { ExportRequest } from '@pixelforge/core'
+export type { GodotAutotileMode, GodotMajorVersion, GodotTileSetTresInput } from './godot-tileset'
+export {
+  detectNonEmptyTiles,
+  generateGodot3TileSetTres,
+  generateGodot4TileSetTres,
+  generateGodotTileSetTres,
+  normalizeGodotResPath,
+} from './godot-tileset'
 export type ExportScale = 1 | 2 | 4 | 8 | 16
 export type ExportArtifactKind = 'png' | 'json' | 'tres'
 export type JsonMetadataFormat = 'pixelforge' | 'aseprite'
@@ -64,6 +83,20 @@ export interface AtlasRunOptions {
   includeJson?: boolean
   jsonFormat?: JsonMetadataFormat
   includeTres?: boolean
+  overwrite?: boolean
+}
+
+export interface GodotTileSetRunOptions {
+  clipId: string
+  frameIndex: number
+  baseName?: string
+  tileSize: number
+  scale?: ExportScale
+  godotVersion?: GodotMajorVersion
+  resPath?: string
+  autotile?: GodotAutotileMode
+  terrainName?: string
+  includeCollision?: boolean
   overwrite?: boolean
 }
 
@@ -425,6 +458,61 @@ async function deliverExportArtifacts(files: ExportArtifact[], overwrite?: boole
 export async function runExport(project: Project, options: ExportRunOptions): Promise<ExportOutcome> {
   const { overwrite, scale = 1, includeTres = false, jsonFormat = 'pixelforge', ...request } = options
   const files = await buildExportArtifacts(project, request, scale, includeTres, jsonFormat)
+  return deliverExportArtifacts(files, overwrite)
+}
+
+/**
+ * Build Godot 4 TileSet export artifacts (tileset PNG + native TileSet .tres
+ * with optional terrain_sets & peering-bit autotile rules) for a clip frame.
+ */
+export async function buildGodotTileSetArtifacts(
+  project: Project,
+  options: Omit<GodotTileSetRunOptions, 'overwrite'>,
+): Promise<ExportArtifact[]> {
+  const clip = project.clips.find((c) => c.id === options.clipId) ?? project.clips[0]
+  if (!clip) throw new ExportError('EMPTY_PROJECT', 'No active clip to export as TileSet')
+  const frameIdx = Math.max(0, Math.min(clip.frames.length - 1, options.frameIndex))
+  const frame = clip.frames[frameIdx]
+  if (!frame) throw new ExportError('EMPTY_CLIP', 'Active frame not found')
+
+  const tileSize = Math.max(1, Math.round(options.tileSize))
+  const scale: ExportScale = options.scale ?? 1
+  const base = slugify(options.baseName || project.name)
+  const rgba = composeFrameRgba(project, clip, frame)
+  const scaledRgba = scale > 1 ? upscaleRgbaNearest(rgba, project.width, project.height, scale) : rgba
+  const imageFilename = `${base}_tileset.png`
+  const pngBytes = await encodeExportPng(project.width * scale, project.height * scale, scaledRgba)
+
+  const columns = Math.max(1, Math.floor(project.width / tileSize))
+  const rows = Math.max(1, Math.floor(project.height / tileSize))
+  const nonEmpty = detectNonEmptyTiles(rgba, project.width, project.height, tileSize)
+  const tres = generateGodotTileSetTres({
+    sheetFilename: imageFilename,
+    godotVersion: options.godotVersion ?? '4',
+    resPath: options.resPath,
+    tileSize,
+    scale,
+    columns,
+    rows,
+    tiles: nonEmpty.length > 0 ? nonEmpty : undefined,
+    autotile: options.autotile ?? 'none',
+    terrainName: options.terrainName || clip.name || project.name || 'Terrain',
+    includeCollision: options.includeCollision ?? false,
+  })
+
+  return [
+    { filename: imageFilename, kind: 'png', bytes: pngBytes },
+    { filename: `${base}_tileset.tres`, kind: 'tres', bytes: new TextEncoder().encode(tres) },
+  ]
+}
+
+/** Run a Godot 4 TileSet export (PNG + native TileSet .tres with autotile rules). */
+export async function runGodotTileSetExport(
+  project: Project,
+  options: GodotTileSetRunOptions,
+): Promise<ExportOutcome> {
+  const { overwrite, ...tileOpts } = options
+  const files = await buildGodotTileSetArtifacts(project, tileOpts)
   return deliverExportArtifacts(files, overwrite)
 }
 

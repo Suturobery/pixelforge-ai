@@ -1,9 +1,18 @@
 import { describe, expect, test } from 'bun:test'
 import {
   generateGodot4SpriteFramesTres,
+  generateGodot4TileSetTres,
   buildExportArtifacts,
   buildAtlasExportArtifacts,
+  buildGodotTileSetArtifacts,
 } from '@/lib/pixelforge/export'
+import {
+  BLOB_47_MASKS,
+  generateGodot3TileSetTres,
+  normalizeGodotResPath,
+} from '@/lib/pixelforge/godot-tileset'
+import { executeMcpTool } from '@/lib/pixelforge/mcp-tools'
+import { useEditor } from '@/lib/pixelforge/store'
 import {
   buildAsepriteJson,
   buildAtlasAsepriteJson,
@@ -138,5 +147,217 @@ describe('Godot 4 SpriteFrames (.tres) Exporter', () => {
     expect(tresText).toContain('&"idle"')
     expect(tresText).toContain('&"walk"')
     expect(tresText).toContain('AtlasTexture_4')
+  })
+})
+
+describe('Godot 4 TileSet (.tres) Exporter & Autotile Terrain Rules', () => {
+  test('Atlas-only mode registers non-empty tiles without terrain_set_0', () => {
+    const tres = generateGodot4TileSetTres({
+      sheetFilename: 'dungeon_tileset.png',
+      tileSize: 16,
+      scale: 2,
+      columns: 4,
+      rows: 2,
+      tiles: [
+        { col: 0, row: 0 },
+        { col: 2, row: 1 },
+      ],
+      autotile: 'none',
+    })
+    expect(tres).toContain('[gd_resource type="TileSet" load_steps=3 format=3]')
+    expect(tres).toContain('path="res://dungeon_tileset.png"')
+    expect(tres).toContain('texture_region_size = Vector2i(32, 32)')
+    expect(tres).toContain('tile_size = Vector2i(32, 32)')
+    expect(tres).toContain('0:0/0 = 0')
+    expect(tres).toContain('2:1/0 = 0')
+    expect(tres).not.toContain('1:0/0 = 0')
+    expect(tres).not.toContain('terrain_set_0/mode')
+  })
+
+  test('3x3-basic mode emits MATCH_CORNERS_AND_SIDES terrain_set_0 and exact 9-slice peering bits', () => {
+    const tres = generateGodot4TileSetTres({
+      sheetFilename: 'grass_tileset.png',
+      tileSize: 16,
+      columns: 3,
+      rows: 3,
+      autotile: '3x3-basic',
+      terrainName: 'Grass',
+    })
+    expect(tres).toContain('terrain_set_0/mode = 0')
+    expect(tres).toContain('terrain_set_0/terrain_0/name = "Grass"')
+    // Top-left (0,0) connects right, bottom_right, bottom
+    expect(tres).toContain('0:0/0/terrains_peering_bit/right_side = 0')
+    expect(tres).toContain('0:0/0/terrains_peering_bit/bottom_right_corner = 0')
+    expect(tres).toContain('0:0/0/terrains_peering_bit/bottom_side = 0')
+    expect(tres).not.toContain('0:0/0/terrains_peering_bit/top_side = 0')
+    // Center (1,1) connects all 8 neighbors
+    expect(tres).toContain('1:1/0/terrains_peering_bit/top_left_corner = 0')
+    expect(tres).toContain('1:1/0/terrains_peering_bit/bottom_right_corner = 0')
+  })
+
+  test('wang-16 mode emits MATCH_SIDES (mode=2) and exact 4-bit cardinal peering bits', () => {
+    const tres = generateGodot4TileSetTres({
+      sheetFilename: 'walls_tileset.png',
+      tileSize: 16,
+      columns: 4,
+      rows: 4,
+      autotile: 'wang-16',
+      terrainName: 'StoneWall',
+    })
+    expect(tres).toContain('terrain_set_0/mode = 2')
+    expect(tres).toContain('terrain_set_0/terrain_0/name = "StoneWall"')
+    // Index 5 (col=1, row=1) = N(1) + S(4)
+    expect(tres).toContain('1:1/0/terrains_peering_bit/top_side = 0')
+    expect(tres).toContain('1:1/0/terrains_peering_bit/bottom_side = 0')
+    expect(tres).not.toContain('1:1/0/terrains_peering_bit/right_side = 0')
+    // Index 15 (col=3, row=3) = all 4 cardinal sides
+    expect(tres).toContain('3:3/0/terrains_peering_bit/top_side = 0')
+    expect(tres).toContain('3:3/0/terrains_peering_bit/right_side = 0')
+    expect(tres).toContain('3:3/0/terrains_peering_bit/bottom_side = 0')
+    expect(tres).toContain('3:3/0/terrains_peering_bit/left_side = 0')
+  })
+
+  test('blob-47 table has 47 unique canonical 3x3 minimal masks and emits valid TileSet .tres', () => {
+    expect(BLOB_47_MASKS.length).toBe(47)
+    expect(new Set(BLOB_47_MASKS).size).toBe(47)
+    const tres = generateGodot4TileSetTres({
+      sheetFilename: 'blob_tileset.png',
+      tileSize: 16,
+      columns: 12,
+      rows: 4,
+      autotile: 'blob-47',
+      terrainName: 'Dirt',
+    })
+    expect(tres).toContain('terrain_set_0/mode = 0')
+    // Tile index 46 (col=10, row=3) is full 255 mask (all 8 neighbors)
+    expect(tres).toContain('10:3/0/terrains_peering_bit/top_left_corner = 0')
+    expect(tres).toContain('10:3/0/terrains_peering_bit/bottom_right_corner = 0')
+  })
+
+  test('buildGodotTileSetArtifacts & MCP export_godot_tres(scope="tileset") skip empty cells cleanly', async () => {
+    const project = createProject({ name: 'PlatformTiles', width: 48, height: 48 })
+    useEditor.getState().newProject(project)
+    // Paint 1 opaque pixel in tile (0,0) and 1 in tile (1,1); leave all other 7 tiles empty
+    const paint = await executeMcpTool(
+      'set_pixels',
+      {
+        pixels: [
+          { x: 2, y: 2, color: '#ffffff' },
+          { x: 20, y: 20, color: '#22c55e' },
+        ],
+      },
+      { clientId: 'test', clientName: 'Test', tier: 'L2' },
+    )
+    expect(paint.ok).toBe(true)
+
+    const liveProj = useEditor.getState().project
+    const clip = liveProj.clips[0]!
+    const artifacts = await buildGodotTileSetArtifacts(liveProj, {
+      clipId: clip.id,
+      frameIndex: 0,
+      tileSize: 16,
+      scale: 1,
+      autotile: '3x3-basic',
+      terrainName: 'Moss',
+    })
+    expect(artifacts.map((a) => a.filename)).toEqual(['platformtiles_tileset.png', 'platformtiles_tileset.tres'])
+    const tresText = new TextDecoder().decode(artifacts[1]!.bytes)
+    expect(tresText).toContain('0:0/0 = 0')
+    expect(tresText).toContain('1:1/0 = 0')
+    expect(tresText).not.toContain('2:2/0 = 0')
+
+    const mcpRes = await executeMcpTool(
+      'export_godot_tres',
+      { scope: 'tileset', tileSize: 16, autotile: '3x3-basic', terrainName: 'Moss', includePng: true },
+      { clientId: 'test', clientName: 'Test', tier: 'L2' },
+    )
+    expect(mcpRes.ok).toBe(true)
+    const data = mcpRes.data as Record<string, unknown>
+    expect(data.scope).toBe('tileset')
+    expect(data.tileCount).toBe(2)
+    expect(String(data.tres)).toContain('[gd_resource type="TileSet"')
+    expect(String(data.tres)).toContain('terrain_set_0/terrain_0/name = "Moss"')
+    expect(typeof data.png).toBe('string')
+  })
+
+  test('Godot 4 TileSet emits full-tile physics_layer_0 collisions and normalized custom res:// paths', () => {
+    expect(normalizeGodotResPath(undefined)).toBe('res://')
+    expect(normalizeGodotResPath('assets/tiles')).toBe('res://assets/tiles/')
+    expect(normalizeGodotResPath('res://art\\tilesets\\')).toBe('res://art/tilesets/')
+
+    const tres = generateGodot4TileSetTres({
+      sheetFilename: 'dungeon_tileset.png',
+      resPath: 'assets/tiles',
+      tileSize: 16,
+      columns: 2,
+      rows: 2,
+      autotile: 'none',
+      includeCollision: true,
+    })
+    expect(tres).toContain('path="res://assets/tiles/dungeon_tileset.png"')
+    expect(tres).toContain('physics_layer_0/collision_layer = 1')
+    expect(tres).toContain('0:0/0/physics_layer_0/polygon_0/points = PackedVector2Array(-8, -8, 8, -8, 8, 8, -8, 8)')
+  })
+
+  test('Godot 3.x TileSet (format=2) emits valid AUTO_TILE bitmask_flags, ConvexPolygonShape2D collisions, and ATLAS_TILE mode', async () => {
+    const tresAuto = generateGodot3TileSetTres({
+      sheetFilename: 'grass_tileset.png',
+      resPath: 'res://tilesets/',
+      tileSize: 16,
+      columns: 3,
+      rows: 3,
+      autotile: '3x3-basic',
+      terrainName: 'Grass3',
+      includeCollision: true,
+    })
+    expect(tresAuto).toContain('[gd_resource type="TileSet" load_steps=3 format=2]')
+    expect(tresAuto).toContain('[ext_resource path="res://tilesets/grass_tileset.png" type="Texture" id=1]')
+    expect(tresAuto).toContain('[sub_resource type="ConvexPolygonShape2D" id=1]')
+    expect(tresAuto).toContain('points = PoolVector2Array( 0, 0, 16, 0, 16, 16, 0, 16 )')
+    expect(tresAuto).toContain('0/name = "Grass3"')
+    expect(tresAuto).toContain('0/tile_mode = 1')
+    // Top-left (0,0) = CENTER(16) | RIGHT(32) | BOTTOM(128) | BOTTOMRIGHT(256) = 432
+    expect(tresAuto).toContain('Vector2( 0, 0 ), 432')
+    // Center (1,1) = all 9 bits = 511
+    expect(tresAuto).toContain('Vector2( 1, 1 ), 511')
+    expect(tresAuto).toContain('"autotile_coord": Vector2( 0, 0 )')
+    expect(tresAuto).toContain('"shape": SubResource( 1 )')
+
+    // Atlas-only Godot 3 without collision -> load_steps=2, tile_mode=2, empty shapes
+    const tresAtlas = generateGodot3TileSetTres({
+      sheetFilename: 'props_tileset.png',
+      tileSize: 16,
+      columns: 2,
+      rows: 1,
+      autotile: 'none',
+      includeCollision: false,
+    })
+    expect(tresAtlas).toContain('[gd_resource type="TileSet" load_steps=2 format=2]')
+    expect(tresAtlas).toContain('0/tile_mode = 2')
+    expect(tresAtlas).toContain('0/shapes = [  ]')
+
+    // Also verify MCP export_godot_tres with godotVersion="3"
+    const project = createProject({ name: 'RetroTiles', width: 48, height: 48 })
+    useEditor.getState().newProject(project)
+    await executeMcpTool('set_pixels', { pixels: [{ x: 1, y: 1, color: '#ffffff' }] }, { clientId: 'test', clientName: 'Test', tier: 'L2' })
+    const mcpRes = await executeMcpTool(
+      'export_godot_tres',
+      {
+        scope: 'tileset',
+        godotVersion: '3',
+        tileSize: 16,
+        autotile: '3x3-basic',
+        includeCollision: true,
+        resPath: 'res://maps/',
+        includePng: false,
+      },
+      { clientId: 'test', clientName: 'Test', tier: 'L2' },
+    )
+    expect(mcpRes.ok).toBe(true)
+    const data = mcpRes.data as Record<string, unknown>
+    expect(data.godotVersion).toBe('3')
+    expect(data.includeCollision).toBe(true)
+    expect(String(data.tres)).toContain('format=2')
+    expect(String(data.tres)).toContain('path="res://maps/retrotiles_tileset.png"')
   })
 })

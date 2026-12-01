@@ -284,6 +284,8 @@ export interface EditorState {
   fitEpoch: number
   /** One-shot request for CanvasStage to zoom around the safe-area center (keyboard +/-). */
   zoomByRequest: { id: number; factor: number } | null
+  /** One-shot request for CanvasStage to center the canvas at an explicit zoom (AI set_studio_view). */
+  centerZoomRequest: { id: number; zoom: number } | null
   // web-testbed persistence id (NOT part of the core document)
   projectId: string | null
   // active pointers (view state — v2 layer ids are clip-wide, so layer
@@ -549,6 +551,7 @@ export interface EditorState {
   setPan: (x: number, y: number) => void
   requestFitView: () => void
   requestZoomBy: (factor: number) => void
+  requestCenterAtZoom: (zoom: number) => void
   setShowGrid: (v: boolean) => void
   setTileSize: (v: TileSize) => void
   setTileSnap: (v: boolean) => void
@@ -650,6 +653,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
   loadEpoch: 0,
   fitEpoch: 0,
   zoomByRequest: null,
+  centerZoomRequest: null,
   projectId: null,
   motionPreviewIssues: [],
   motionDraftParts: [],
@@ -736,6 +740,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
       tileBrush: null,
       loadEpoch: loadEpochCounter,
       fitEpoch: fitEpochCounter,
+      centerZoomRequest: null,
     })
     syncFromBus()
   },
@@ -768,6 +773,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
       tileBrush: null,
       loadEpoch: loadEpochCounter,
       fitEpoch: fitEpochCounter,
+      centerZoomRequest: null,
     })
     syncFromBus()
   },
@@ -2190,11 +2196,16 @@ export const useEditor = create<EditorState>()((set, get) => ({
   setPan: (x, y) => set({ panX: x, panY: y }),
   requestFitView: () => {
     fitEpochCounter += 1
-    set({ fitEpoch: fitEpochCounter })
+    set({ fitEpoch: fitEpochCounter, centerZoomRequest: null })
   },
   requestZoomBy: (factor) => {
     zoomReqCounter += 1
     set({ zoomByRequest: { id: zoomReqCounter, factor } })
+  },
+  requestCenterAtZoom: (zoom) => {
+    zoomReqCounter += 1
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
+    set({ zoom: clamped, centerZoomRequest: { id: zoomReqCounter, zoom: clamped } })
   },
   setShowGrid: (v) => set({ showGrid: v }),
   setTileSize: (v) => set((s) => ({
