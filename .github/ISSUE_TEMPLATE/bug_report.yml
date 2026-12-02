@@ -1,26 +1,22 @@
 name: Bug Report
-description: Report a bug in PixelForge AI (desktop app, web studio, or MCP server)
+description: Report a bug or unexpected behavior in PixelForge AI
 title: "[Bug]: "
 labels: ["bug"]
 body:
-  - type: textarea
-    id: description
+  - type: markdown
     attributes:
-      label: What happened?
-      description: A clear and concise description of the bug.
-      placeholder: Describe what went wrong...
-    validations:
-      required: true
+      value: |
+        Thanks for reporting a bug! Tip: you can also use **Help & Feedback (?)** inside PixelForge AI to pre-fill system info automatically.
 
-  - type: textarea
-    id: steps
+  - type: dropdown
+    id: os
     attributes:
-      label: Steps to reproduce
-      description: How can we reproduce the issue?
-      placeholder: |
-        1. Open PixelForge AI
-        2. Click '...'
-        3. See error
+      label: Operating System / Environment
+      options:
+        - Windows (Desktop App)
+        - macOS (Desktop App)
+        - Linux (Desktop App)
+        - Browser (localhost / self-hosted)
     validations:
       required: true
 
@@ -28,35 +24,54 @@ body:
     id: version
     attributes:
       label: PixelForge AI Version
-      description: e.g., v0.7.2 or commit hash
-      placeholder: v0.7.2
+      placeholder: "e.g., v0.9.12"
     validations:
       required: true
 
   - type: dropdown
-    id: platform
+    id: area
     attributes:
-      label: Platform
+      label: Area
       options:
-        - Windows (Desktop App)
-        - macOS (Desktop App)
-        - Linux (AppImage)
-        - Web Studio (Local Dev)
+        - Canvas & Drawing Tools
+        - Timeline & Animation
+        - Layers, Vectors & Live FX
+        - Tilesets & Level Mockup
+        - VFX Studio (pixelfx)
+        - Export (PNG / GIF / Timelapse / Godot / Aseprite)
+        - AI Co-Pilot & MCP Connection
+        - Desktop Shell / Updater / Files
+        - Other
     validations:
       required: true
 
-  - type: input
-    id: ide
+  - type: textarea
+    id: description
     attributes:
-      label: Connected AI IDE (if MCP-related)
-      placeholder: Cursor / Claude Code / Codex / Windsurf / Antigravity / None
+      label: What happened?
+      description: A clear, concise description of the bug.
     validations:
-      required: false
+      required: true
 
   - type: textarea
-    id: logs
+    id: steps
     attributes:
-      label: Screenshots or Logs
-      description: Paste any console errors, MCP logs, or drag-and-drop screenshots here.
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open PixelForge AI
+        2. Click on ...
+        3. See error
     validations:
-      required: false
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots, GIFs, or Logs (optional)
+      description: Drag and drop screenshots or paste any error messages here.

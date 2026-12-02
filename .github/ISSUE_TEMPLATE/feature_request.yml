@@ -1,35 +1,43 @@
 name: Feature Request
-description: Suggest a new pixel-art tool, animation feature, export format, or MCP capability
+description: Suggest a new feature or workflow improvement for PixelForge AI
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Drawing Tools & Canvas
+        - Animation & Timeline
+        - Layers, Vectors & Live FX
+        - Tilesets & Level Mockup
+        - VFX Studio (pixelfx)
+        - Export & Game Engine Interop
+        - AI Co-Pilot & MCP Tools
+        - UI / UX & Shortcuts
+        - Other
+    validations:
+      required: true
+
   - type: textarea
     id: problem
     attributes:
-      label: What workflow or problem would this solve?
-      placeholder: Explain what you're trying to make in PixelForge AI...
+      label: What problem or workflow would this improve?
+      description: Describe what you're trying to do and why it's currently hard or missing.
     validations:
       required: true
 
   - type: textarea
     id: solution
     attributes:
-      label: Describe the feature you'd like
-      placeholder: How should it work in the UI or via MCP?
+      label: Proposed Solution
+      description: How would you like this feature to work?
     validations:
       required: true
 
-  - type: dropdown
-    id: area
+  - type: textarea
+    id: context
     attributes:
-      label: Area
-      options:
-        - Canvas / Drawing / Vectors
-        - Animation / Motion Composer / VFX
-        - Tilesets & Level Mockup
-        - Palettes / Live FX / Skins
-        - AI Co-Pilot / Second Brain / MCP
-        - Import / Export (Aseprite, Godot, Unity, GIF)
-        - Desktop App / Performance
-    validations:
-      required: false
+      label: Additional Context or Mockups (optional)
+      description: Add any screenshots, examples, or references from other tools.

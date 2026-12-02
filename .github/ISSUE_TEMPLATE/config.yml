@@ -1,5 +1,8 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: PixelForge AI Discord Community
+  - name: Discord Community & Setup Help
     url: https://discord.gg/2f5MvmAqF
-    about: Ask questions, get MCP setup help, or share your sprites with the community!
+    about: Ask questions, share pixel art & MCP prompts, or get quick setup help in Discord.
+  - name: User Guide & Documentation
+    url: https://github.com/Suturobery/pixelforge-ai/blob/main/docs/user-guide.md
+    about: Browse shortcuts, tools, MCP setup, Godot TileSet export, and VFX Studio docs.
