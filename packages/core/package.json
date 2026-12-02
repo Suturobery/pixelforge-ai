@@ -1,8 +1,8 @@
 {
   "name": "@pixelforge/core",
-  "version": "0.9.11",
+  "version": "0.9.12",
   "private": true,
-  "description": "Pure, framework-free PixelForge editor core: document model v2, command bus, tile-diff history, pixel ops, .pixelforgeproj persistence (PNG codec, ZIP container, journal, backups), v1 importer, and schema validation. Zero DOM (v3.1 Plan §8.3). Normalize v2 / motion presets / exporters land with Tasks 5–12.",
+  "description": "Pure, framework-free PixelForge AI editor core: document model v2, CommandBus, tile-diff history, pixel & vector ops, Live FX, tilesets, motion composer, Aseprite import, exporters, and .pixelforgeproj persistence.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {

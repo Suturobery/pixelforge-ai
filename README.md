@@ -38,7 +38,7 @@ Use the AI IDE subscriptions you already pay for (**Cursor, Claude Code, Codex, 
 
 ## Inside the Desktop App
 
-Real screenshots captured directly from the PixelForge AI `v0.9.3` Desktop Studio (click any image for full resolution):
+Real screenshots captured directly from the PixelForge AI Desktop Studio (click any image for full resolution):
 
 | Desktop 1-Click IDE Setup & Token-Saver | VFX Studio (244 Built-In `pixelfx`) |
 | :---: | :---: |
@@ -60,7 +60,7 @@ Real screenshots captured directly from the PixelForge AI `v0.9.3` Desktop Studi
 
 Get the latest desktop installer for **Windows** (`.exe`), **macOS** (`arm64.dmg` / `.zip`), or **Linux** (`.AppImage`) from **[GitHub Releases](https://github.com/Suturobery/pixelforge-ai/releases/latest)**.
 
-Desktop builds bundle the studio and local MCP sidecar automatically (no terminal needed) and include background update notifications.
+Desktop builds bundle the studio and local MCP sidecar automatically (no terminal needed) and include manual-download Software Updates with in-app **"What's New"** release notes.
 
 > **Unsigned indie builds:** Releases are built transparently via GitHub Actions and are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may show a first-run prompt. See **[CODE_SIGNING.md](CODE_SIGNING.md)** for quick instructions (or build from source below).
 
@@ -139,7 +139,7 @@ Worried about AI IDE token budgets or tool-count limits? PixelForge AI includes 
 ![Offline Multi-Format Reference Cleanup & 1-Click Speedpaint Timelapse Theater](docs/images/timelapse-reference.png)
 
 - **Reference & Offline Image Cleanup:** Import **PNG, JPG/JPEG, WebP, GIF, BMP, or AVIF** (or drag-and-drop onto the canvas, or via MCP `import_image_as_layer` / `import_and_normalize_image`) — PixelForge detects the pixel grid, removes solid backgrounds while preserving dark outlines on transparent PNGs, maps to your OKLab project palette, and automatically scales & centers to **any** canvas size (`16×16`–`256×256`) with safe-area viewport auto-fit (`0` / `Ctrl+0`). Plus a floating **Reference Overlay** over the canvas with opacity, mirror, drag/resize, and live palette quantization.
-- **Aseprite Import & Game Engine Export:** Drag-and-drop `.ase` / `.aseprite` files with layers, timings, tags, and palettes preserved. Export PNG frames, Sprite Sheets, **Master Atlas**, lossless **GIF**, **Speedpaint Timelapse (`GIF`/`WebM`)**, **Aseprite JSON** (Unity / Phaser / PixiJS), and **Godot 4 `SpriteFrames` (`.tres`)**.
+- **Aseprite Import & Game Engine Export:** Drag-and-drop `.ase` / `.aseprite` files with layers, timings, tags, and palettes preserved. Export PNG frames, Sprite Sheets, **Master Atlas**, lossless **GIF**, **Speedpaint Timelapse (`GIF`/`WebM`)**, **Aseprite JSON** (Unity / Phaser / PixiJS), **Godot 4 `SpriteFrames` (`.tres`)**, and native **Godot 3.x / 4.x `TileSet` (`.tres`)** with autotile rules, physics collisions, and custom `res://` paths.
 
 ---
 

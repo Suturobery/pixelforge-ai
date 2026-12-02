@@ -4,6 +4,15 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.12] — 2026-12-02
+- **New *Pixel Anvil* Brand Identity & Desktop App Icons:**
+  - Rolled out the new geometric **Pixel Anvil** emblem across the entire studio and desktop installers: Windows multi-resolution `icon.ico`, macOS/Linux `icon.png` (`512×512`) and crisp small-size taskbar cuts (`16 px` / `32 px`), the desktop startup splash screen, the `20 px` Studio Header mark, full web/PWA favicon pack (`favicon.ico`, `favicon.svg`, `apple-touch-icon.png`, `site.webmanifest`), adaptive dark/light GitHub `README.md` lockup, and updated `1280×640` social preview.
+- **Desktop Software Updater Resilience:**
+  - Added `formatUpdateError()` and `isTransientUpdateError()` in `apps/desktop` so transient GitHub `502` / `503` / `504` gateway responses automatically retry once (`1.5s` delay) and display a clean, readable notice in **Settings → Software Updates** instead of raw HTML error pages.
+- **Release Notes, Funding & Documentation Polish:**
+  - Automated `CHANGELOG.md` extraction in `.github/workflows/release.yml` so GitHub Release pages and the in-app **"What's New"** update dialog stay cleanly populated on every release, and hardened multi-OS release publishing when an individual hosted runner hits capacity.
+  - Added `.github/FUNDING.yml` and PayPal sponsorship links, plus refreshed package metadata, web metadata, `README.md`, and `docs/` (`overview`, `core-engine`, `desktop-app`, `development`) to `v0.9.12`.
+
 ## [0.9.11] — 2026-12-02
 - **Major Studio Performance & Smoothness Pass:**
   - **Tileset Picker & Level Mockup Theater:** Virtualized `TilesetSheetCanvas` onto a pre-uploaded GPU source sheet with synchronous visible-row scroll drawing, cached checkerboard `CanvasPattern`, and imperative `translate3d` hover overlay (zero scroll delay or hover re-renders). Added O(1) incremental single-cell patching during Level Mockup drag and true `ResizeObserver` aspect-preserving `Fit` / non-clipping `1×–3×` zoom in Theater mode.

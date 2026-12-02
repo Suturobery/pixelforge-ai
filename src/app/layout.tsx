@@ -21,8 +21,20 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "PixelForge AI",
   description:
-    "Pixel art studio: layers, frames and clips with multi-layer editing, onion skin, part-based motion composer, AI sprite generation, and an MCP agent console.",
-  keywords: ["PixelForge AI", "pixel art", "sprite editor", "animation", "motion presets", "AI sprite generation", "sprite sheet", "GIF export"],
+    "Local-first pixel art, frame-by-frame animation, tileset & procedural VFX studio with a live MCP AI Co-Pilot, Aseprite import, and native Godot & sprite-sheet export.",
+  keywords: [
+    "PixelForge AI",
+    "pixel art",
+    "sprite editor",
+    "pixel animation",
+    "tileset editor",
+    "Godot TileSet",
+    "Aseprite import",
+    "MCP AI Co-Pilot",
+    "pixel VFX",
+    "sprite sheet",
+    "GIF timelapse",
+  ],
   authors: [{ name: "PixelForge AI" }],
   manifest: "/site.webmanifest",
   icons: {
@@ -36,14 +48,16 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "PixelForge AI",
-    description: "Pixel art studio with layers, onion skin, motion composer, AI generation and an agent console",
+    description:
+      "Local-first pixel art, animation, tileset & procedural VFX studio with a live MCP AI Co-Pilot and native Godot/Aseprite workflows.",
     siteName: "PixelForge AI",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
     title: "PixelForge AI",
-    description: "Pixel art studio with layers, onion skin, motion composer, AI generation and an agent console",
+    description:
+      "Local-first pixel art, animation, tileset & procedural VFX studio with a live MCP AI Co-Pilot and native Godot/Aseprite workflows.",
   },
 };
 

@@ -171,13 +171,13 @@ These are absent from the code today, not merely turned off:
 
 | Component | Path | Stack | Version |
 | --- | --- | --- | --- |
-| Desktop shell | `apps/desktop` | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11 | `0.9.11` |
-| Editor UI (renderer) | `src/` | Next.js 16.4.6, React 19, Tailwind CSS 4, Zustand 5, Radix UI | `0.9.11` (root `package.json`) |
-| Editor core | `packages/core` | Pure TypeScript, zero dependencies | `@pixelforge/core` `0.9.11` |
+| Desktop shell | `apps/desktop` | Electron 45, electron-builder 25.1.8, electron-updater 6.8.11 | `0.9.12` |
+| Editor UI (renderer) | `src/` | Next.js 16.4.6, React 19, Tailwind CSS 4, Zustand 5, Radix UI | `0.9.12` (root `package.json`) |
+| Editor core | `packages/core` | Pure TypeScript, zero dependencies | `@pixelforge/core` `0.9.12` |
 | MCP server | `mini-services/mcp-server` | Bun, `@modelcontextprotocol/server` 2.4.0, zod 4 | `@pixelforge/mcp-server` `1.0.0` |
 | Database | `prisma/schema.prisma` | SQLite through Prisma 6.11 | — |
 
-The desktop, renderer, and core package manifests (plus `CORE_VERSION`) are unified at `0.9.11`;
+The desktop, renderer, and core package manifests (plus `CORE_VERSION`) are unified at `0.9.12`;
 the MCP server package has its own `1.0.0` manifest version.
 
 ## Quick start
@@ -239,14 +239,14 @@ and `apps/desktop` (npm). They are not a workspace.
 
 ## History
 
-For the complete release history through `v0.9.11`, see [`CHANGELOG.md`](../CHANGELOG.md). Major milestones:
+For the complete release history through `v0.9.12`, see [`CHANGELOG.md`](../CHANGELOG.md). Major milestones:
 
 | Version | What landed |
 | --- | --- |
 | `0.1.x`–`0.2.x` | Embedded knowledge skill system, palette library, MCP SDK v2 migration, removal of legacy in-app AI providers, task-board project gating |
 | `0.3.x`–`0.5.x` | Starter Sprite Templates, 1-Click Sprite Skins, Hero Style Anchor, Pixel-Perfect Editable Vectors, Non-Destructive Live FX, Tileset Picker & Level Mockup, Clips Contact Sheet, Aseprite import, Godot 4 `.tres` & Master Atlas export |
 | `0.6.x`–`0.8.x` | Live AI Co-Pilot brush cursor & progressive reveal, Before/After Wipe Slider, Auto-Eyes & Surgical Vision, 1-Click IDE Auto-Setup, Full Studio 111-tool MCP catalog |
-| `0.9.x` | Universal Token-Saver Compact Mode (28 vs 111 tools), Auto-Eyes Eco Mode, Speedpaint Timelapse (`GIF`/`WebM`), multi-OS GitHub Releases, built-in searchable Guide, Godot 3.x/4.x TileSet (`.tres`) export with autotile & physics collisions, virtualized Tileset Picker & Theater, in-dialog Export clip picker, Timeline many-frames jump/scroll UX, and full 53-item performance/stability audit |
+| `0.9.x` | Universal Token-Saver Compact Mode (28 vs 111 tools), Auto-Eyes Eco Mode, Speedpaint Timelapse (`GIF`/`WebM`), multi-OS GitHub Releases, built-in searchable Guide, Godot 3.x/4.x TileSet (`.tres`) export with autotile & physics collisions, virtualized Tileset Picker & Theater, in-dialog Export clip picker, Timeline many-frames jump/scroll UX, 53-item performance/stability audit, new **Pixel Anvil** brand & icon kit, and resilient desktop updater with automated changelog release notes |
 
 ## Status and known notes
 

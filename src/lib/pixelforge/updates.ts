@@ -10,7 +10,7 @@ import { useEditor } from '@/lib/pixelforge/store'
 
 export const GITHUB_REPO_URL = 'https://github.com/Suturobery/pixelforge-ai'
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`
-export const RELEASE_VERSION = '0.9.11'
+export const RELEASE_VERSION = '0.9.12'
 
 export interface AppUpdatesSnapshot {
   status: PfUpdateStatus | null
