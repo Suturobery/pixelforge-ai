@@ -249,20 +249,17 @@ export function Header() {
               : undefined
         }
       >
-        {/* logo — Glow Grid mark (matches build/icon.svg): 2×2 tiles, teal glow column */}
+        {/* logo — Pixel Anvil mark (matches build/icon.svg + public/logo.svg) */}
         <div className="flex shrink-0 items-center gap-2" aria-label="PixelForge AI">
-          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden className="shrink-0">
-            <defs>
-              <linearGradient id="pf-header-glow" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#5eead4" />
-                <stop offset="1" stopColor="#14b8a6" />
-              </linearGradient>
-            </defs>
-            <rect x="0.5" y="0.5" width="19" height="19" rx="4.5" fill="#09090b" />
-            <rect x="2" y="2" width="7.5" height="7.5" rx="1.75" fill="#3f3f46" />
-            <rect x="2" y="10.5" width="7.5" height="7.5" rx="1.75" fill="#52525b" />
-            <rect x="10.5" y="2" width="7.5" height="7.5" rx="1.75" fill="#5eead4" />
-            <rect x="10.5" y="10.5" width="7.5" height="7.5" rx="1.75" fill="url(#pf-header-glow)" />
+          <svg width="20" height="20" viewBox="0 0 256 256" aria-hidden className="shrink-0">
+            <rect width="256" height="256" rx="56" fill="#09090b" />
+            <g transform="translate(36, 36) scale(0.72)">
+              <rect x="105" y="28" width="46" height="46" fill="#14b8a6" />
+              <path
+                fill="#f4f4f5"
+                d="M16 104 H240 V136 H204 V154 H166 L188 202 H218 V234 H38 V202 H68 L90 154 H71.4 L16 120 Z"
+              />
+            </g>
           </svg>
           <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 lg:inline">
             PixelForge <span className="text-teal-400">AI</span>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 884 256" width="884" height="256" role="img" aria-labelledby="title">
+  <title id="title">PixelForge AI horizontal logo (dark)</title>
+  <g transform="translate(18,28) scale(0.75)">
+  <g id="symbol">
+    <rect x="104" y="40" width="36" height="36" fill="#14B8A6"/>
+    <rect x="152" y="22" width="22" height="22" fill="#5EEAD4"/>
+    <path fill="#F4F4F5" d="M16 102 H240 V132 H208 V150 H166 L186 202 H216 V234 H152 V216 H104 V234 H40 V202 H70 L90 150 H71.4 L16 118 Z"/>
+  </g>
+  </g>
+  <g id="wordmark">
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(240.0,92)" d="M0 0 H38 L46 8 V36 L38 44 H14 V72 H0 Z M14 13 H32 V31 H14 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(297.0,92)" d="M0 0 H14 V72 H0 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(321.0,92)" d="M0 0 H15 L24 23 L33 0 H48 L32 36 L48 72 H33 L24 49 L15 72 H0 L16 36 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(379.0,92)" d="M0 0 H42 V13 H14 V29 H36 V42 H14 V59 H42 V72 H0 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(431.0,92)" d="M0 0 H14 V59 H40 V72 H0 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(479.0,92)" d="M0 0 H42 V13 H14 V29 H36 V42 H14 V72 H0 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(529.0,92)" d="M10 0 H40 L50 10 V62 L40 72 H10 L0 62 V10 Z M18 13 H32 L36 17 V55 L32 59 H18 L14 55 V17 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(589.0,92)" d="M0 0 H40 L48 8 V35 L40 43 H31 L48 72 H33 L17 43 H14 V72 H0 Z M14 13 H34 V30 H14 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(646.0,92)" d="M10 0 H40 L50 10 V20 H36 V17 L32 13 H18 L14 17 V55 L18 59 H32 L36 55 V44 H27 V32 H50 V62 L40 72 H10 L0 62 V10 Z"/>
+    <path fill="#F4F4F5" fill-rule="evenodd" transform="translate(706.0,92)" d="M0 0 H42 V13 H14 V29 H36 V42 H14 V59 H42 V72 H0 Z"/>
+    <path fill="#2DD4BF" fill-rule="evenodd" transform="translate(776.0,92)" d="M19.3 0 H34.7 L54 72 H38.8 L34.5 56 H19.5 L15.2 72 H0 Z M27 18 L22 44 H32 Z"/>
+    <path fill="#2DD4BF" fill-rule="evenodd" transform="translate(842.0,92)" d="M0 0 H14 V72 H0 Z"/>
+  </g>
+</svg>

@@ -49,6 +49,9 @@
     "packages/core/dist",
     "packages/core/tests",
     "tests",
-    "examples"
+    "examples",
+    "video-promo",
+    "logo-redesign",
+    ".agents"
   ]
 }

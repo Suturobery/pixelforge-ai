@@ -1,6 +1,12 @@
 <div align="center">
 
-# PixelForge AI
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/brand/pixelforge-lockup-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/brand/pixelforge-lockup-light.svg" />
+    <img alt="PixelForge AI" src="docs/images/brand/pixelforge-lockup-dark.svg" width="380" />
+  </picture>
+</p>
 
 ### Local-first pixel art, animation, tileset & VFX studio with a live AI Co-Pilot
 

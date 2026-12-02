@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">PixelForge AI app icon</title>
+  <rect width="256" height="256" rx="56" fill="#09090B"/>
+  <g transform="translate(41, 41) scale(0.68)">
+  <g id="symbol">
+    <rect x="104" y="40" width="36" height="36" fill="#14B8A6"/>
+    <rect x="152" y="22" width="22" height="22" fill="#5EEAD4"/>
+    <path fill="#F4F4F5" d="M16 102 H240 V132 H208 V150 H166 L186 202 H216 V234 H152 V216 H104 V234 H40 V202 H70 L90 150 H71.4 L16 118 Z"/>
+  </g>
+  </g>
+</svg>
