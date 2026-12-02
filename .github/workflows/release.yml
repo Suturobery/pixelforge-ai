@@ -93,6 +93,9 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
+    # Still publish available OS installers if one hosted runner hits a transient
+    # GitHub capacity error; re-running the failed OS job later attaches it via --clobber.
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -104,7 +107,12 @@ jobs:
           merge-multiple: true
 
       - name: List release assets
-        run: ls -lh release-artifacts
+        run: |
+          if [ ! -d release-artifacts ] || [ -z "$(ls -A release-artifacts)" ]; then
+            echo "No release artifacts were produced by any build job."
+            exit 1
+          fi
+          ls -lh release-artifacts
 
       - name: Create or update GitHub Release
         env:
