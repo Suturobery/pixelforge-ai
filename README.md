@@ -14,6 +14,7 @@ Use the AI IDE subscriptions you already pay for (**Cursor, Claude Code, Codex, 
   <img alt="Platform: Windows | macOS | Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-334155.svg?style=flat-square">
   <a href="./CONTRIBUTING.md"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-10b981.svg?style=flat-square"></a>
   <a href="https://discord.gg/2f5MvmAqF"><img alt="Discord Community" src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://paypal.me/Jaysu386"><img alt="Sponsor via PayPal" src="https://img.shields.io/badge/Sponsor-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white"></a>
   <a href="https://m8ven.ai/mcp/suturobery/pixelforge-ai?s=readme"><img alt="M8ven Score" src="https://m8ven.ai/badge/mcp/suturobery/pixelforge-ai"></a>
 </p>
 
