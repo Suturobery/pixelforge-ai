@@ -114,16 +114,57 @@ jobs:
           fi
           ls -lh release-artifacts
 
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.TAG_NAME || "";
+            const ver = tag.replace(/^v/, "");
+            const md = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n") : "";
+            const lines = md.split("\n");
+            const headerPrefix = `## [${ver}]`;
+            const start = lines.findIndex((l) => l.startsWith(headerPrefix));
+            let body = "";
+            if (start !== -1) {
+              const out = [];
+              for (let i = start + 1; i < lines.length; i++) {
+                if (lines[i].startsWith("## [")) break;
+                out.push(lines[i]);
+              }
+              body = out.join("\n").trim();
+            }
+            if (body) {
+              fs.writeFileSync("release-notes.md", body + "\n", "utf8");
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "has_notes=true\n");
+            } else {
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "has_notes=false\n");
+            }
+          '
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
         run: |
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" release-artifacts/* --clobber
+            if [ "$HAS_NOTES" = "true" ]; then
+              gh release edit "$TAG_NAME" --notes-file release-notes.md
+            fi
           else
-            gh release create "$TAG_NAME" release-artifacts/* \
-              --title "PixelForge AI $TAG_NAME" \
-              --generate-notes \
-              --latest
+            if [ "$HAS_NOTES" = "true" ]; then
+              gh release create "$TAG_NAME" release-artifacts/* \
+                --title "PixelForge AI $TAG_NAME" \
+                --notes-file release-notes.md \
+                --latest
+            else
+              gh release create "$TAG_NAME" release-artifacts/* \
+                --title "PixelForge AI $TAG_NAME" \
+                --generate-notes \
+                --latest
+            fi
           fi
