@@ -17,6 +17,8 @@ import type { Logger } from '../logger';
 import {
   buildReleaseApiUrl,
   buildReleaseUrl,
+  formatUpdateError,
+  isTransientUpdateError,
   normalizeReleaseNotes,
 } from './release-notes';
 
@@ -179,13 +181,14 @@ export class UpdateService {
             info: version ? `Update v${version} ready — restart to install` : 'Update ready — restart to install',
           });
         });
-        autoUpdater.on('error', (e) =>
+        autoUpdater.on('error', (e) => {
+          this.logger.warn('update.error', { raw: String(e?.message ?? e).slice(0, 300) });
           this.set({
             state: 'error',
             ...this.availableMeta,
-            info: String(e?.message ?? e).slice(0, 200),
-          }),
-        );
+            info: formatUpdateError(e),
+          });
+        });
         this.autoUpdater = autoUpdater;
         return autoUpdater;
       } catch (err) {
@@ -240,10 +243,25 @@ export class UpdateService {
     try {
       await updater.checkForUpdates();
     } catch (err) {
+      if (isTransientUpdateError(err)) {
+        // GitHub's releases.atom occasionally returns a brief 502/503 — retry once cleanly.
+        await new Promise((r) => setTimeout(r, 1500));
+        try {
+          await updater.checkForUpdates();
+          return this.status;
+        } catch (retryErr) {
+          this.set({
+            state: 'error',
+            ...this.availableMeta,
+            info: formatUpdateError(retryErr),
+          });
+          return this.status;
+        }
+      }
       this.set({
         state: 'error',
         ...this.availableMeta,
-        info: String(err instanceof Error ? err.message : err).slice(0, 200),
+        info: formatUpdateError(err),
       });
     }
     return this.status;
@@ -277,7 +295,7 @@ export class UpdateService {
       this.set({
         state: 'error',
         ...this.availableMeta,
-        info: String(err instanceof Error ? err.message : err).slice(0, 200),
+        info: formatUpdateError(err),
       });
     }
     return this.status;

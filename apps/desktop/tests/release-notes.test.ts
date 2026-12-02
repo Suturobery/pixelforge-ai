@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildReleaseApiUrl,
   buildReleaseUrl,
+  formatUpdateError,
   htmlOrMarkdownToPlainText,
+  isTransientUpdateError,
   normalizeReleaseNotes,
 } from '../src/update/release-notes';
 
@@ -45,5 +47,21 @@ describe('desktop update release-notes helpers', () => {
     expect(out).toBe('## v0.9.4\nManual download icon\n\n## v0.9.3\nLayout polish');
     expect(normalizeReleaseNotes(null)).toBeUndefined();
     expect(normalizeReleaseNotes('   ')).toBeUndefined();
+  });
+
+  test('sanitizes raw GitHub 502 HTML updater errors and flags transient failures', () => {
+    const raw502 = new Error(
+      '502 "method: GET url: https://github.com/Suturobery/pixelforge-ai/releases.atom\\n\\n Data:\\n <!DOCTYPE html><!-- Hello future GitHubber! -->"',
+    );
+    expect(isTransientUpdateError(raw502)).toBe(true);
+    const msg = formatUpdateError(raw502);
+    expect(msg).toContain('HTTP 502');
+    expect(msg).not.toContain('<!DOCTYPE');
+    expect(msg).not.toContain('GitHubber');
+
+    expect(formatUpdateError(new Error('net::ERR_INTERNET_DISCONNECTED'))).toContain('internet connection');
+    expect(formatUpdateError(new Error('Custom failure\nData:\n<!DOCTYPE html><body>oops</body>'))).toBe(
+      'Custom failure',
+    );
   });
 });

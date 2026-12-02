@@ -112,3 +112,39 @@ export function normalizeReleaseNotes(raw: unknown): string | undefined {
 
   return undefined;
 }
+
+/** True when an updater error is a transient upstream/network blip worth retrying once. */
+export function isTransientUpdateError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  return /\b(502|503|504|520|522|524)\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i.test(raw);
+}
+
+/**
+ * Convert noisy electron-updater errors (which often include raw HTTP 502 HTML
+ * bodies from GitHub) into a concise, human-readable status message.
+ */
+export function formatUpdateError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const httpMatch = raw.match(/\b(502|503|504|520|522|524)\b/);
+  if (httpMatch) {
+    return `GitHub Releases is temporarily unavailable (HTTP ${httpMatch[1]}). Click Check again in a moment.`;
+  }
+  if (/\b429\b|rate limit/i.test(raw)) {
+    return 'GitHub temporarily rate-limited update checks (HTTP 429). Try again in a few minutes.';
+  }
+  if (/\b404\b/.test(raw) && /releases\.atom|latest.*\.yml/i.test(raw)) {
+    return 'Release metadata is still publishing on GitHub. Try again in a minute.';
+  }
+  if (/ERR_INTERNET_DISCONNECTED|ENOTFOUND|ERR_NAME_NOT_RESOLVED|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ERR_CONNECTION/i.test(raw)) {
+    return 'Could not reach GitHub — check your internet connection and try again.';
+  }
+  // Never dump raw HTML or `Data: <!DOCTYPE ...>` blobs into Settings
+  const stripped = raw
+    .replace(/\s*Data:\s*[\s\S]*$/i, '')
+    .replace(/<!DOCTYPE[\s\S]*$/i, '')
+    .replace(/<html[\s\S]*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return 'Update check failed. Try again in a moment.';
+  return stripped.length > 160 ? `${stripped.slice(0, 159)}…` : stripped;
+}
