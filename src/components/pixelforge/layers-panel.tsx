@@ -208,7 +208,9 @@ export function LayersPanel() {
   const rightTab = useEditor((s) => s.rightTab)
   const renderTick = useEditor((s) => s.renderTick)
   const isLayersVisible = rightTab === 'layers'
-  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  // Avoid re-rendering every layer canvas thumbnail on every animation playback
+  // tick when the user is watching playback; sync immediately once paused.
+  const activeFrameIndex = useEditor((s) => (s.rightTab === 'layers' && !s.playing ? s.activeFrameIndex : 0))
   const activeLayerId = useEditor((s) => s.activeLayerId)
   const selectLayer = useEditor((s) => s.selectLayer)
   const selectFrame = useEditor((s) => s.selectFrame)

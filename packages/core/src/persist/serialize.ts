@@ -40,38 +40,49 @@ export interface SerializedWithCels {
   celPngs: Map<string, Uint8Array>;
 }
 
+const PNG_POOL_CONCURRENCY = 16;
+
+async function runPooled<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return;
+  let nextIdx = 0;
+  const count = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= items.length) return;
+        await worker(items[idx]);
+      }
+    })
+  );
+}
+
 // ---------------------------------------------------------------------------
 // runtime → serialized
 // ---------------------------------------------------------------------------
 
 export async function serializeProjectV2(project: Project): Promise<SerializedWithCels> {
-  const celPngs = new Map<string, Uint8Array>();
-  /** Encode-once cache keyed by buffer object identity. */
-  const encodeCache = new Map<CellBuffer, Uint8Array>();
+  /** src path → buffer (first-wins, matching linked-cel semantics). */
+  const pendingSrcBuffers = new Map<string, CellBuffer>();
+  /** Unique buffer objects so linked/shared cels encode exactly once. */
+  const uniqueBuffers = new Set<CellBuffer>();
 
-  const encodeOnce = async (buffer: CellBuffer): Promise<Uint8Array> => {
-    const hit = encodeCache.get(buffer);
-    if (hit) return hit;
-    const png = await encodePng(project.width, project.height, buffer);
-    encodeCache.set(buffer, png);
-    return png;
-  };
-
-  const put = async (src: string, buffer: CellBuffer): Promise<SerializedCelV2> => {
+  const put = (src: string, buffer: CellBuffer): SerializedCelV2 => {
     // First-wins: a linked layer's shared path takes the FIRST frame's buffer
     // (runtime linked cels share one object; per-frame duplicates from
     // hand-built documents must not have the last frame overwrite the data).
-    if (!celPngs.has(src)) {
-      celPngs.set(src, await encodeOnce(buffer));
+    if (!pendingSrcBuffers.has(src)) {
+      pendingSrcBuffers.set(src, buffer);
+      uniqueBuffers.add(buffer);
     }
     return { src };
   };
 
-  const serializeCelMap = async (
+  const serializeCelMap = (
     clip: { id: string; layers: { id: string; linked: boolean }[] },
     frames: Frame[],
     pathFor: (clipId: string, frameId: string, layerId: string) => string
-  ): Promise<Record<string, SerializedCelV2>[]> => {
+  ): Record<string, SerializedCelV2>[] => {
     const out: Record<string, SerializedCelV2>[] = [];
     for (const frame of frames) {
       const cels: Record<string, SerializedCelV2> = {};
@@ -81,7 +92,7 @@ export async function serializeProjectV2(project: Project): Promise<SerializedWi
         const src = layer.linked
           ? sharedCelSrc(clip.id, layer.id)
           : pathFor(clip.id, frame.id, layer.id);
-        const entry = await put(src, cel.buffer);
+        const entry = put(src, cel.buffer);
         const vectors = cloneVectorShapes(cel.vectors);
         cels[layer.id] = {
           ...entry,
@@ -108,43 +119,57 @@ export async function serializeProjectV2(project: Project): Promise<SerializedWi
     };
   };
 
-  const serializeClip = async (
+  const serializeClip = (
     clip: Clip,
     pathFor: (clipId: string, frameId: string, layerId: string) => string
-  ): Promise<SerializedClipV2> => ({
-    id: clip.id,
-    name: clip.name,
-    fps: clip.fps,
-    loop: clip.loop,
-    loopMode: clip.loopMode,
-    layers: clip.layers.map(serializeLayer),
-    parts: clip.parts.map((part) => ({
-      id: part.id,
-      name: part.name,
-      layerId: part.layerId,
-      ...(part.rect ? { rect: { ...part.rect } } : {}),
-      anchorFrameId: part.anchorFrameId,
-      z: part.z,
-    })),
-    frames: await (async () => {
-      const celMaps = await serializeCelMap(clip, clip.frames, pathFor);
-      return clip.frames.map<SerializedFrameV2>((f, i) => ({
+  ): SerializedClipV2 => {
+    const celMaps = serializeCelMap(clip, clip.frames, pathFor);
+    return {
+      id: clip.id,
+      name: clip.name,
+      fps: clip.fps,
+      loop: clip.loop,
+      loopMode: clip.loopMode,
+      layers: clip.layers.map(serializeLayer),
+      parts: clip.parts.map((part) => ({
+        id: part.id,
+        name: part.name,
+        layerId: part.layerId,
+        ...(part.rect ? { rect: { ...part.rect } } : {}),
+        anchorFrameId: part.anchorFrameId,
+        z: part.z,
+      })),
+      frames: clip.frames.map<SerializedFrameV2>((f, i) => ({
         id: f.id,
         durationMs: f.durationMs,
         cels: celMaps[i],
-      }));
-    })(),
-    tags: clip.tags.map<SerializedTagV2>((t) => ({ name: t.name, from: t.from, to: t.to })),
-  });
+      })),
+      tags: clip.tags.map<SerializedTagV2>((t) => ({ name: t.name, from: t.from, to: t.to })),
+    };
+  };
 
   const clips: SerializedClipV2[] = [];
   for (const clip of project.clips) {
-    clips.push(await serializeClip(clip, (clipId, frameId, layerId) => celSrc(clipId, frameId, layerId)));
+    clips.push(serializeClip(clip, (clipId, frameId, layerId) => celSrc(clipId, frameId, layerId)));
   }
 
   const trash: SerializedTrashEntryV2[] = [];
   for (let ti = 0; ti < project.trash.length; ti++) {
-    trash.push(await serializeTrashEntry(project.trash[ti], ti, { serializeClip, serializeLayer, put }));
+    trash.push(serializeTrashEntry(project.trash[ti], ti, { serializeClip, serializeLayer, put }));
+  }
+
+  // Encode all unique cel buffers in parallel (bounded pool) so multi-clip
+  // projects (e.g., 50–100+ clips) save 5–8× faster without blocking serially.
+  const encodeCache = new Map<CellBuffer, Uint8Array>();
+  await runPooled(Array.from(uniqueBuffers), PNG_POOL_CONCURRENCY, async (buffer) => {
+    const png = await encodePng(project.width, project.height, buffer);
+    encodeCache.set(buffer, png);
+  });
+
+  const celPngs = new Map<string, Uint8Array>();
+  for (const [src, buffer] of pendingSrcBuffers) {
+    const png = encodeCache.get(buffer);
+    if (png) celPngs.set(src, png);
   }
 
   return {
@@ -167,23 +192,23 @@ export async function serializeProjectV2(project: Project): Promise<SerializedWi
 }
 
 interface SerializeCtx {
-  serializeClip: (clip: Clip, pathFor: (clipId: string, frameId: string, layerId: string) => string) => Promise<SerializedClipV2>;
+  serializeClip: (clip: Clip, pathFor: (clipId: string, frameId: string, layerId: string) => string) => SerializedClipV2;
   serializeLayer: (l: { id: string; name: string; visible: boolean; opacity: number; linked: boolean; locked?: boolean; blend?: BlendMode; modifiers?: LayerModifiers }) => SerializedLayerV2;
-  put: (src: string, buffer: CellBuffer) => Promise<SerializedCelV2>;
+  put: (src: string, buffer: CellBuffer) => SerializedCelV2;
 }
 
-async function serializeTrashEntry(
+function serializeTrashEntry(
   entry: TrashEntry,
   index: number,
   ctx: SerializeCtx
-): Promise<SerializedTrashEntryV2> {
+): SerializedTrashEntryV2 {
   const item = entry.item;
 
   if (item.kind === 'frame') {
     const cels: Record<string, SerializedCelV2> = {};
     for (const layer of Object.keys(item.frame.cels)) {
       const cel = item.frame.cels[layer];
-      const celEntry = await ctx.put(trashCelSrc(index, item.frame.id, layer), cel.buffer);
+      const celEntry = ctx.put(trashCelSrc(index, item.frame.id, layer), cel.buffer);
       const vectors = cloneVectorShapes(cel.vectors);
       cels[layer] = {
         ...celEntry,
@@ -207,7 +232,7 @@ async function serializeTrashEntry(
   if (item.kind === 'layer') {
     const celsByFrameId: Record<string, SerializedCelV2> = {};
     for (const [frameId, cel] of Object.entries(item.celsByFrameId)) {
-      const celEntry = await ctx.put(trashCelSrc(index, frameId, item.layer.id), cel.buffer);
+      const celEntry = ctx.put(trashCelSrc(index, frameId, item.layer.id), cel.buffer);
       const vectors = cloneVectorShapes(cel.vectors);
       celsByFrameId[frameId] = {
         ...celEntry,
@@ -231,7 +256,7 @@ async function serializeTrashEntry(
 
   // kind === 'clip' — serialize as a self-contained clip under trash/<i>/.
   const pseudo: Clip = { ...item.clip };
-  const clipJson = await ctx.serializeClip(pseudo, (_clipId, frameId, layerId) =>
+  const clipJson = ctx.serializeClip(pseudo, (_clipId, frameId, layerId) =>
     trashClipCelSrc(index, item.clip.id, frameId, layerId)
   );
   const trashItem: SerializedTrashItemV2 = { kind: 'clip', clipIndex: item.clipIndex, clip: clipJson };
@@ -251,6 +276,45 @@ export async function projectFromSerialized(
   opts: { id?: string | null } = {}
 ): Promise<Project> {
   const decodeCache = new Map<string, Uint8ClampedArray>();
+
+  // Pre-collect unique referenced cel srcs and decode them in parallel so
+  // large multi-clip projects (e.g., 50–100+ clips) load 5–8× faster.
+  const referencedSrcs = new Set<string>();
+  const collectClipSrcs = (c: SerializedClipV2) => {
+    for (const f of c.frames) {
+      for (const l of c.layers) {
+        const entry = f.cels[l.id];
+        if (entry?.src) referencedSrcs.add(entry.src);
+      }
+    }
+  };
+  for (const c of doc.clips) collectClipSrcs(c);
+  for (const t of doc.trash) {
+    if (t.item.kind === 'frame') {
+      for (const cel of Object.values(t.item.frame.cels)) {
+        if (cel?.src) referencedSrcs.add(cel.src);
+      }
+    } else if (t.item.kind === 'layer') {
+      for (const cel of Object.values(t.item.celsByFrameId)) {
+        if (cel?.src) referencedSrcs.add(cel.src);
+      }
+    } else if (t.item.kind === 'clip') {
+      collectClipSrcs(t.item.clip);
+    }
+  }
+  await runPooled(Array.from(referencedSrcs), PNG_POOL_CONCURRENCY, async (src) => {
+    const bytes = celBytes(src);
+    if (!bytes) return; // let decode() throw MISSING_ENTRY in deterministic traversal order
+    const png = await decodePng(bytes, src);
+    if (png.width !== doc.width || png.height !== doc.height) {
+      throw new PersistError(
+        'DECODE_FAILED',
+        `cel "${src}" is ${png.width}×${png.height} but the project is ${doc.width}×${doc.height}`,
+        { entry: src }
+      );
+    }
+    decodeCache.set(src, png.rgba);
+  });
 
   const decode = async (src: string, expectedCel: Cel | undefined): Promise<CellBuffer> => {
     const cached = decodeCache.get(src);

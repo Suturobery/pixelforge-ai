@@ -183,6 +183,7 @@ export function CanvasStage() {
   const showGrid = useEditor((s) => s.showGrid)
   const tileSize = useEditor((s) => s.tileSize)
   const tileSnap = useEditor((s) => s.tileSnap)
+  const tileGridColor = useEditor((s) => s.tileGridColor)
   const tileStamp = useEditor((s) => s.tileStamp)
   const tileBrush = useEditor((s) => s.tileBrush)
   const tiledWrap = useEditor((s) => s.tiledWrap)
@@ -359,26 +360,29 @@ export function CanvasStage() {
         : frame
     drawFrame(ctx, clip, frameToDraw, W, H, { ghosts })
     // detect a fully-empty ACTIVE frame — scan the cel buffers directly so
-    // onion-skin ghosts don't mask the "empty frame" hint
-    let hasPixel = false
-    for (const layer of clip.layers) {
-      if (!layer.visible) continue
-      const cel = frameToDraw.cels[layer.id]
-      if (!cel) continue // absent cel = transparent (C2)
-      if (cel.vectors && cel.vectors.length > 0) {
-        hasPixel = true
-        break
-      }
-      const d = cel.buffer
-      for (let i = 3; i < d.length; i += 4) {
-        if (d[i] > 0) {
+    // onion-skin ghosts don't mask the "empty frame" hint. Skip scanning while
+    // actively playing (the empty-frame hint is hidden during playback anyway).
+    if (!st.playing) {
+      let hasPixel = false
+      for (const layer of clip.layers) {
+        if (!layer.visible) continue
+        const cel = frameToDraw.cels[layer.id]
+        if (!cel) continue // absent cel = transparent (C2)
+        if (cel.vectors && cel.vectors.length > 0) {
           hasPixel = true
           break
         }
+        const d = cel.buffer
+        for (let i = 3; i < d.length; i += 4) {
+          if (d[i] > 0) {
+            hasPixel = true
+            break
+          }
+        }
+        if (hasPixel) break
       }
-      if (hasPixel) break
+      setFrameEmpty((cur) => (cur === !hasPixel ? cur : !hasPixel))
     }
-    setFrameEmpty((cur) => (cur === !hasPixel ? cur : !hasPixel))
   }, [project, activeClipId, activeFrameIndex, activeLayerId, vectorDraft, renderTick, onionSkin, onionOpacity, onionPrevTint, onionNextTint, W, H])
 
   // marching ants: step the dash offset imperatively (zero React re-renders while a selection is active)
@@ -503,25 +507,35 @@ export function CanvasStage() {
         }
       }
 
-      // Task 10b tilemap grid: teal tile-boundary lines over the pixel grid,
-      // visible even at low zoom whenever a tile cell spans >= 8 screen pixels.
-      if (tileSnap && zoom * tileSize >= 8) {
-        ctx.lineWidth = 1
-        ctx.strokeStyle = 'rgba(45, 212, 191, 0.38)'
-        ctx.beginPath()
+      // Task 10b tilemap grid: high-contrast dual-stroke tile-boundary lines
+      // (dark halo + thick colored stroke) so tile seams remain clearly visible
+      // over both dark and bright pixel art, even at lower zoom levels.
+      if (tileSnap && zoom * tileSize >= 4) {
         const startTX = Math.floor(minPxX / tileSize) * tileSize
-        for (let x = startTX; x <= maxPxX; x += tileSize) {
-          const px = Math.round(x * zoom * dpr) / dpr + 0.5 / dpr
-          ctx.moveTo(px, visY0)
-          ctx.lineTo(px, visY0 + visH)
-        }
         const startTY = Math.floor(minPxY / tileSize) * tileSize
-        for (let y = startTY; y <= maxPxY; y += tileSize) {
-          const py = Math.round(y * zoom * dpr) / dpr + 0.5 / dpr
-          ctx.moveTo(visX0, py)
-          ctx.lineTo(visX0 + visW, py)
+        const traceTileLines = () => {
+          ctx.beginPath()
+          for (let x = startTX; x <= maxPxX; x += tileSize) {
+            const px = Math.round(x * zoom * dpr) / dpr
+            ctx.moveTo(px, visY0)
+            ctx.lineTo(px, visY0 + visH)
+          }
+          for (let y = startTY; y <= maxPxY; y += tileSize) {
+            const py = Math.round(y * zoom * dpr) / dpr
+            ctx.moveTo(visX0, py)
+            ctx.lineTo(visX0 + visW, py)
+          }
+          ctx.stroke()
         }
-        ctx.stroke()
+        ctx.save()
+        ctx.lineWidth = 4
+        ctx.strokeStyle = 'rgba(9, 9, 11, 0.78)'
+        traceTileLines()
+        ctx.lineWidth = 2
+        ctx.strokeStyle = tileGridColor || '#fbbf24'
+        ctx.globalAlpha = 0.92
+        traceTileLines()
+        ctx.restore()
       }
 
       // Symmetry centerline guides (Mirror X / Mirror Y)
@@ -773,7 +787,7 @@ export function CanvasStage() {
     // NOTE: the onion values must be deps too — toggling the switch or changing
     // opacity/tints re-composites the offscreen buffer only; without these deps
     // the visible canvas keeps showing the pre-onion blit (stale ghosts).
-  }, [project, W, H, zoom, panX, panY, showGrid, tileSnap, tileStamp, tileBrush, tileSize, tiledWrap, mirrorX, mirrorY, rightTab, motionDraftParts, craftPins, renderTick, hover, tool, brushSize, brushShape, customBrush, playing, activeFrameIndex, activeLayerId, selectedVectorId, vectorDraft, selection, scaleDraft, ellipseFilled, onionSkin, onionOpacity, onionPrevTint, onionNextTint])
+  }, [project, W, H, zoom, panX, panY, showGrid, tileSnap, tileGridColor, tileStamp, tileBrush, tileSize, tiledWrap, mirrorX, mirrorY, rightTab, motionDraftParts, craftPins, renderTick, hover, tool, brushSize, brushShape, customBrush, playing, activeFrameIndex, activeLayerId, selectedVectorId, vectorDraft, selection, scaleDraft, ellipseFilled, onionSkin, onionOpacity, onionPrevTint, onionNextTint])
 
   // ------------------------------------------- live AI progressive reveal + before/after peek
   // Runs completely outside React state (zero re-renders during the 60fps reveal sweep).

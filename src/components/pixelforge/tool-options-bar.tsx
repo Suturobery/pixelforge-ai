@@ -120,7 +120,9 @@ export function ToolOptionsBar() {
   const primary = useEditor((s) => s.primary)
   const secondary = useEditor((s) => s.secondary)
   const activeClipId = useEditor((s) => s.activeClipId)
-  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  // Only subscribe to activeFrameIndex when the vector tool is active and paused;
+  // otherwise playback ticks needlessly re-render the entire tool options bar.
+  const activeFrameIndex = useEditor((s) => (s.tool === 'vector' && !s.playing ? s.activeFrameIndex : 0))
   const activeLayerId = useEditor((s) => s.activeLayerId)
   const setActiveCelVectors = useEditor((s) => s.setActiveCelVectors)
   const bakeActiveCelVectors = useEditor((s) => s.bakeActiveCelVectors)

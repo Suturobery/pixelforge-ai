@@ -65,8 +65,13 @@ export async function buildPixelforgeproj(opts: BuildContainerOptions): Promise<
   }
 
   const checksums: Record<string, string> = {};
-  for (const item of checksumItems) {
-    checksums[item.name] = await sha256Hex(item.data);
+  const HASH_BATCH = 32;
+  for (let i = 0; i < checksumItems.length; i += HASH_BATCH) {
+    const slice = checksumItems.slice(i, i + HASH_BATCH);
+    const digests = await Promise.all(slice.map((item) => sha256Hex(item.data)));
+    for (let j = 0; j < slice.length; j++) {
+      checksums[slice[j].name] = digests[j];
+    }
   }
 
   const manifest: ManifestJson = {
@@ -141,14 +146,21 @@ export async function readPixelforgeproj(bytes: Uint8Array): Promise<ReadContain
       throw new PersistError('BAD_CHECKSUM', `entry "${name}" has no manifest checksum`, { entry: name });
     }
   }
-  for (const [name, expected] of Object.entries(declared)) {
-    const data = archive.get(name);
-    if (!data) {
+  const declaredEntries = Object.entries(declared);
+  for (const [name] of declaredEntries) {
+    if (!archive.get(name)) {
       throw new PersistError('MISSING_ENTRY', `manifest lists "${name}" but it is absent`, { entry: name });
     }
-    const actual = await sha256Hex(data);
-    if (actual !== expected) {
-      throw new PersistError('BAD_CHECKSUM', `entry "${name}" failed SHA-256 verification`, { entry: name });
+  }
+  const VERIFY_BATCH = 32;
+  for (let i = 0; i < declaredEntries.length; i += VERIFY_BATCH) {
+    const slice = declaredEntries.slice(i, i + VERIFY_BATCH);
+    const actuals = await Promise.all(slice.map(([name]) => sha256Hex(archive.get(name)!)));
+    for (let j = 0; j < slice.length; j++) {
+      const [name, expected] = slice[j];
+      if (actuals[j] !== expected) {
+        throw new PersistError('BAD_CHECKSUM', `entry "${name}" failed SHA-256 verification`, { entry: name });
+      }
     }
   }
 

@@ -76,6 +76,8 @@ export function ToolRail() {
   // Task 10b tilemap: snap toggle + tile size + stamp (K / Shift+K shortcuts)
   const tileSnap = useEditor((s) => s.tileSnap)
   const setTileSnap = useEditor((s) => s.setTileSnap)
+  const tileGridColor = useEditor((s) => s.tileGridColor)
+  const setTileGridColor = useEditor((s) => s.setTileGridColor)
   const tileSize = useEditor((s) => s.tileSize)
   const setTileSize = useEditor((s) => s.setTileSize)
   const tileStamp = useEditor((s) => s.tileStamp)
@@ -338,6 +340,33 @@ export function ToolRail() {
                 <div className="mt-2 flex items-center justify-between">
                   <span className="font-mono text-[11px] text-zinc-300">Stamp tile</span>
                   <Switch checked={tileStamp} onCheckedChange={setTileStamp} aria-label="Tile stamp" />
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="font-mono text-[11px] text-zinc-300">Grid color</span>
+                  <div role="group" aria-label="Tile grid color" className="flex items-center gap-1">
+                    {([
+                      { hex: '#fbbf24', name: 'Amber' },
+                      { hex: '#22d3ee', name: 'Cyan' },
+                      { hex: '#f472b6', name: 'Magenta' },
+                      { hex: '#a3e635', name: 'Lime' },
+                      { hex: '#ffffff', name: 'White' },
+                    ] as const).map((c) => (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        aria-label={`${c.name} tile grid`}
+                        aria-pressed={tileGridColor === c.hex}
+                        title={c.name}
+                        onClick={() => setTileGridColor(c.hex)}
+                        className={`h-4 w-4 rounded-full border transition-transform ${
+                          tileGridColor === c.hex
+                            ? 'scale-110 border-white ring-2 ring-teal-400/70'
+                            : 'border-zinc-700 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: c.hex }}
+                      />
+                    ))}
+                  </div>
                 </div>
                 <p className="mt-1.5 font-mono text-[9px] leading-snug text-zinc-500">
                   Paint snaps to {tileSize}px tiles — a click fills the whole tile when stamp is on.

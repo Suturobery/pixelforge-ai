@@ -11,7 +11,7 @@
 
 'use client'
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor, getActiveClip } from '@/lib/pixelforge/store'
 import { useAppSettings } from '@/lib/pixelforge/settings'
 import { editorPlayback } from '@/lib/pixelforge/playback-controller'
@@ -91,10 +91,10 @@ const FrameThumb = memo(function FrameThumb({
   h,
   tick,
   playing,
-  onSelect,
-  onDragStart,
-  onDragOver,
-  onDrop,
+  onSelectIndex,
+  onDragStartIndex,
+  onDragOverIndex,
+  onDropIndex,
   onDragEnd,
 }: {
   layers: Layer[]
@@ -109,10 +109,10 @@ const FrameThumb = memo(function FrameThumb({
   h: number
   tick: number
   playing: boolean
-  onSelect: () => void
-  onDragStart: () => void
-  onDragOver: (e: React.DragEvent) => void
-  onDrop: () => void
+  onSelectIndex: (index: number) => void
+  onDragStartIndex: (index: number) => void
+  onDragOverIndex: (index: number, e: React.DragEvent) => void
+  onDropIndex: (index: number) => void
   onDragEnd: () => void
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -146,18 +146,18 @@ const FrameThumb = memo(function FrameThumb({
       onDragStart={(e) => {
         e.dataTransfer.setData('text/plain', String(index))
         e.dataTransfer.effectAllowed = 'move'
-        onDragStart()
+        onDragStartIndex(index)
       }}
-      onDragOver={onDragOver}
+      onDragOver={(e) => onDragOverIndex(index, e)}
       onDrop={(e) => {
         e.preventDefault()
-        onDrop()
+        onDropIndex(index)
       }}
       onDragEnd={onDragEnd}
     >
       <button
         type="button"
-        onClick={onSelect}
+        onClick={() => onSelectIndex(index)}
         className={`relative rounded-lg border p-1 transition-colors ${
           active
             ? 'pf-ticks border-transparent bg-zinc-800/60'
@@ -690,62 +690,54 @@ function OnionPopover() {
   )
 }
 
-// ---------------------------------------------------------------- Timeline
+// -------------------------------------------------------- ClipSelectorArea
+// Isolated from activeFrameIndex & playing so projects with 50–100+ clips
+// never re-render the clip list or Radix Select on every playback frame tick.
 
-export function Timeline() {
-  const project = useEditor((s) => s.project)
+const MANY_CLIPS_OVERFLOW_THRESHOLD = 10
+
+const ClipSelectorArea = memo(function ClipSelectorArea({
+  onImportPngSequence,
+}: {
+  onImportPngSequence: () => void
+}) {
+  const clips = useEditor((s) => s.project.clips)
   const activeClipId = useEditor((s) => s.activeClipId)
-  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
-  const renderTick = useEditor((s) => s.renderTick)
-  const playing = useEditor((s) => s.playing)
-  const timelineOpen = useEditor((s) => s.timelineOpen)
   const selectClip = useEditor((s) => s.selectClip)
-  const selectFrame = useEditor((s) => s.selectFrame)
-  const setTimelineOpen = useEditor((s) => s.setTimelineOpen)
-  const addFrame = useEditor((s) => s.addFrame)
-  const deleteFrame = useEditor((s) => s.deleteFrame)
-  const moveFrame = useEditor((s) => s.moveFrame)
   const addClip = useEditor((s) => s.addClip)
   const deleteClip = useEditor((s) => s.deleteClip)
   const setClipProp = useEditor((s) => s.setClipProp)
-  const reverseClipFrames = useEditor((s) => s.reverseClipFrames)
-  const bakePingPongClip = useEditor((s) => s.bakePingPongClip)
-  const importCandidateAsFrame = useEditor((s) => s.importCandidateAsFrame)
+
   const [renamingClip, setRenamingClip] = useState<string | null>(null)
   const clipAreaRef = useRef<HTMLDivElement>(null)
   const clipMeasureRef = useRef<HTMLDivElement>(null)
   const clipStripRef = useRef<HTMLDivElement>(null)
-  const seqInputRef = useRef<HTMLInputElement>(null)
-  const { toast } = useToast()
-  // 10a frame clipboard: composited snapshot of one frame, pasteable into ANY
-  // clip (importCandidateAsFrame inserts after the playhead). Session-only.
-  const [frameClipboard, setFrameClipboard] = useState<{
-    buffer: Uint8ClampedArray
-    width: number
-    height: number
-    from: string
-  } | null>(null)
-  // tabs fit → tab strip; they would overflow → Select dropdown (Forward-style)
-  const [clipsOverflow, setClipsOverflow] = useState(false)
+  const [measuredOverflow, setMeasuredOverflow] = useState(false)
 
-  // keep the ACTIVE clip tab visible when clips overflow the strip
+  const forceOverflow = clips.length > MANY_CLIPS_OVERFLOW_THRESHOLD
+  const clipsOverflow = forceOverflow || measuredOverflow
+  const activeClip = clips.find((c) => c.id === activeClipId) ?? clips[0]
+
   useEffect(() => {
+    if (clipsOverflow) return
     clipStripRef.current
       ?.querySelector(`[data-clip-tab="${activeClipId}"]`)
       ?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-  }, [activeClipId, project.clips.length])
+  }, [activeClipId, clips.length, clipsOverflow])
 
-  // Measure clip strip intrinsic width vs persistent container width via
-  // ResizeObserver so `clipsOverflow` cleanly transitions both false → true
-  // and true → false when clips are deleted or the window widens.
-  const clipSignature = project.clips.map((c) => `${c.id}:${c.name}:${c.frames.length}`).join('|')
+  const clipSignature = useMemo(
+    () => (forceOverflow ? '' : clips.map((c) => `${c.id}:${c.name}:${c.frames.length}`).join('|')),
+    [clips, forceOverflow],
+  )
+
   useEffect(() => {
+    if (forceOverflow) return
     const area = clipAreaRef.current
     const measure = clipMeasureRef.current
     if (!area || !measure) return
     const check = () => {
       const next = measure.scrollWidth > area.clientWidth + 1
-      setClipsOverflow((cur) => (cur === next ? cur : next))
+      setMeasuredOverflow((cur) => (cur === next ? cur : next))
     }
     const ro = new ResizeObserver(check)
     ro.observe(area)
@@ -755,7 +747,242 @@ export function Timeline() {
       ro.disconnect()
       cancelAnimationFrame(raf)
     }
-  }, [clipSignature])
+  }, [clipSignature, forceOverflow])
+
+  if (!activeClip) return null
+
+  return (
+    <div ref={clipAreaRef} className="relative flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+      {/* Only mount the hidden width-measurement mirror for small clip counts;
+          projects with >10 clips always collapse to the Select dropdown. */}
+      {!forceOverflow && (
+        <div
+          ref={clipMeasureRef}
+          aria-hidden="true"
+          className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap"
+        >
+          {clips.map((c) => (
+            <span key={c.id} className="shrink-0 px-3 py-1 font-mono text-xs">
+              {c.name}
+              <span className="ml-2 text-[10px]">{c.frames.length}f</span>
+            </span>
+          ))}
+          <span className="inline-block h-6 w-6 shrink-0" />
+          <span className="inline-block h-6 w-6 shrink-0" />
+          <span className="inline-block h-6 w-6 shrink-0" />
+          {clips.length > 1 && <span className="inline-block h-6 w-6 shrink-0" />}
+        </div>
+      )}
+      {clipsOverflow ? (
+        <>
+          <Select value={activeClip.id} onValueChange={selectClip}>
+            <SelectTrigger
+              size="sm"
+              aria-label="Active clip"
+              className="h-7 min-w-0 flex-1 border-zinc-800 bg-zinc-900 font-mono text-[11px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-64">
+              {clips.map((c) => (
+                <SelectItem key={c.id} value={c.id} className="font-mono text-[11px]">
+                  {c.name} · {c.frames.length}f
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 shrink-0 text-zinc-400"
+                onClick={() => addClip(`clip ${clips.length + 1}`)}
+                aria-label="Add clip"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>New clip</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 shrink-0 text-zinc-400 hover:text-teal-300"
+                onClick={() => useEditor.getState().setContactSheetOpen(true)}
+                aria-label="Open Clips Contact Sheet"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Clips Contact Sheet [Shift+C]</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 shrink-0 text-zinc-400"
+                onClick={onImportPngSequence}
+                aria-label="Import PNG sequence"
+              >
+                <Images className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Import PNG sequence → new clip</TooltipContent>
+          </Tooltip>
+          {clips.length > 1 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 shrink-0 text-red-400/70 hover:text-red-300"
+                  onClick={() => deleteClip(activeClip.id)}
+                  aria-label="Delete current clip"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Delete clip</TooltipContent>
+            </Tooltip>
+          )}
+        </>
+      ) : (
+        <div
+          ref={clipStripRef}
+          className="pixelforge-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+        >
+          {clips.map((c) => (
+            <div key={c.id} className="flex shrink-0 items-center">
+              {renamingClip === c.id ? (
+                <Input
+                  autoFocus
+                  defaultValue={c.name}
+                  className="h-6 w-24 border-zinc-700 bg-zinc-900 font-mono text-xs"
+                  onBlur={(e) => {
+                    setClipProp(c.id, { name: e.target.value || c.name })
+                    setRenamingClip(null)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                    if (e.key === 'Escape') setRenamingClip(null)
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onDoubleClick={() => setRenamingClip(c.id)}
+                  onClick={() => selectClip(c.id)}
+                  className={`rounded-t-md border-b-2 px-3 py-1 font-mono text-xs transition-colors ${
+                    c.id === activeClip.id
+                      ? 'border-teal-400 bg-zinc-900 text-teal-300'
+                      : 'border-transparent text-zinc-400 hover:text-zinc-300'
+                  }`}
+                  title={`${c.name} — ${c.frames.length} frames · double-click to rename`}
+                  data-clip-tab={c.id}
+                >
+                  {c.name}
+                  <span className="ml-2 text-[10px] text-zinc-400">{c.frames.length}f</span>
+                </button>
+              )}
+            </div>
+          ))}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 shrink-0 text-zinc-400"
+                onClick={() => addClip(`clip ${clips.length + 1}`)}
+                aria-label="Add clip"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>New clip</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 shrink-0 text-zinc-400 hover:text-teal-300"
+                onClick={() => useEditor.getState().setContactSheetOpen(true)}
+                aria-label="Open Clips Contact Sheet"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Clips Contact Sheet [Shift+C]</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 shrink-0 text-zinc-400"
+                onClick={onImportPngSequence}
+                aria-label="Import PNG sequence"
+              >
+                <Images className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Import PNG sequence → new clip</TooltipContent>
+          </Tooltip>
+          {clips.length > 1 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 shrink-0 text-red-400/70 hover:text-red-300"
+                  onClick={() => deleteClip(activeClip.id)}
+                  aria-label="Delete current clip"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Delete clip</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      )}
+    </div>
+  )
+})
+
+// ---------------------------------------------------------------- Timeline
+
+export function Timeline() {
+  const project = useEditor((s) => s.project)
+  const activeClipId = useEditor((s) => s.activeClipId)
+  const activeFrameIndex = useEditor((s) => s.activeFrameIndex)
+  const renderTick = useEditor((s) => s.renderTick)
+  const playing = useEditor((s) => s.playing)
+  const timelineOpen = useEditor((s) => s.timelineOpen)
+  const selectFrame = useEditor((s) => s.selectFrame)
+  const setTimelineOpen = useEditor((s) => s.setTimelineOpen)
+  const addFrame = useEditor((s) => s.addFrame)
+  const deleteFrame = useEditor((s) => s.deleteFrame)
+  const moveFrame = useEditor((s) => s.moveFrame)
+  const setClipProp = useEditor((s) => s.setClipProp)
+  const reverseClipFrames = useEditor((s) => s.reverseClipFrames)
+  const bakePingPongClip = useEditor((s) => s.bakePingPongClip)
+  const importCandidateAsFrame = useEditor((s) => s.importCandidateAsFrame)
+  const seqInputRef = useRef<HTMLInputElement>(null)
+  const { toast } = useToast()
+  const handleOpenSeqInput = useCallback(() => seqInputRef.current?.click(), [])
+  // 10a frame clipboard: composited snapshot of one frame, pasteable into ANY
+  // clip (importCandidateAsFrame inserts after the playhead). Session-only.
+  const [frameClipboard, setFrameClipboard] = useState<{
+    buffer: Uint8ClampedArray
+    width: number
+    height: number
+    from: string
+  } | null>(null)
   // drag-and-drop reorder state
   const dragFromRef = useRef<number | null>(null)
   const [dropTarget, setDropTarget] = useState<number | null>(null)
@@ -805,21 +1032,47 @@ export function Timeline() {
     return m
   }, [clipQaIssues, motionPreviewIssues, clip.frames.length])
 
-  // keep the active thumb visible while playing / scrubbing
+  // keep the active thumb visible while playing / scrubbing — only scroll when
+  // the thumb is actually outside the visible horizontal scroll viewport.
   useEffect(() => {
     const strip = stripRef.current
-    if (!strip) return
+    if (!strip || strip.scrollWidth <= strip.clientWidth + 2) return
     const el = strip.querySelector<HTMLElement>(`[data-frame-index="${frameIndex}"]`)
-    el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: playing ? 'auto' : 'smooth' })
+    if (!el) return
+    const elLeft = el.offsetLeft
+    const elRight = elLeft + el.offsetWidth
+    const viewLeft = strip.scrollLeft
+    const viewRight = viewLeft + strip.clientWidth
+    if (elLeft >= viewLeft && elRight <= viewRight) return
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: playing ? 'auto' : 'smooth' })
   }, [frameIndex, playing])
 
-  const commitDrop = (target: number) => {
-    const from = dragFromRef.current
+  const commitDrop = useCallback(
+    (target: number) => {
+      const from = dragFromRef.current
+      dragFromRef.current = null
+      setDropTarget(null)
+      if (from == null || from === target) return
+      moveFrame(from, target)
+    },
+    [moveFrame],
+  )
+
+  const handleThumbDragStart = useCallback((idx: number) => {
+    dragFromRef.current = idx
+  }, [])
+
+  const handleThumbDragOver = useCallback((idx: number, e: React.DragEvent) => {
+    e.preventDefault()
+    if (dragFromRef.current != null) {
+      setDropTarget((cur) => (cur === idx ? cur : idx))
+    }
+  }, [])
+
+  const handleThumbDragEnd = useCallback(() => {
     dragFromRef.current = null
     setDropTarget(null)
-    if (from == null || from === target) return
-    moveFrame(from, target)
-  }
+  }, [])
 
   const transport = (
     <>
@@ -897,203 +1150,7 @@ export function Timeline() {
               })
             }}
           />
-          <div ref={clipAreaRef} className="relative flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-            {/* Hidden always-mounted mirror of the clip tabs + action buttons so
-                ResizeObserver can measure exact required width even in overflow mode */}
-            <div
-              ref={clipMeasureRef}
-              aria-hidden="true"
-              className="pointer-events-none invisible absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap"
-            >
-              {project.clips.map((c) => (
-                <span key={c.id} className="shrink-0 px-3 py-1 font-mono text-xs">
-                  {c.name}
-                  <span className="ml-2 text-[10px]">{c.frames.length}f</span>
-                </span>
-              ))}
-              <span className="inline-block h-6 w-6 shrink-0" />
-              <span className="inline-block h-6 w-6 shrink-0" />
-              <span className="inline-block h-6 w-6 shrink-0" />
-              {project.clips.length > 1 && <span className="inline-block h-6 w-6 shrink-0" />}
-            </div>
-            {clipsOverflow ? (
-              <>
-                <Select value={clip.id} onValueChange={selectClip}>
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="Active clip"
-                    className="h-7 min-w-0 flex-1 border-zinc-800 bg-zinc-900 font-mono text-[11px]"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-64">
-                    {project.clips.map((c) => (
-                      <SelectItem key={c.id} value={c.id} className="font-mono text-[11px]">
-                        {c.name} · {c.frames.length}f
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 shrink-0 text-zinc-400"
-                      onClick={() => addClip(`clip ${project.clips.length + 1}`)}
-                      aria-label="Add clip"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>New clip</TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 shrink-0 text-zinc-400 hover:text-teal-300"
-                      onClick={() => useEditor.getState().setContactSheetOpen(true)}
-                      aria-label="Open Clips Contact Sheet"
-                    >
-                      <LayoutGrid className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Clips Contact Sheet [Shift+C]</TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 shrink-0 text-zinc-400"
-                      onClick={() => seqInputRef.current?.click()}
-                      aria-label="Import PNG sequence"
-                    >
-                      <Images className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Import PNG sequence → new clip</TooltipContent>
-                </Tooltip>
-                {project.clips.length > 1 && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 shrink-0 text-red-400/70 hover:text-red-300"
-                        onClick={() => deleteClip(clip.id)}
-                        aria-label="Delete current clip"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Delete clip</TooltipContent>
-                  </Tooltip>
-                )}
-              </>
-            ) : (
-            <div
-              ref={clipStripRef}
-              className="pixelforge-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-            >
-            {project.clips.map((c) => (
-              <div key={c.id} className="flex shrink-0 items-center">
-                {renamingClip === c.id ? (
-                  <Input
-                    autoFocus
-                    defaultValue={c.name}
-                    className="h-6 w-24 border-zinc-700 bg-zinc-900 font-mono text-xs"
-                    onBlur={(e) => {
-                      setClipProp(c.id, { name: e.target.value || c.name })
-                      setRenamingClip(null)
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                      if (e.key === 'Escape') setRenamingClip(null)
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onDoubleClick={() => setRenamingClip(c.id)}
-                    onClick={() => selectClip(c.id)}
-                    className={`rounded-t-md border-b-2 px-3 py-1 font-mono text-xs transition-colors ${
-                      c.id === clip.id
-                        ? 'border-teal-400 bg-zinc-900 text-teal-300'
-                        : 'border-transparent text-zinc-400 hover:text-zinc-300'
-                    }`}
-                    title={`${c.name} — ${c.frames.length} frames · double-click to rename`}
-                    data-clip-tab={c.id}
-                  >
-                    {c.name}
-                    <span className="ml-2 text-[10px] text-zinc-400">{c.frames.length}f</span>
-                  </button>
-                )}
-              </div>
-            ))}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6 shrink-0 text-zinc-400"
-                  onClick={() => addClip(`clip ${project.clips.length + 1}`)}
-                  aria-label="Add clip"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>New clip</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6 shrink-0 text-zinc-400 hover:text-teal-300"
-                  onClick={() => useEditor.getState().setContactSheetOpen(true)}
-                  aria-label="Open Clips Contact Sheet"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Clips Contact Sheet [Shift+C]</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6 shrink-0 text-zinc-400"
-                  onClick={() => seqInputRef.current?.click()}
-                  aria-label="Import PNG sequence"
-                >
-                  <Images className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Import PNG sequence → new clip</TooltipContent>
-            </Tooltip>
-            {project.clips.length > 1 && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-6 w-6 shrink-0 text-red-400/70 hover:text-red-300"
-                    onClick={() => deleteClip(clip.id)}
-                    aria-label="Delete current clip"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Delete clip</TooltipContent>
-              </Tooltip>
-            )}
-            </div>
-            )}
-          </div>
+          <ClipSelectorArea onImportPngSequence={handleOpenSeqInput} />
 
           <div className="flex shrink-0 items-center gap-1 pl-1">
             {/* playback state chip (Task 6 §5 visible playback state) */}
@@ -1429,19 +1486,11 @@ export function Timeline() {
                         h={project.height}
                         tick={i === frameIndex || hasLinkedLayer ? renderTick : 0}
                         playing={playing}
-                        onSelect={() => selectFrame(i)}
-                        onDragStart={() => {
-                          dragFromRef.current = i
-                        }}
-                        onDragOver={(e) => {
-                          e.preventDefault()
-                          if (dragFromRef.current != null && dropTarget !== i) setDropTarget(i)
-                        }}
-                        onDrop={() => commitDrop(i)}
-                        onDragEnd={() => {
-                          dragFromRef.current = null
-                          setDropTarget(null)
-                        }}
+                        onSelectIndex={selectFrame}
+                        onDragStartIndex={handleThumbDragStart}
+                        onDragOverIndex={handleThumbDragOver}
+                        onDropIndex={commitDrop}
+                        onDragEnd={handleThumbDragEnd}
                       />
                     </div>
                   ))

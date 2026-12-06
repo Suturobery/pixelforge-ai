@@ -31,8 +31,11 @@ async function deflate(data) {
     }
     const cs = new CompressionStream('deflate');
     const writer = cs.writable.getWriter();
+    const payload = data.buffer instanceof ArrayBuffer && data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+        ? data
+        : copyForStream(data);
     // .catch: the stream may reject asynchronously — never surface as unhandled.
-    void writer.write(copyForStream(data)).catch(() => { });
+    void writer.write(payload).catch(() => { });
     void writer.close().catch(() => { });
     const buf = await new Response(cs.readable).arrayBuffer();
     return new Uint8Array(buf);

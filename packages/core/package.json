@@ -1,6 +1,6 @@
 {
   "name": "@pixelforge/core",
-  "version": "0.9.12",
+  "version": "0.9.13",
   "private": true,
   "description": "Pure, framework-free PixelForge AI editor core: document model v2, CommandBus, tile-diff history, pixel & vector ops, Live FX, tilesets, motion composer, Aseprite import, exporters, and .pixelforgeproj persistence.",
   "main": "dist/index.js",

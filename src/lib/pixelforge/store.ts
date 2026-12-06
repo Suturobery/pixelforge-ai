@@ -330,6 +330,8 @@ export interface EditorState {
   tileSize: TileSize
   tileSnap: boolean
   tileStamp: boolean
+  /** High-contrast color for the tile-snap boundary grid overlay on the canvas. */
+  tileGridColor: string
   /** Phase 3 — active tileset stamp artwork (null = legacy solid-color tile stamp) */
   tileBrush: TileBrush | null
   /** Phase 3 — Clips Contact Sheet modal visibility */
@@ -556,6 +558,7 @@ export interface EditorState {
   setTileSize: (v: TileSize) => void
   setTileSnap: (v: boolean) => void
   setTileStamp: (v: boolean) => void
+  setTileGridColor: (c: string) => void
   setTileBrush: (b: TileBrush | null) => void
   rotateTileBrushCW: () => void
   flipTileBrushH: () => void
@@ -693,6 +696,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
   tileSize: 16,
   tileSnap: false,
   tileStamp: false,
+  tileGridColor: '#fbbf24',
   tileBrush: null,
   contactSheetOpen: false,
   tiledWrap: false,
@@ -2260,6 +2264,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
   })),
   setTileSnap: (v) => set({ tileSnap: v }),
   setTileStamp: (v) => set({ tileStamp: v }),
+  setTileGridColor: (c) => set({ tileGridColor: c }),
   setTileBrush: (b) => set({ tileBrush: b }),
   rotateTileBrushCW: () =>
     set((s) => {

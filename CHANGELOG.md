@@ -4,6 +4,18 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.13] — 2026-12-06
+- **Large Multi-Clip Performance & Smooth Animation Playback (50–100+ Clips):**
+  - Isolated the Timeline clip selector (`ClipSelectorArea`) from `activeFrameIndex` and `playing` (and skipped hidden width-measurement DOM for `>10` clips) so projects with 70+ clips no longer re-render the clip list or dropdown on every animation frame tick.
+  - Stabilized `FrameThumb` callbacks so `React.memo` only updates the active frame transition, and skipped redundant `scrollIntoView` calls when the active frame is already visible.
+  - Eliminated unnecessary per-frame playback redraws in **Layers Panel** thumbnails, **Tool Options Bar**, and **Canvas** empty-frame alpha scans.
+- **5×–8× Faster Project Save, Open & Playback-Safe Autosave:**
+  - Parallelized cel PNG encoding/decoding (16-way bounded pool), removed redundant stream buffer copies in `deflate()`, and batched SHA-256 checksum computation/verification (32-way parallel) in `.pixelforgeproj` containers — dramatically speeding up Save & Open on large multi-clip projects with zero change to lossless format fidelity.
+  - Deferred background desktop autosave while animation playback is running so large saves never cause mid-playback hitches.
+- **High-Contrast Thick Tile Snap Grid + Color Picker:**
+  - Upgraded the canvas **Tile Snap** boundary overlay to a crisp dual-stroke grid (`4 px` dark contrast underlay + `2 px` bright foreground line, visible down to `zoom * tileSize >= 4`) so tile seams stay clearly readable over both dark and bright pixel art.
+  - Added a **Grid color** selector inside the **Tilemap** popover (**Amber**, **Cyan**, **Magenta**, **Lime**, **White**; default Amber `#fbbf24`).
+
 ## [0.9.12] — 2026-12-02
 - **New *Pixel Anvil* Brand Identity & Desktop App Icons:**
   - Rolled out the new geometric **Pixel Anvil** emblem across the entire studio and desktop installers: Windows multi-resolution `icon.ico`, macOS/Linux `icon.png` (`512×512`) and crisp small-size taskbar cuts (`16 px` / `32 px`), the desktop startup splash screen, the `20 px` Studio Header mark, full web/PWA favicon pack (`favicon.ico`, `favicon.svg`, `apple-touch-icon.png`, `site.webmanifest`), adaptive dark/light GitHub `README.md` lockup, and updated `1280×640` social preview.

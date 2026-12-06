@@ -327,7 +327,9 @@ export default function Home() {
     let t: ReturnType<typeof setTimeout> | null = null
     const delay = Math.max(500, autosaveDelay)
     const run = () => {
-      if (getBus().activeStroke) {
+      // Defer background autosave during active paint strokes OR animation
+      // playback so large multi-clip archives never cause a mid-playback hitch.
+      if (getBus().activeStroke || useEditor.getState().playing) {
         t = setTimeout(run, 1000)
         return
       }
