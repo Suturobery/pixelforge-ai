@@ -61,38 +61,30 @@ const AI_BUSY_SETTLE_MS = 450
  * strobe on/off every 20–80ms while an agent draws.
  */
 function useAiBusySettled(banner: AiLiveBanner | null, paused: boolean): boolean {
-  const isBusyNow = Boolean(banner?.busy) && !paused && banner?.tone === 'live'
-  const [holdingBusy, setHoldingBusy] = useState(isBusyNow)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isLive = !paused && banner !== null && banner.tone === 'live'
+  const isBusyNow = isLive && Boolean(banner.busy)
+  const [prevBusy, setPrevBusy] = useState(isBusyNow)
+  const [inGrace, setInGrace] = useState(false)
+
+  if (isBusyNow !== prevBusy) {
+    setPrevBusy(isBusyNow)
+    if (isBusyNow) {
+      setInGrace(false)
+    } else if (isLive) {
+      setInGrace(true)
+    }
+  }
+  if (!isLive && inGrace) {
+    setInGrace(false)
+  }
 
   useEffect(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    if (paused || !banner || banner.tone !== 'live') {
-      setHoldingBusy(false)
-      return
-    }
-    if (banner.busy) {
-      setHoldingBusy(true)
-      return
-    }
-    // Tool just finished — hold active state briefly in case the next stroke
-    // arrives immediately in a multi-step drawing burst.
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null
-      setHoldingBusy(false)
-    }, AI_BUSY_SETTLE_MS)
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-        timerRef.current = null
-      }
-    }
-  }, [banner, paused])
+    if (!inGrace) return
+    const timer = setTimeout(() => setInGrace(false), AI_BUSY_SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [inGrace])
 
-  return !paused && banner !== null && banner.tone === 'live' && (isBusyNow || holdingBusy)
+  return isBusyNow || (isLive && inGrace)
 }
 
 function formatEntryTime(ms: number): string {
@@ -187,8 +179,12 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
   }, [])
 
   const renderParamsRef = useRef({ cssW, cssH, zoom, clipId, frameId, isComparingHere })
-  renderParamsRef.current = { cssW, cssH, zoom, clipId, frameId, isComparingHere }
   const kickDrawRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    renderParamsRef.current = { cssW, cssH, zoom, clipId, frameId, isComparingHere }
+    kickDrawRef.current?.()
+  }, [cssW, cssH, zoom, clipId, frameId, isComparingHere])
 
   useEffect(() => {
     if (!shouldRender) return
@@ -361,10 +357,6 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
       hideCursor()
     }
   }, [shouldRender])
-
-  useEffect(() => {
-    kickDrawRef.current?.()
-  }, [cssW, cssH, zoom, clipId, frameId, isComparingHere])
 
   if (!shouldRender) return null
 
