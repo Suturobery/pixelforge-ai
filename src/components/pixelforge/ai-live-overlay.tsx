@@ -38,6 +38,7 @@ import {
   subscribeAiActivity,
   type AiActivityEntry,
   type AiDrawPulse,
+  type AiLiveBanner,
 } from '@/lib/pixelforge/ai-live-activity'
 import { TimelapseDialog } from './timelapse-dialog'
 import { getBridgeState, subscribeBridge } from '@/lib/pixelforge/mcp-bridge'
@@ -50,6 +51,48 @@ function useAiActivity() {
 
 function useBridgeSnapshot() {
   return useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState)
+}
+
+const AI_BUSY_SETTLE_MS = 450
+
+/**
+ * Keeps the "AI actively working" visual state steady across rapid back-to-back
+ * MCP tool calls so the HUD pill buttons, ping dot, and canvas glow ring don't
+ * strobe on/off every 20–80ms while an agent draws.
+ */
+function useAiBusySettled(banner: AiLiveBanner | null, paused: boolean): boolean {
+  const isBusyNow = Boolean(banner?.busy) && !paused && banner?.tone === 'live'
+  const [holdingBusy, setHoldingBusy] = useState(isBusyNow)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    if (paused || !banner || banner.tone !== 'live') {
+      setHoldingBusy(false)
+      return
+    }
+    if (banner.busy) {
+      setHoldingBusy(true)
+      return
+    }
+    // Tool just finished — hold active state briefly in case the next stroke
+    // arrives immediately in a multi-step drawing burst.
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      setHoldingBusy(false)
+    }, AI_BUSY_SETTLE_MS)
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [banner, paused])
+
+  return !paused && banner !== null && banner.tone === 'live' && (isBusyNow || holdingBusy)
 }
 
 function formatEntryTime(ms: number): string {
@@ -80,20 +123,28 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
   clipId: string
   frameId: string
 }) {
-  const { banner, pulses, comparePreview } = useAiActivity()
+  const { banner, pulses, paused, comparePreview } = useAiActivity()
   const overlayRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const cursorRef = useRef<HTMLDivElement>(null)
+  const cursorRef = useRef<HTMLDivElement | null>(null)
   const cursorLabelRef = useRef<HTMLSpanElement>(null)
   const draggingSplitRef = useRef(false)
 
+  const setCursorNode = useCallback((el: HTMLDivElement | null) => {
+    cursorRef.current = el
+    if (el && el.dataset.aiCursorInit !== '1') {
+      el.dataset.aiCursorInit = '1'
+      el.style.opacity = '0'
+    }
+  }, [])
+
   const cssW = Math.max(1, Math.round(width * zoom))
   const cssH = Math.max(1, Math.round(height * zoom))
-  const isAiBusy = Boolean(banner?.busy)
+  const isAiActive = useAiBusySettled(banner, paused)
 
-  const visiblePulses = useMemo(
+  const hasVisiblePulses = useMemo(
     () =>
-      pulses.filter(
+      pulses.some(
         (p) => !p.clipId || (p.clipId === clipId && (!p.frameId || p.frameId === frameId)),
       ),
     [pulses, clipId, frameId],
@@ -104,6 +155,7 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
     comparePreview.clipId === clipId &&
     comparePreview.frameId === frameId
   const isWipeMode = isComparingHere && comparePreview.mode === 'wipe'
+  const shouldRender = hasVisiblePulses || isComparingHere || isAiActive
 
   // Allow Escape or Left/Right arrows while Wipe Slider is active
   useEffect(() => {
@@ -134,20 +186,15 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
     setAiCompareSplitRatio((clientX - r.left) / r.width)
   }, [])
 
+  const renderParamsRef = useRef({ cssW, cssH, zoom, clipId, frameId, isComparingHere })
+  renderParamsRef.current = { cssW, cssH, zoom, clipId, frameId, isComparingHere }
+  const kickDrawRef = useRef<(() => void) | null>(null)
+
   useEffect(() => {
-    const cv = canvasRef.current
-    if (!cv) return
-    const ctx = cv.getContext('2d')
-    if (!ctx) return
+    if (!shouldRender) return
 
     const hideCursor = () => {
       if (cursorRef.current) cursorRef.current.style.opacity = '0'
-    }
-
-    if (visiblePulses.length === 0 || isComparingHere) {
-      ctx.clearRect(0, 0, cv.width, cv.height)
-      hideCursor()
-      return
     }
 
     const reducedMotion =
@@ -155,27 +202,53 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
     let raf = 0
+
     const draw = () => {
+      raf = 0
+      const cv = canvasRef.current
+      if (!cv) return
+      const ctx = cv.getContext('2d')
+      if (!ctx) return
+
+      const {
+        cssW: w,
+        cssH: h,
+        zoom: z,
+        clipId: activeClipId,
+        frameId: activeFrameId,
+        isComparingHere: comparing,
+      } = renderParamsRef.current
+
+      if (comparing) {
+        ctx.clearRect(0, 0, cv.width, cv.height)
+        hideCursor()
+        return
+      }
+
+      const snapPulses = getAiActivitySnapshot().pulses
       const now = Date.now()
       const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
       // Cap backing store to <= 2048px per axis so zooming a 256×256 canvas to 64×
       // never exceeds browser GPU texture limits (~16 MB max vs 4.29 GB).
-      const maxDim = Math.max(1, cssW, cssH)
+      const maxDim = Math.max(1, w, h)
       const backingScale = Math.min(dpr, 2048 / maxDim)
-      const targetW = Math.max(1, Math.round(cssW * backingScale))
-      const targetH = Math.max(1, Math.round(cssH * backingScale))
+      const targetW = Math.max(1, Math.round(w * backingScale))
+      const targetH = Math.max(1, Math.round(h * backingScale))
       if (cv.width !== targetW || cv.height !== targetH) {
         cv.width = targetW
         cv.height = targetH
       }
 
       ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0)
-      ctx.clearRect(0, 0, cssW, cssH)
+      ctx.clearRect(0, 0, w, h)
 
       let anyAlive = false
       let leadCursor: { x: number; y: number; clientName: string; opacity: number } | null = null
 
-      for (const pulse of visiblePulses as readonly AiDrawPulse[]) {
+      for (const pulse of snapPulses as readonly AiDrawPulse[]) {
+        if (pulse.clipId && (pulse.clipId !== activeClipId || (pulse.frameId && pulse.frameId !== activeFrameId))) {
+          continue
+        }
         const elapsed = now - pulse.startedAt
         if (elapsed >= pulse.durationMs) continue
         anyAlive = true
@@ -187,10 +260,10 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
 
         // 1. Subtle glowing corner brackets around the edited region
         if (pulse.bbox) {
-          const bx = pulse.bbox.x * zoom
-          const by = pulse.bbox.y * zoom
-          const bw = pulse.bbox.w * zoom
-          const bh = pulse.bbox.h * zoom
+          const bx = pulse.bbox.x * z
+          const by = pulse.bbox.y * z
+          const bw = pulse.bbox.w * z
+          const bh = pulse.bbox.h * z
           const arm = Math.max(4, Math.min(12, Math.min(bw, bh) * 0.35))
           ctx.save()
           if (pulse.highlightOnly) {
@@ -222,7 +295,7 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
           const headIdx = Math.min(pts.length - 1, Math.floor(sweep * pts.length))
           const tailLen = Math.max(12, Math.min(140, Math.ceil(pts.length * 0.28)))
           const startIdx = reducedMotion ? 0 : Math.max(0, headIdx - tailLen)
-          const cellSize = Math.max(1, zoom)
+          const cellSize = Math.max(1, z)
 
           for (let i = startIdx; i <= headIdx; i++) {
             const p = pts[i]!
@@ -232,14 +305,14 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
               local > 0.88 && !reducedMotion
                 ? `rgba(204, 251, 241, ${Math.min(0.95, alpha * 1.35).toFixed(3)})`
                 : `rgba(45, 212, 191, ${alpha.toFixed(3)})`
-            ctx.fillRect(p.x * zoom, p.y * zoom, cellSize, cellSize)
+            ctx.fillRect(p.x * z, p.y * z, cellSize, cellSize)
           }
 
           if (!reducedMotion) {
             const head = pts[headIdx]!
             leadCursor = {
-              x: (head.x + 0.5) * zoom,
-              y: (head.y + 0.5) * zoom,
+              x: (head.x + 0.5) * z,
+              y: (head.y + 0.5) * z,
               clientName: pulse.clientName,
               opacity: fade,
             }
@@ -262,19 +335,38 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
       if (anyAlive) {
         raf = requestAnimationFrame(draw)
       } else {
-        ctx.clearRect(0, 0, cssW, cssH)
+        ctx.clearRect(0, 0, w, h)
         hideCursor()
       }
     }
 
-    raf = requestAnimationFrame(draw)
+    const kick = () => {
+      // Keep an active 60fps loop uninterrupted so new pulses and status updates
+      // never cancel rAF or flash the cursor/name badge to opacity 0 between frames.
+      if (raf !== 0) return
+      draw()
+    }
+
+    kickDrawRef.current = kick
+    kick()
+    const unsub = subscribeAiActivity(kick)
+
     return () => {
-      cancelAnimationFrame(raf)
+      kickDrawRef.current = null
+      unsub()
+      if (raf !== 0) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      }
       hideCursor()
     }
-  }, [visiblePulses, isComparingHere, cssW, cssH, zoom])
+  }, [shouldRender])
 
-  if (visiblePulses.length === 0 && !isComparingHere && !isAiBusy) return null
+  useEffect(() => {
+    kickDrawRef.current?.()
+  }, [cssW, cssH, zoom, clipId, frameId, isComparingHere])
+
+  if (!shouldRender) return null
 
   return (
     <div
@@ -282,8 +374,8 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
       data-ai-live-wipe={isWipeMode ? 'true' : undefined}
       className="pointer-events-none absolute inset-0 z-20 overflow-visible"
     >
-      {isAiBusy && !isComparingHere && (
-        <div className="absolute inset-0 animate-pulse rounded-md ring-2 ring-teal-400/75 shadow-[0_0_24px_rgba(45,212,191,0.35)]" />
+      {isAiActive && !isComparingHere && (
+        <div className="absolute inset-0 rounded-md ring-2 ring-teal-400/75 shadow-[0_0_24px_rgba(45,212,191,0.35)] transition-opacity duration-200" />
       )}
       {isComparingHere && !isWipeMode && (
         <div className="absolute left-1.5 top-1.5 rounded bg-amber-500/95 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-zinc-950 shadow">
@@ -362,7 +454,7 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
         className="absolute left-0 top-0"
         style={{ width: cssW, height: cssH }}
       />
-      <div ref={cursorRef} className="absolute left-0 top-0" style={{ opacity: 0 }}>
+      <div ref={setCursorNode} className="pointer-events-none absolute left-0 top-0 will-change-transform">
         {/* Crisp AI brush cursor */}
         <svg
           width="16"
@@ -378,7 +470,7 @@ export const AiLiveCanvasOverlay = memo(function AiLiveCanvasOverlay({
             strokeLinejoin="round"
           />
         </svg>
-        <span className="-mt-1 ml-2.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-teal-400/50 bg-zinc-950/90 px-1.5 py-0.5 font-mono text-[9px] font-medium text-teal-200 shadow-lg backdrop-blur">
+        <span className="-mt-1 ml-2.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-teal-400/50 bg-zinc-950/95 px-1.5 py-0.5 font-mono text-[9px] font-medium text-teal-200 shadow-lg">
           <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />
           <span ref={cursorLabelRef} />
         </span>
@@ -402,6 +494,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
   const [timelapseOpen, setTimelapseOpen] = useState(false)
   const hudRef = useRef<HTMLDivElement>(null)
 
+  const isAiActive = useAiBusySettled(banner, paused)
   const connectedAgents =
     bridge.status === 'connected' ? (bridge.server?.clientsConnected ?? 0) : 0
 
@@ -515,7 +608,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
       >
         {/* Status dot */}
         <span className="relative flex h-2 w-2 shrink-0">
-          {banner?.busy && !paused && (
+          {isAiActive && (
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-teal-400 opacity-75" />
           )}
           <span
@@ -556,7 +649,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
             <span className="max-w-[180px] truncate text-zinc-300 sm:max-w-[260px]">
               {banner.label}
             </span>
-            {banner.totalChanged && banner.totalChanged > 0 ? (
+            {!isAiActive && banner.totalChanged && banner.totalChanged > 0 ? (
               <span className="shrink-0 rounded bg-teal-500/15 px-1 py-0.5 text-[9px] text-teal-300">
                 +{banner.totalChanged} px
               </span>
@@ -587,7 +680,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
         )}
 
         {/* Quick Jump button when AI edited another clip/frame while auto-follow is OFF */}
-        {banner?.offView && banner.clipId && !banner.busy && (
+        {banner?.offView && banner.clipId && !isAiActive && (
           <button
             type="button"
             onClick={() => {
@@ -603,7 +696,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
         )}
 
         {/* Quick Hold-to-Compare + Interactive Wipe Slider on latest visual edit */}
-        {canCompareFeatured && featuredEntry && !banner?.busy && (
+        {canCompareFeatured && featuredEntry && !isAiActive && (
           <>
             <button
               type="button"
@@ -639,7 +732,7 @@ export const AiLiveStatusPill = memo(function AiLiveStatusPill() {
         )}
 
         {/* Quick 1-click Undo for latest AI step */}
-        {featuredUndoSteps !== null && !banner?.busy && (
+        {featuredUndoSteps !== null && !isAiActive && (
           <button
             type="button"
             onClick={() => runUndoSteps(featuredUndoSteps)}

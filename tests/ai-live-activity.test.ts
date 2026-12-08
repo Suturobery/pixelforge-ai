@@ -296,4 +296,23 @@ describe('Live AI Artist Activity Overlay & Co-Pilot HUD', () => {
 
     resetAiActivityForTests()
   })
+
+  test('pulses array reference stays stable across non-pulse status updates so overlay cursor never flickers', async () => {
+    resetAiActivityForTests()
+    useEditor.getState().newProject(createProject({ name: 'StabilityTest', width: 16, height: 16 }))
+
+    await executeMcpTool(
+      'fill_rect',
+      { from: { x: 2, y: 2 }, to: { x: 5, y: 5 }, color: '#14b8a6', filled: true },
+      ctx,
+    )
+    const pulsesAfterDraw = getAiActivitySnapshot().pulses
+    expect(pulsesAfterDraw.length).toBe(1)
+
+    // Read-only status updates (begin/end banner without new pulses) must keep the same pulses array ref
+    await executeMcpTool('get_project_state', {}, { ...ctx, tier: 'L0' })
+    expect(getAiActivitySnapshot().pulses).toBe(pulsesAfterDraw)
+
+    resetAiActivityForTests()
+  })
 })

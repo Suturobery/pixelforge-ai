@@ -148,10 +148,15 @@ let bannerClearTimer: ReturnType<typeof setTimeout> | null = null
 let lastBusyNoticeAt = 0
 const listeners = new Set<() => void>()
 
+let cachedPulses: readonly AiDrawPulse[] = []
+let cachedFeed: readonly AiActivityEntry[] = []
+let pulsesDirty = false
+let feedDirty = false
+
 let cachedSnapshot: AiLiveSnapshot = {
   banner: null,
-  pulses: [],
-  feed: [],
+  pulses: cachedPulses,
+  feed: cachedFeed,
   paused: false,
   autoFollow: true,
   comparePreview: null,
@@ -159,14 +164,26 @@ let cachedSnapshot: AiLiveSnapshot = {
 
 function notify(): void {
   const now = Date.now()
-  activePulses = activePulses.filter((p) => now - p.startedAt < p.durationMs + 250)
+  const filteredPulses = activePulses.filter((p) => now - p.startedAt < p.durationMs + 250)
+  if (filteredPulses.length !== activePulses.length) {
+    activePulses = filteredPulses
+    pulsesDirty = true
+  }
   if (activeBanner && !activeBanner.busy && now >= activeBanner.expiresAt) {
     activeBanner = null
   }
+  if (pulsesDirty) {
+    cachedPulses = activePulses.slice()
+    pulsesDirty = false
+  }
+  if (feedDirty) {
+    cachedFeed = activityFeed.slice()
+    feedDirty = false
+  }
   cachedSnapshot = {
     banner: activeBanner ? { ...activeBanner } : null,
-    pulses: activePulses.slice(),
-    feed: activityFeed.slice(),
+    pulses: cachedPulses,
+    feed: cachedFeed,
     paused: aiPaused,
     autoFollow: aiAutoFollow,
     comparePreview: activeCompare ? { ...activeCompare } : null,
@@ -297,6 +314,7 @@ export function setAiCompareSplitRatio(splitRatio: number): void {
 
 export function clearAiActivityFeed(): void {
   activityFeed = []
+  feedDirty = true
   activeCompare = null
   notify()
 }
@@ -311,6 +329,7 @@ export function finishActiveReveals(): void {
   for (const p of activePulses) {
     if (p.reveal) {
       p.reveal = undefined
+      pulsesDirty = true
       changed = true
     }
   }
@@ -410,6 +429,7 @@ export function emitAiDrawPulse(input: {
     highlightOnly: input.highlightOnly,
   }
   activePulses = [...activePulses.slice(-(MAX_ACTIVE_PULSES - 1)), pulse]
+  pulsesDirty = true
   notify()
 }
 
@@ -494,6 +514,7 @@ export function recordAiActivityEntry(input: {
     compare: input.compare,
   }
   activityFeed = [entry, ...activityFeed].slice(0, MAX_FEED_ENTRIES)
+  feedDirty = true
   // Keep raw RGBA before-buffers only on the newest visual entries to keep RAM tiny
   let compareKept = 0
   for (const item of activityFeed) {
@@ -552,7 +573,10 @@ export function notifyAiHistoryChanged(
       }
     }
   }
-  if (changed) notify()
+  if (changed) {
+    feedDirty = true
+    notify()
+  }
 }
 
 /**
@@ -618,14 +642,18 @@ export function resetAiActivityForTests(): void {
   activeBanner = null
   activePulses = []
   activityFeed = []
+  cachedPulses = []
+  cachedFeed = []
+  pulsesDirty = false
+  feedDirty = false
   aiPaused = false
   aiAutoFollow = true
   activeCompare = null
   lastBusyNoticeAt = 0
   cachedSnapshot = {
     banner: null,
-    pulses: [],
-    feed: [],
+    pulses: cachedPulses,
+    feed: cachedFeed,
     paused: false,
     autoFollow: true,
     comparePreview: null,
