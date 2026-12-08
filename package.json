@@ -1,6 +1,6 @@
 {
   "name": "pixelforge-editor",
-  "version": "0.9.13",
+  "version": "0.9.14",
   "description": "PixelForge AI — Local-first pixel art, animation, tileset & VFX studio with a live AI Co-Pilot over MCP.",
   "private": true,
   "scripts": {

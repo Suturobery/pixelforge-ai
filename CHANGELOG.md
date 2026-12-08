@@ -4,6 +4,12 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.14] — 2026-12-08
+- **Live AI Co-Pilot Overlay Flicker Fix:**
+  - Eliminated flickering on the live AI canvas cursor, agent name badge (e.g. `Antigravity`, `Cursor`, `Claude Code`), and top AI Live HUD pill while an AI agent draws in rapid bursts.
+  - Stabilized `pulses` and `feed` snapshot array references across non-pulse status updates (`src/lib/pixelforge/ai-live-activity.ts`) so the canvas overlay no longer resets its animation loop or flashes to `opacity: 0` on every tool event.
+  - Added a `450 ms` busy-settle hold (`useAiBusySettled`) in `src/components/pixelforge/ai-live-overlay.tsx` so the HUD status pill, ping indicator, and canvas glow ring stay rock-steady across back-to-back MCP drawing calls.
+
 ## [0.9.13] — 2026-12-06
 - **Large Multi-Clip Performance & Smooth Animation Playback (50–100+ Clips):**
   - Isolated the Timeline clip selector (`ClipSelectorArea`) from `activeFrameIndex` and `playing` (and skipped hidden width-measurement DOM for `>10` clips) so projects with 70+ clips no longer re-render the clip list or dropdown on every animation frame tick.

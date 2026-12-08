@@ -2,7 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SCHEMA_VERSION = exports.CORE_VERSION = void 0;
 /** Version of the @pixelforge/core package. */
-exports.CORE_VERSION = '0.9.13';
+exports.CORE_VERSION = '0.9.14';
 /**
  * Serialized project schema version targeted by this build (v3.1 §6):
  * v2 = per-clip layer stack + per-frame cel objects + parts + trash.
