@@ -24,7 +24,9 @@ import { Slider } from '@/components/ui/slider'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -58,7 +60,9 @@ import {
   ClipboardPaste,
   Tag,
   LayoutGrid,
+  Folder,
 } from 'lucide-react'
+import { groupClips, listClipGroups, resolveClipGroup } from '@/lib/pixelforge/clip-groups'
 import { composeFrameRgba } from '@pixelforge/core'
 import type { Clip, Frame, Layer } from '@/lib/pixelforge/types'
 
@@ -709,6 +713,8 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
   const setClipProp = useEditor((s) => s.setClipProp)
 
   const [renamingClip, setRenamingClip] = useState<string | null>(null)
+  const [groupPopoverOpen, setGroupPopoverOpen] = useState(false)
+  const [groupDraft, setGroupDraft] = useState('')
   const clipAreaRef = useRef<HTMLDivElement>(null)
   const clipMeasureRef = useRef<HTMLDivElement>(null)
   const clipStripRef = useRef<HTMLDivElement>(null)
@@ -717,6 +723,10 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
   const forceOverflow = clips.length > MANY_CLIPS_OVERFLOW_THRESHOLD
   const clipsOverflow = forceOverflow || measuredOverflow
   const activeClip = clips.find((c) => c.id === activeClipId) ?? clips[0]
+  const existingGroups = useMemo(() => listClipGroups(clips), [clips])
+  const groupedBuckets = useMemo(() => groupClips(clips), [clips])
+  const hasAnyGroup = existingGroups.length > 0
+  const activeGroup = activeClip ? resolveClipGroup(activeClip) : ''
 
   useEffect(() => {
     if (clipsOverflow) return
@@ -751,6 +761,95 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
 
   if (!activeClip) return null
 
+  const applyClipGroup = (nextGroup: string) => {
+    setClipProp(activeClip.id, { group: nextGroup.trim() })
+    setGroupPopoverOpen(false)
+  }
+
+  const groupPopover = (
+    <Popover
+      open={groupPopoverOpen}
+      onOpenChange={(nextOpen) => {
+        setGroupPopoverOpen(nextOpen)
+        if (nextOpen) setGroupDraft(activeClip.group ?? activeGroup)
+      }}
+    >
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={`h-6 w-6 shrink-0 ${
+                activeGroup ? 'bg-teal-500/15 text-teal-300' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+              aria-label={activeGroup ? `Clip group: ${activeGroup}` : 'Assign clip group'}
+            >
+              <Folder className="h-3.5 w-3.5" />
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>
+          {activeGroup ? `Group: ${activeGroup} (click to change)` : 'Assign clip to a group/folder'}
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent align="start" side="top" className="w-60 space-y-2 border-zinc-800 bg-zinc-950 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            Clip Group
+          </span>
+          <span className="truncate font-mono text-[10px] text-zinc-500">{activeClip.name}</span>
+        </div>
+        <form
+          className="flex items-center gap-1"
+          onSubmit={(e) => {
+            e.preventDefault()
+            applyClipGroup(groupDraft)
+          }}
+        >
+          <Input
+            value={groupDraft}
+            onChange={(e) => setGroupDraft(e.target.value)}
+            placeholder="e.g. Hero, Enemies, Props"
+            maxLength={64}
+            aria-label="Clip group name"
+            className="h-7 border-zinc-800 bg-zinc-900 font-mono text-[11px] text-zinc-100"
+          />
+          <Button type="submit" size="sm" variant="secondary" className="h-7 shrink-0 px-2 font-mono text-[10px]">
+            Set
+          </Button>
+        </form>
+        {existingGroups.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-0.5">
+            {existingGroups.map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => applyClipGroup(g)}
+                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                  activeGroup === g
+                    ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
+                    : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-white'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+        )}
+        {activeGroup && (
+          <button
+            type="button"
+            onClick={() => applyClipGroup('')}
+            className="w-full rounded border border-zinc-800 bg-zinc-900/60 py-1 font-mono text-[10px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+          >
+            Remove from group
+          </button>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+
   return (
     <div ref={clipAreaRef} className="relative flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
       {/* Only mount the hidden width-measurement mirror for small clip counts;
@@ -770,6 +869,7 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
           <span className="inline-block h-6 w-6 shrink-0" />
           <span className="inline-block h-6 w-6 shrink-0" />
           <span className="inline-block h-6 w-6 shrink-0" />
+          <span className="inline-block h-6 w-6 shrink-0" />
           {clips.length > 1 && <span className="inline-block h-6 w-6 shrink-0" />}
         </div>
       )}
@@ -783,14 +883,28 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="max-h-64">
-              {clips.map((c) => (
-                <SelectItem key={c.id} value={c.id} className="font-mono text-[11px]">
-                  {c.name} · {c.frames.length}f
-                </SelectItem>
-              ))}
+            <SelectContent className="max-h-72">
+              {hasAnyGroup
+                ? groupedBuckets.map((bucket) => (
+                    <SelectGroup key={bucket.group || '__ungrouped__'}>
+                      <SelectLabel className="font-mono text-[10px] uppercase tracking-wider text-teal-400/80">
+                        {bucket.label} ({bucket.clips.length})
+                      </SelectLabel>
+                      {bucket.clips.map((c) => (
+                        <SelectItem key={c.id} value={c.id} className="font-mono text-[11px]">
+                          {c.name} · {c.frames.length}f
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))
+                : clips.map((c) => (
+                    <SelectItem key={c.id} value={c.id} className="font-mono text-[11px]">
+                      {c.name} · {c.frames.length}f
+                    </SelectItem>
+                  ))}
             </SelectContent>
           </Select>
+          {groupPopover}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -890,6 +1004,7 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
               )}
             </div>
           ))}
+          {groupPopover}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button

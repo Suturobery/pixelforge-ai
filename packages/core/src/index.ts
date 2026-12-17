@@ -563,6 +563,7 @@ export {
 export {
   assertSafeEntryName,
   zipRead,
+  zipVerify,
   zipWrite,
   type ZipArchive,
   type ZipEntry,
@@ -592,6 +593,7 @@ export {
   FORMAT_VERSION,
   buildPixelforgeproj,
   readPixelforgeproj,
+  verifyPixelforgeprojBytes,
   type BuiltContainer,
   type BuildContainerOptions,
   type ManifestJson,

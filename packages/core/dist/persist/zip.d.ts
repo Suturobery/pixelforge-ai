@@ -23,8 +23,19 @@ export interface ZipArchive {
     names: string[];
     get(name: string): Uint8Array | undefined;
     has(name: string): boolean;
+    /** True when loaded by recovering a legacy archive whose 16-bit EOCD count overflowed. */
+    recoveredOverflow?: boolean;
 }
 export declare function zipRead(bytes: Uint8Array): Promise<ZipArchive>;
+/**
+ * Synchronous zero-copy integrity verification for freshly written STORE ZIP archives.
+ * Validates EOCD/ZIP64 headers, central directory count, local headers, CRCs, and that
+ * every expected entry name is reachable — catching overflow or truncation before rename.
+ */
+export declare function zipVerify(bytes: Uint8Array, expectedNames?: Iterable<string>): {
+    entryCount: number;
+    isZip64: boolean;
+};
 /** Encode arbitrary bytes as a reference string for JSON transport (base64). */
 export declare const bytesToRef: typeof base64Encode;
 /** Decode a base64 reference produced by bytesToRef. */

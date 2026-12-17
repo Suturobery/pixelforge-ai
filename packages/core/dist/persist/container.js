@@ -16,6 +16,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FORMAT_VERSION = void 0;
 exports.buildPixelforgeproj = buildPixelforgeproj;
+exports.verifyPixelforgeprojBytes = verifyPixelforgeprojBytes;
 exports.readPixelforgeproj = readPixelforgeproj;
 const version_1 = require("../version");
 const errors_1 = require("./errors");
@@ -57,12 +58,23 @@ async function buildPixelforgeproj(opts) {
     const entries = [
         { name: paths_1.MANIFEST_ENTRY, data: manifestBytes },
         { name: paths_1.PROJECT_ENTRY, data: projectBytes },
-        ...[...opts.celPngs.entries()].map(([name, data]) => ({ name, data })),
-        ...(journalLines.length > 0
-            ? [{ name: paths_1.JOURNAL_ENTRY, data: new TextEncoder().encode(journalLines.join('\n') + '\n') }]
-            : []),
     ];
+    for (const [name, data] of opts.celPngs) {
+        entries.push({ name, data });
+    }
+    if (journalLines.length > 0) {
+        entries.push({ name: paths_1.JOURNAL_ENTRY, data: new TextEncoder().encode(journalLines.join('\n') + '\n') });
+    }
     return { bytes: (0, zip_1.zipWrite)(entries), manifest, projectJson: opts.projectJson };
+}
+/**
+ * Validate a freshly built `.pixelforgeproj` byte blob before writing/renaming
+ * over the user's file: verifies ZIP/ZIP64 structure, entry CRCs, and that
+ * manifest.json, project.json, and every declared checksum entry are reachable.
+ */
+function verifyPixelforgeprojBytes(bytes, manifest) {
+    const expectedNames = [paths_1.MANIFEST_ENTRY, ...Object.keys(manifest.checksums)];
+    return (0, zip_1.zipVerify)(bytes, expectedNames);
 }
 /**
  * Parse + verify a .pixelforgeproj byte blob. Throws PersistError with a
@@ -137,5 +149,6 @@ async function readPixelforgeproj(bytes) {
         projectJson,
         celBytes: (src) => archive.get(src),
         journalLines,
+        recoveredOverflow: Boolean(archive.recoveredOverflow),
     };
 }

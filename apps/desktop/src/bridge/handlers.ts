@@ -465,7 +465,20 @@ export function registerBridgeHandlers(logger: Logger): void {
   ipcMain.handle('pf:fs-rename', async (_event, rawFrom: unknown, rawTo: unknown): Promise<void> => {
     const from = await assertAllowed(rawFrom);
     const to = await assertAllowed(rawTo);
-    await fsp.rename(from, to);
+    // Windows Defender / search indexer can briefly lock a freshly written large .tmp file.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fsp.rename(from, to);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (attempt < 3 && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+          await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+    }
   });
 
   ipcMain.handle('pf:fs-unlink', async (_event, raw: unknown): Promise<void> => {

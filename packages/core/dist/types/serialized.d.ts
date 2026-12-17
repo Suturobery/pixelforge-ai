@@ -50,6 +50,8 @@ export interface SerializedTagV2 {
 export interface SerializedClipV2 {
     id: string;
     name: string;
+    /** Optional organizational group/folder name; omitted when ungrouped. */
+    group?: string;
     fps: number;
     loop: boolean;
     loopMode: LoopMode;

@@ -26,6 +26,7 @@ interface ClipSetPropsPayload {
     clipId: string;
     patch: {
         name?: string;
+        group?: string;
         fps?: number;
         loop?: boolean;
         loopMode?: LoopMode;

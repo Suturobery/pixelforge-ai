@@ -116,6 +116,9 @@ function validateClip(clip, path, index, add, clipIds, opts = {}) {
     if (typeof c.name !== 'string' || c.name.length === 0 || c.name.length > 120) {
         add(`${path}.name`, 'must be a non-empty string');
     }
+    if (c.group !== undefined && (typeof c.group !== 'string' || c.group.length > 64)) {
+        add(`${path}.group`, 'must be a string (≤64 chars)');
+    }
     if (typeof c.fps !== 'number' || !Number.isInteger(c.fps) || c.fps < 1 || c.fps > 60) {
         add(`${path}.fps`, 'must be an integer in 1..60');
     }

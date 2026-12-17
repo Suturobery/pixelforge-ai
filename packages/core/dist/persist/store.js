@@ -101,7 +101,26 @@ async function buildArchive(project, opts = {}) {
         now: opts.now,
         appVersion: opts.appVersion,
     });
+    // Verify the built ZIP/ZIP64 container structure, CRCs, and manifest entries before disk writes.
+    (0, container_1.verifyPixelforgeprojBytes)(built.bytes, built.manifest);
     return { bytes: built.bytes, manifest: built.manifest, records };
+}
+/** Write bytes to `<target>.tmp`, verify temp file size, then atomically rename over `<target>`. */
+async function writeAndVerifyAtomic(fs, target, bytes) {
+    const tmp = tmpPathFor(target);
+    try {
+        await fsCall('write', tmp, () => fs.writeFile(tmp, bytes));
+    }
+    catch (err) {
+        await fs.unlink(tmp).catch(() => { });
+        throw err;
+    }
+    const st = await fsCall('stat', tmp, () => fs.stat(tmp));
+    if (!st || st.size !== bytes.length) {
+        await fs.unlink(tmp).catch(() => { });
+        throw new errors_1.PersistError('FS_ERROR', st ? `temp file size mismatch (${st.size} != ${bytes.length}) for "${target}"` : `temp file missing after write for "${target}"`, { entry: tmp });
+    }
+    await fsCall('rename', tmp, () => fs.rename(tmp, target));
 }
 /**
  * Atomic save with backup rotation. The document is serialized first so a
@@ -113,9 +132,7 @@ async function savePixelforgeproj(fs, path, project, opts = {}) {
     if (!opts.noBackup && (opts.keepBackups ?? 5) > 0 && (await fsCall('exists', path, () => fs.exists(path)))) {
         backupPath = await createBackup(fs, path, { keep: opts.keepBackups ?? 5, now: opts.now });
     }
-    const tmp = tmpPathFor(path);
-    await fsCall('write', tmp, () => fs.writeFile(tmp, bytes));
-    await fsCall('rename', tmp, () => fs.rename(tmp, path));
+    await writeAndVerifyAtomic(fs, path, bytes);
     // Sidecar journal mirrors the embedded ring (recovery source for commands
     // issued AFTER this save).
     const sidecar = journalPathFor(path);
@@ -131,9 +148,7 @@ async function savePixelforgeproj(fs, path, project, opts = {}) {
 async function saveAutosave(fs, path, project, opts = {}) {
     const target = autosavePathFor(path);
     const { bytes, manifest } = await buildArchive(project, opts);
-    const tmp = tmpPathFor(target);
-    await fsCall('write', tmp, () => fs.writeFile(tmp, bytes));
-    await fsCall('rename', tmp, () => fs.rename(tmp, target));
+    await writeAndVerifyAtomic(fs, target, bytes);
     return { bytes: bytes.length, manifest };
 }
 // ---------------------------------------------------------------------------
@@ -175,7 +190,7 @@ async function listBackups(fs, path) {
         .sort();
 }
 /** Inspect a project file's recovery state without decoding cels twice. */
-async function inspectRecovery(fs, path) {
+async function inspectRecovery(fs, path, opts = {}) {
     const mainExists = await fsCall('exists', path, () => fs.exists(path));
     const autosavePath = autosavePathFor(path);
     const autosaveExists = await fsCall('exists', autosavePath, () => fs.exists(autosavePath));
@@ -188,8 +203,8 @@ async function inspectRecovery(fs, path) {
         const raw = await fsCall('read', sidecarPath, () => fs.readFile(sidecarPath));
         const parsed = (0, journal_1.linesToRecords)(new TextDecoder().decode(raw).split('\n'));
         sidecarCorruptLines = parsed.corruptLines;
-        let horizon = 0;
-        if (mainExists) {
+        let horizon = opts.knownJournalSeq ?? 0;
+        if (opts.knownJournalSeq === undefined && mainExists) {
             try {
                 const bytes = await fsCall('read', path, () => fs.readFile(path));
                 const container = await (0, container_1.readPixelforgeproj)(bytes);
@@ -226,8 +241,12 @@ async function loadPixelforgeproj(fs, path, opts = {}) {
         (0, schema_1.validateSerializedProjectV2OrThrow)(container.projectJson);
     }
     const project = await (0, serialize_1.projectFromSerialized)(container.projectJson, container.celBytes, { id: opts.id ?? null });
-    const recovery = await inspectRecovery(fs, path);
+    const recovery = await inspectRecovery(fs, path, { knownJournalSeq: container.manifest.journalSeq });
     const warnings = [];
+    if (container.recoveredOverflow) {
+        const entryCount = Object.keys(container.manifest.checksums ?? {}).length + 1;
+        warnings.push(`recovered legacy archive (${entryCount} entries; 16-bit ZIP header overflow) — save to upgrade to ZIP64`);
+    }
     if (recovery.pendingRecords.length > 0) {
         warnings.push(`journal holds ${recovery.pendingRecords.length} command(s) newer than the file — replay available`);
     }
@@ -242,6 +261,7 @@ async function loadPixelforgeproj(fs, path, opts = {}) {
         manifest: container.manifest,
         warnings,
         recovery,
+        recoveredOverflow: container.recoveredOverflow,
         replayPending: () => {
             const result = (0, journal_1.replayJournal)(project, recovery.pendingRecords);
             recovery.pendingRecords = [];

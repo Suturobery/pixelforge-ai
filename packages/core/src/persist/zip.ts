@@ -18,6 +18,11 @@ import { PersistError } from './errors';
 const LFH_SIG = 0x04034b50;
 const CDH_SIG = 0x02014b50;
 const EOCD_SIG = 0x06054b50;
+const ZIP64_END = 0x06064b50;
+const ZIP64_LOCATOR = 0x07064b50;
+const ZIP64_EXTRA_ID = 0x0001;
+const COUNT_LIMIT = 0xffff;
+const SIZE32_LIMIT = 0xffffffff;
 const UTF8_FLAG = 0x0800;
 const METHOD_STORE = 0;
 const METHOD_DEFLATE = 8;
@@ -61,6 +66,7 @@ export function zipWrite(entries: ZipEntry[]): Uint8Array {
     seen.add(entry.name);
 
     const nameBytes = enc.encode(entry.name);
+    if (nameBytes.length > 0xffff) throw new PersistError('ENCODE_FAILED', 'ZIP entry name too long');
     const crc = crc32(entry.data);
     const size = entry.data.length;
 
@@ -100,26 +106,48 @@ export function zipWrite(entries: ZipEntry[]): Uint8Array {
   }
 
   const centralSize = centrals.reduce((n, c) => n + c.length, 0);
-  const eocd = new Uint8Array(22);
-  const ev = new DataView(eocd.buffer);
+  // Many tiny cels can exhaust the entry count well before the 32-bit byte offsets.
+  if (offset + centralSize >= SIZE32_LIMIT) throw new PersistError('ENCODE_FAILED', 'ZIP exceeds 32-bit offsets');
+  const large = entries.length >= COUNT_LIMIT;
+  const footer = new Uint8Array(large ? 56 + 20 + 22 : 22);
+  if (large) {
+    const zip64 = new DataView(footer.buffer);
+    zip64.setUint32(0, ZIP64_END, true);
+    zip64.setBigUint64(4, BigInt(44), true);
+    zip64.setUint16(12, 45, true);
+    zip64.setUint16(14, 45, true);
+    zip64.setBigUint64(24, BigInt(entries.length), true);
+    zip64.setBigUint64(32, BigInt(entries.length), true);
+    zip64.setBigUint64(40, BigInt(centralSize), true);
+    zip64.setBigUint64(48, BigInt(offset), true);
+    zip64.setUint32(56, ZIP64_LOCATOR, true);
+    zip64.setBigUint64(64, BigInt(offset + centralSize), true);
+    zip64.setUint32(72, 1, true);
+  }
+  const ev = new DataView(footer.buffer, footer.length - 22);
   ev.setUint32(0, EOCD_SIG, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
+  ev.setUint16(8, Math.min(entries.length, COUNT_LIMIT), true);
+  ev.setUint16(10, Math.min(entries.length, COUNT_LIMIT), true);
   ev.setUint32(12, centralSize, true);
   ev.setUint32(16, offset, true); // central dir offset
 
-  const total = offset + centralSize + 22;
+  const total = offset + centralSize + footer.length;
   const out = new Uint8Array(total);
   let off = 0;
-  for (const part of [...locals, ...centrals, eocd]) {
+  for (const part of locals) {
     out.set(part, off);
     off += part.length;
   }
+  for (const part of centrals) {
+    out.set(part, off);
+    off += part.length;
+  }
+  out.set(footer, off);
   return out;
 }
 
 // ---------------------------------------------------------------------------
-// reader
+// reader + verifier
 // ---------------------------------------------------------------------------
 
 export interface ZipArchive {
@@ -127,20 +155,28 @@ export interface ZipArchive {
   names: string[];
   get(name: string): Uint8Array | undefined;
   has(name: string): boolean;
+  /** True when loaded by recovering a legacy archive whose 16-bit EOCD count overflowed. */
+  recoveredOverflow?: boolean;
 }
 
-export async function zipRead(bytes: Uint8Array): Promise<ZipArchive> {
+interface ParsedDirectory {
+  centralOff: number;
+  centralEnd: number;
+  count16: number;
+  count64: number | undefined;
+}
+
+function parseDirectory(bytes: Uint8Array, view: DataView): ParsedDirectory {
   if (bytes.length < 22) {
     throw new PersistError('BAD_ZIP', `file too small (${bytes.length} bytes)`);
   }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
   // Locate the EOCD (scan back over a possible comment).
   let eocd = -1;
   const minEocd = bytes.length - 22;
   const scanFloor = Math.max(0, minEocd - 65535);
   for (let i = bytes.length - 22; i >= scanFloor; i--) {
-    if (view.getUint32(i, true) === EOCD_SIG) {
+    if (view.getUint32(i, true) === EOCD_SIG && i + 22 + view.getUint16(i + 20, true) === bytes.length) {
       eocd = i;
       break;
     }
@@ -149,15 +185,106 @@ export async function zipRead(bytes: Uint8Array): Promise<ZipArchive> {
     throw new PersistError('BAD_ZIP', 'end-of-central-directory signature not found');
   }
 
-  const entryCount = view.getUint16(eocd + 10, true);
-  const centralSize = view.getUint32(eocd + 12, true);
-  const centralOff = view.getUint32(eocd + 16, true);
-  if (centralOff === 0xffffffff || entryCount === 0xffff) {
-    throw new PersistError('BAD_ZIP', 'ZIP64 archives are not supported');
+  const count16 = view.getUint16(eocd + 10, true);
+  if (view.getUint32(eocd + 4, true) !== 0 || view.getUint16(eocd + 8, true) !== count16) {
+    throw new PersistError('BAD_ZIP', 'inconsistent or multi-disk ZIP directory');
   }
-  if (centralOff + centralSize > eocd) {
-    throw new PersistError('BAD_ZIP', 'central directory extends past end-of-central-directory');
+  let centralSize = view.getUint32(eocd + 12, true);
+  let centralOff = view.getUint32(eocd + 16, true);
+  let centralEnd = eocd;
+  let count64: number | undefined;
+  const locator = eocd - 20;
+  if (locator >= 0 && centralOff + centralSize !== eocd && view.getUint32(locator, true) === ZIP64_LOCATOR) {
+    const end = Number(view.getBigUint64(locator + 8, true));
+    if (
+      !Number.isSafeInteger(end) ||
+      end < 0 ||
+      view.getUint32(locator + 4, true) !== 0 ||
+      view.getUint32(locator + 16, true) !== 1 ||
+      end + 56 > locator ||
+      view.getUint32(end, true) !== ZIP64_END ||
+      Number(view.getBigUint64(end + 4, true)) !== locator - end - 12 ||
+      view.getBigUint64(end + 16, true) !== BigInt(0)
+    ) {
+      throw new PersistError('BAD_ZIP', 'invalid ZIP64 directory');
+    }
+    count64 = Number(view.getBigUint64(end + 32, true));
+    const size = Number(view.getBigUint64(end + 40, true));
+    const offset = Number(view.getBigUint64(end + 48, true));
+    if (
+      !Number.isSafeInteger(count64) ||
+      !Number.isSafeInteger(size) ||
+      !Number.isSafeInteger(offset) ||
+      count64 < 0 ||
+      size < 0 ||
+      offset < 0 ||
+      Number(view.getBigUint64(end + 24, true)) !== count64 ||
+      (count16 !== COUNT_LIMIT && count16 !== count64) ||
+      (centralSize !== SIZE32_LIMIT && centralSize !== size) ||
+      (centralOff !== SIZE32_LIMIT && centralOff !== offset)
+    ) {
+      throw new PersistError('BAD_ZIP', 'inconsistent ZIP64 directory');
+    }
+    centralOff = offset;
+    centralSize = size;
+    centralEnd = end;
   }
+  if (centralOff < 0 || centralSize < 0 || centralOff + centralSize !== centralEnd) {
+    throw new PersistError('BAD_ZIP', 'invalid central directory bounds');
+  }
+
+  return { centralOff, centralEnd, count16, count64 };
+}
+
+/** Resolve 64-bit entry sizes/offset from a ZIP64 Extended Information extra field (APPNOTE 4.5.3). */
+function resolveZip64Extra(
+  view: DataView,
+  extraStart: number,
+  extraLen: number,
+  uncompSize: number,
+  compSize: number,
+  localOff: number,
+  name: string,
+): { uncompSize: number; compSize: number; localOff: number } {
+  const needUncomp = uncompSize === SIZE32_LIMIT;
+  const needComp = compSize === SIZE32_LIMIT;
+  const needOff = localOff === SIZE32_LIMIT;
+  if (!needUncomp && !needComp && !needOff) {
+    return { uncompSize, compSize, localOff };
+  }
+  let pos = extraStart;
+  const limit = extraStart + extraLen;
+  while (pos + 4 <= limit) {
+    const headerId = view.getUint16(pos, true);
+    const dataSize = view.getUint16(pos + 2, true);
+    pos += 4;
+    if (pos + dataSize > limit) break;
+    if (headerId === ZIP64_EXTRA_ID) {
+      let f = pos;
+      const end = pos + dataSize;
+      const readU64 = (): number => {
+        if (f + 8 > end) throw new PersistError('BAD_ZIP', `truncated ZIP64 extra field for "${name}"`);
+        const v = Number(view.getBigUint64(f, true));
+        f += 8;
+        if (!Number.isSafeInteger(v) || v < 0) {
+          throw new PersistError('BAD_ZIP', `out-of-range ZIP64 value for "${name}"`);
+        }
+        return v;
+      };
+      return {
+        uncompSize: needUncomp ? readU64() : uncompSize,
+        compSize: needComp ? readU64() : compSize,
+        localOff: needOff ? readU64() : localOff,
+      };
+    }
+    pos += dataSize;
+  }
+  throw new PersistError('BAD_ZIP', `missing ZIP64 extra field for "${name}"`);
+}
+
+export async function zipRead(bytes: Uint8Array): Promise<ZipArchive> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const { centralOff, centralEnd, count16, count64 } = parseDirectory(bytes, view);
 
   const dec = new TextDecoder();
   const names: string[] = [];
@@ -165,19 +292,24 @@ export async function zipRead(bytes: Uint8Array): Promise<ZipArchive> {
   const seen = new Set<string>();
 
   let p = centralOff;
-  for (let i = 0; i < entryCount; i++) {
-    if (p + 46 > bytes.length || view.getUint32(p, true) !== CDH_SIG) {
-      throw new PersistError('BAD_ZIP', `central directory entry ${i} corrupt`);
+  // Older PixelForge saves wrapped the count at 65536 but kept the full directory.
+  while (p < centralEnd) {
+    if (p + 46 > centralEnd || view.getUint32(p, true) !== CDH_SIG) {
+      throw new PersistError('BAD_ZIP', `central directory entry ${names.length} corrupt`);
     }
     const method = view.getUint16(p + 10, true);
     const crc = view.getUint32(p + 16, true);
-    const compSize = view.getUint32(p + 20, true);
-    const uncompSize = view.getUint32(p + 24, true);
+    const rawCompSize = view.getUint32(p + 20, true);
+    const rawUncompSize = view.getUint32(p + 24, true);
     const nameLen = view.getUint16(p + 28, true);
     const extraLen = view.getUint16(p + 30, true);
     const commentLen = view.getUint16(p + 32, true);
-    const localOff = view.getUint32(p + 42, true);
+    const rawLocalOff = view.getUint32(p + 42, true);
+    if (p + 46 + nameLen + extraLen + commentLen > centralEnd) {
+      throw new PersistError('BAD_ZIP', 'truncated central directory entry');
+    }
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    const resolved = resolveZip64Extra(view, p + 46 + nameLen, extraLen, rawUncompSize, rawCompSize, rawLocalOff, name);
     p += 46 + nameLen + extraLen + commentLen;
 
     assertSafeEntryName(name);
@@ -191,14 +323,15 @@ export async function zipRead(bytes: Uint8Array): Promise<ZipArchive> {
     }
 
     // Local header: verify consistency, then take the payload.
-    if (localOff + 30 > bytes.length || view.getUint32(localOff, true) !== LFH_SIG) {
+    const { localOff, compSize, uncompSize } = resolved;
+    if (localOff + 30 > centralOff || view.getUint32(localOff, true) !== LFH_SIG) {
       throw new PersistError('BAD_ZIP', `local header for "${name}" corrupt`);
     }
     const lfNameLen = view.getUint16(localOff + 26, true);
     const lfExtraLen = view.getUint16(localOff + 28, true);
     const dataStart = localOff + 30 + lfNameLen + lfExtraLen;
     const dataEnd = dataStart + compSize;
-    if (dataEnd > bytes.length) {
+    if (dataEnd > centralOff) {
       throw new PersistError('BAD_ZIP', `entry "${name}" data truncated`);
     }
     const raw = bytes.subarray(dataStart, dataEnd);
@@ -220,12 +353,106 @@ export async function zipRead(bytes: Uint8Array): Promise<ZipArchive> {
     names.push(name);
     map.set(name, data);
   }
+  if (count64 === undefined ? (names.length & COUNT_LIMIT) !== count16 : names.length !== count64) {
+    throw new PersistError('BAD_ZIP', 'central directory entry count mismatch');
+  }
 
   return {
     names,
     get: (name) => map.get(name),
     has: (name) => map.has(name),
+    recoveredOverflow: count64 === undefined && names.length > COUNT_LIMIT,
   };
+}
+
+/**
+ * Synchronous zero-copy integrity verification for freshly written STORE ZIP archives.
+ * Validates EOCD/ZIP64 headers, central directory count, local headers, CRCs, and that
+ * every expected entry name is reachable — catching overflow or truncation before rename.
+ */
+export function zipVerify(bytes: Uint8Array, expectedNames?: Iterable<string>): { entryCount: number; isZip64: boolean } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const { centralOff, centralEnd, count16, count64 } = parseDirectory(bytes, view);
+
+  const dec = new TextDecoder();
+  const seen = new Set<string>();
+  let p = centralOff;
+  let count = 0;
+
+  while (p < centralEnd) {
+    if (p + 46 > centralEnd || view.getUint32(p, true) !== CDH_SIG) {
+      throw new PersistError('BAD_ZIP', `central directory entry ${count} corrupt`);
+    }
+    const method = view.getUint16(p + 10, true);
+    const crc = view.getUint32(p + 16, true);
+    const rawCompSize = view.getUint32(p + 20, true);
+    const rawUncompSize = view.getUint32(p + 24, true);
+    const nameLen = view.getUint16(p + 28, true);
+    const extraLen = view.getUint16(p + 30, true);
+    const commentLen = view.getUint16(p + 32, true);
+    const rawLocalOff = view.getUint32(p + 42, true);
+    if (p + 46 + nameLen + extraLen + commentLen > centralEnd) {
+      throw new PersistError('BAD_ZIP', 'truncated central directory entry');
+    }
+    const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    const { localOff, compSize, uncompSize } = resolveZip64Extra(
+      view,
+      p + 46 + nameLen,
+      extraLen,
+      rawUncompSize,
+      rawCompSize,
+      rawLocalOff,
+      name,
+    );
+    p += 46 + nameLen + extraLen + commentLen;
+
+    assertSafeEntryName(name);
+    if (seen.has(name)) {
+      throw new PersistError('DUPLICATE_ENTRY', name);
+    }
+    seen.add(name);
+
+    if (method !== METHOD_STORE) {
+      throw new PersistError('BAD_ZIP', `entry "${name}" uses unsupported method ${method} for verification`);
+    }
+    if (localOff + 30 > centralOff || view.getUint32(localOff, true) !== LFH_SIG) {
+      throw new PersistError('BAD_ZIP', `local header for "${name}" corrupt`);
+    }
+    const lfNameLen = view.getUint16(localOff + 26, true);
+    const lfExtraLen = view.getUint16(localOff + 28, true);
+    const dataStart = localOff + 30 + lfNameLen + lfExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > centralOff || compSize !== uncompSize) {
+      throw new PersistError('BAD_ZIP', `entry "${name}" data truncated or size mismatch`);
+    }
+    if (crc32(bytes.subarray(dataStart, dataEnd)) !== crc) {
+      throw new PersistError('BAD_CHECKSUM', `ZIP CRC mismatch for "${name}"`, { entry: name });
+    }
+    count++;
+  }
+
+  // Newly written archives with >= 65,535 entries MUST carry a valid ZIP64 directory (never a wrapped 16-bit count).
+  if (count >= COUNT_LIMIT && count64 === undefined) {
+    throw new PersistError('BAD_ZIP', `archive with ${count} entries is missing required ZIP64 directory`);
+  }
+  if (count64 === undefined ? count !== count16 : count !== count64) {
+    throw new PersistError('BAD_ZIP', 'central directory entry count mismatch');
+  }
+
+  if (expectedNames !== undefined) {
+    let expectedCount = 0;
+    for (const name of expectedNames) {
+      expectedCount++;
+      if (!seen.has(name)) {
+        throw new PersistError('MISSING_ENTRY', `verified archive is missing expected entry "${name}"`, { entry: name });
+      }
+    }
+    if (expectedCount !== count) {
+      throw new PersistError('BAD_ZIP', `verified archive entry count (${count}) != expected (${expectedCount})`);
+    }
+  }
+
+  return { entryCount: count, isZip64: count64 !== undefined };
 }
 
 async function inflateRaw(data: Uint8Array, entry: string): Promise<Uint8Array> {

@@ -29,7 +29,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   LayoutGrid,
+  Folder,
 } from 'lucide-react'
+import { groupClips, listClipGroups, resolveClipGroup } from '@/lib/pixelforge/clip-groups'
 
 type SheetBg = 'checker' | 'dark' | 'light'
 
@@ -288,6 +290,18 @@ function ClipsContactSheetBody({
   const [bg, setBg] = useState<SheetBg>('checker')
   const [showGroundLine, setShowGroundLine] = useState(true)
   const [showBounds, setShowBounds] = useState(false)
+  const [groupFilter, setGroupFilter] = useState<string | null>(null)
+  const groupedBuckets = useMemo(() => groupClips(project.clips), [project.clips])
+  const hasAnyGroup = useMemo(() => listClipGroups(project.clips).length > 0, [project.clips])
+  const effectiveGroupFilter =
+    groupFilter !== null && groupedBuckets.some((b) => b.group === groupFilter) ? groupFilter : null
+  const visibleClips = useMemo(
+    () =>
+      effectiveGroupFilter === null
+        ? project.clips
+        : project.clips.filter((c) => resolveClipGroup(c) === effectiveGroupFilter),
+    [project.clips, effectiveGroupFilter],
+  )
   const [playing, setPlaying] = useState(true)
 
   const cyclesByClip = useMemo<ClipCycleEntry[]>(
@@ -484,13 +498,45 @@ function ClipsContactSheetBody({
           </Button>
         </div>
 
+        {/* Group Filter Bar (shown when any clip has a group or Group/Name prefix) */}
+        {hasAnyGroup && (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-0.5">
+            <Folder className="h-3.5 w-3.5 text-teal-400/80" aria-hidden />
+            <button
+              type="button"
+              onClick={() => setGroupFilter(null)}
+              className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                effectiveGroupFilter === null
+                  ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
+                  : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+              }`}
+            >
+              All ({project.clips.length})
+            </button>
+            {groupedBuckets.map((b) => (
+              <button
+                key={b.group || '__ungrouped__'}
+                type="button"
+                onClick={() => setGroupFilter(b.group)}
+                className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                  effectiveGroupFilter === b.group
+                    ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
+                    : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                }`}
+              >
+                {b.label} ({b.clips.length})
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Clips Comparison Grid — adaptive card min-width so big zooms never squish */}
         <div className="pixelforge-scroll min-h-0 flex-1 overflow-y-auto pr-1">
           <div
             className="grid gap-3"
             style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}px), 1fr))` }}
           >
-            {project.clips.map((c) => (
+            {visibleClips.map((c) => (
               <ClipSheetCard
                 key={c.id}
                 project={project}

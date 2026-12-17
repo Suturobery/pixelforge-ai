@@ -4,6 +4,15 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.16] — 2026-12-17
+- **Clip Groups / Folders for Large Asset Packs:**
+  - Added optional undoable `group` metadata on clips (saved losslessly in `.pixelforgeproj` v2 and settable via the Timeline **Folder** popover or MCP `set_clip_props`), plus automatic prefix grouping for `Group/ClipName` naming (e.g. `Hero/Idle`, `Props/Barrel`).
+  - Grouped clips cleanly under collapsible/labeled sections in the **Timeline** clip selector and **Export Assets** single-clip dropdown, added a **Group Filter Bar** in the **Clips Contact Sheet (`Shift+C`)**, and added 1-click **Group Select** chips & group-aware search in the multi-clip Export picker.
+- **ZIP64 `.pixelforgeproj` Save/Load Fix (>65,535 Entries) & Automatic Overflow Recovery:**
+  - Added full ZIP64 support (`ZIP64 EOCD`, `ZIP64 Locator`, and `0x0001` ZIP64 Extended Information Extra Fields) in `packages/core/src/persist/zip.ts` so large multi-clip projects exceeding 65,535 ZIP entries save and reopen cleanly without 16-bit entry-count overflow or `MISSING_ENTRY` errors.
+  - Added automatic backward-compatible recovery for legacy `.pixelforgeproj` archives whose 16-bit EOCD entry count wrapped modulo 65,536, preserving every clip, layer, frame, cel pixel buffer, linked buffer identity, metadata field, and Trash entry.
+  - Added pre-rename ZIP/ZIP64 structural and CRC integrity verification (`zipVerify` / `verifyPixelforgeprojBytes`), atomic `.tmp` byte-size verification with cleanup on write failure, Trash cel decode-cache reuse, and Windows `pf:fs-rename` retry resilience for large project saves.
+
 ## [0.9.14] — 2026-12-08
 - **Live AI Co-Pilot Overlay Flicker Fix:**
   - Eliminated flickering on the live AI canvas cursor, agent name badge (e.g. `Antigravity`, `Cursor`, `Claude Code`), and top AI Live HUD pill while an AI agent draws in rapid bursts.

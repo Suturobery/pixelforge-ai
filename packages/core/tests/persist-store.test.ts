@@ -114,6 +114,28 @@ describe('pixelforgeproj store (MemoryFs)', () => {
     expect(await fs.exists(tmpPathFor(path))).toBe(true); // tmp remains for inspection/cleanup
   });
 
+  test('save is atomic: truncated temp write aborts before rename, cleans up .tmp, and keeps original intact', async () => {
+    const fs = new MemoryFs();
+    const path = '/p/trunc.pixelforgeproj';
+    await savePixelforgeproj(fs, path, makeProject('v1'));
+
+    const truncatingFs: FileFs = {
+      readFile: (p) => fs.readFile(p),
+      writeFile: (p, d) => fs.writeFile(p, p === tmpPathFor(path) ? d.subarray(0, Math.max(0, d.length - 10)) : d),
+      rename: (f, t) => fs.rename(f, t),
+      unlink: (p) => fs.unlink(p),
+      exists: (p) => fs.exists(p),
+      mkdir: (p) => fs.mkdir(p),
+      listDir: (p) => fs.listDir(p),
+      stat: (p) => fs.stat(p),
+    };
+
+    await expect(savePixelforgeproj(truncatingFs, path, makeProject('v2'))).rejects.toMatchObject({ code: 'FS_ERROR' });
+    expect(await fs.exists(tmpPathFor(path))).toBe(false);
+    const loaded = await loadPixelforgeproj(fs, path);
+    expect(loaded.project.name).toBe('v1');
+  });
+
   test('backups: previous file copied + rotated to keep N', async () => {
     const fs = new MemoryFs();
     const path = '/p/c.pixelforgeproj';

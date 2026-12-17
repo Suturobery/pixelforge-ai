@@ -18,7 +18,7 @@ import type { SerializedProjectV2 } from '../types/serialized';
 import { PersistError } from './errors';
 import { sha256Hex } from './digest';
 import { JOURNAL_ENTRY, MANIFEST_ENTRY, PROJECT_ENTRY } from './paths';
-import { zipRead, zipWrite, type ZipEntry } from './zip';
+import { zipRead, zipVerify, zipWrite, type ZipEntry } from './zip';
 
 export const FORMAT_VERSION = 2 as const;
 
@@ -87,13 +87,25 @@ export async function buildPixelforgeproj(opts: BuildContainerOptions): Promise<
   const entries: ZipEntry[] = [
     { name: MANIFEST_ENTRY, data: manifestBytes },
     { name: PROJECT_ENTRY, data: projectBytes },
-    ...[...opts.celPngs.entries()].map(([name, data]) => ({ name, data })),
-    ...(journalLines.length > 0
-      ? [{ name: JOURNAL_ENTRY, data: new TextEncoder().encode(journalLines.join('\n') + '\n') }]
-      : []),
   ];
+  for (const [name, data] of opts.celPngs) {
+    entries.push({ name, data });
+  }
+  if (journalLines.length > 0) {
+    entries.push({ name: JOURNAL_ENTRY, data: new TextEncoder().encode(journalLines.join('\n') + '\n') });
+  }
 
   return { bytes: zipWrite(entries), manifest, projectJson: opts.projectJson };
+}
+
+/**
+ * Validate a freshly built `.pixelforgeproj` byte blob before writing/renaming
+ * over the user's file: verifies ZIP/ZIP64 structure, entry CRCs, and that
+ * manifest.json, project.json, and every declared checksum entry are reachable.
+ */
+export function verifyPixelforgeprojBytes(bytes: Uint8Array, manifest: ManifestJson): { entryCount: number; isZip64: boolean } {
+  const expectedNames = [MANIFEST_ENTRY, ...Object.keys(manifest.checksums)];
+  return zipVerify(bytes, expectedNames);
 }
 
 export interface ReadContainerResult {
@@ -102,6 +114,8 @@ export interface ReadContainerResult {
   /** Returns PNG bytes for a cel src, or undefined when absent. */
   celBytes: (src: string) => Uint8Array | undefined;
   journalLines: string[];
+  /** True when the archive was recovered from a legacy 16-bit ZIP entry-count overflow. */
+  recoveredOverflow: boolean;
 }
 
 /**
@@ -184,5 +198,6 @@ export async function readPixelforgeproj(bytes: Uint8Array): Promise<ReadContain
     projectJson,
     celBytes: (src) => archive.get(src),
     journalLines,
+    recoveredOverflow: Boolean(archive.recoveredOverflow),
   };
 }

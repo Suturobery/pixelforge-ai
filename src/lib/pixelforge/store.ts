@@ -461,7 +461,7 @@ export interface EditorState {
   setClipTags: (tags: ClipTag[]) => void
   setClipProp: (
     clipId: string,
-    patch: Partial<Pick<{ name: string; fps: number; loop: boolean; loopMode: 'forward' | 'reverse' | 'pingpong' }, 'name' | 'fps' | 'loop' | 'loopMode'>>
+    patch: Partial<Pick<{ name: string; group: string; fps: number; loop: boolean; loopMode: 'forward' | 'reverse' | 'pingpong' }, 'name' | 'group' | 'fps' | 'loop' | 'loopMode'>>
   ) => void
   addPaletteColor: (hex: string) => void
   removePaletteColor: (hex: string) => void

@@ -1974,6 +1974,12 @@ const handlers: Record<string, ToolHandler> = {
     const clip = resolveClipRef(project, args)
     const patch: Record<string, unknown> = {}
     if (args.name !== undefined) patch.name = asString(args.name, 'name', 120)
+    if (args.group !== undefined) {
+      if (typeof args.group !== 'string' || args.group.trim().length > 64) {
+        throw new CommandError('VALIDATION_FAILED', 'group must be a string (≤64 chars)')
+      }
+      patch.group = args.group.trim()
+    }
     if (args.fps !== undefined) patch.fps = asInt(args.fps, 'fps', 1, 60)
     if (args.loop !== undefined) patch.loop = args.loop === true
     if (args.loopMode !== undefined) {
@@ -1983,7 +1989,7 @@ const handlers: Record<string, ToolHandler> = {
       }
       patch.loopMode = mode as LoopMode
     }
-    if (Object.keys(patch).length === 0) throw new CommandError('VALIDATION_FAILED', 'provide at least one of name/fps/loop/loopMode')
+    if (Object.keys(patch).length === 0) throw new CommandError('VALIDATION_FAILED', 'provide at least one of name/group/fps/loop/loopMode')
     execCommand('clip.setProps', { clipId: clip.id, patch })
     return withStateHash({ clipId: clip.id, patch }, { undoable: true, summary: `Updated clip "${clip.name}"` })
   },

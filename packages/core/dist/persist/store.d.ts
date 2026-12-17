@@ -98,11 +98,15 @@ export interface LoadResult {
     manifest: ManifestJson;
     warnings: string[];
     recovery: RecoveryInfo;
+    /** True when the archive was recovered from a legacy 16-bit ZIP entry-count overflow. */
+    recoveredOverflow: boolean;
     /** Convenience one-call replay of pendingRecords (empty → no-op). */
     replayPending(): ReplayResult;
 }
 /** Inspect a project file's recovery state without decoding cels twice. */
-export declare function inspectRecovery(fs: FileFs, path: string): Promise<RecoveryInfo>;
+export declare function inspectRecovery(fs: FileFs, path: string, opts?: {
+    knownJournalSeq?: number;
+}): Promise<RecoveryInfo>;
 export interface LoadOptions {
     id?: string | null;
     /** Validate schema strictly before materializing (default true). */

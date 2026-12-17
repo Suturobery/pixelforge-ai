@@ -127,6 +127,7 @@ export async function serializeProjectV2(project: Project): Promise<SerializedWi
     return {
       id: clip.id,
       name: clip.name,
+      ...(clip.group ? { group: clip.group } : {}),
       fps: clip.fps,
       loop: clip.loop,
       loopMode: clip.loopMode,
@@ -414,6 +415,7 @@ export async function projectFromSerialized(
     clips.push({
       id: clipJson.id,
       name: clipJson.name,
+      ...(clipJson.group ? { group: clipJson.group } : {}),
       fps: clipJson.fps,
       loop: clipJson.loop,
       loopMode: clipJson.loopMode,
@@ -454,10 +456,12 @@ async function trashEntryFromSerialized(
   entry: SerializedTrashEntryV2,
   index: number,
   celBytes: CelBytesProvider,
-  _decodeCache: Map<string, Uint8ClampedArray>,
+  decodeCache: Map<string, Uint8ClampedArray>,
   doc: SerializedProjectV2
 ): Promise<TrashEntry> {
   const decodeTrash = async (src: string): Promise<CellBuffer> => {
+    const cached = decodeCache.get(src);
+    if (cached) return cached;
     const bytes = celBytes(src);
     if (!bytes) {
       throw new PersistError('MISSING_ENTRY', `trash cel "${src}" is absent from the archive`, { entry: src });
@@ -466,6 +470,7 @@ async function trashEntryFromSerialized(
     if (png.width !== doc.width || png.height !== doc.height) {
       throw new PersistError('DECODE_FAILED', `trash cel "${src}" dimensions mismatch`, { entry: src });
     }
+    decodeCache.set(src, png.rgba);
     return png.rgba;
   };
 
@@ -567,6 +572,7 @@ async function trashEntryFromSerialized(
       clip: {
         id: clipJson.id,
         name: clipJson.name,
+        ...(clipJson.group ? { group: clipJson.group } : {}),
         fps: clipJson.fps,
         loop: clipJson.loop,
         loopMode: clipJson.loopMode,

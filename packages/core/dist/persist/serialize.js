@@ -99,6 +99,7 @@ async function serializeProjectV2(project) {
         return {
             id: clip.id,
             name: clip.name,
+            ...(clip.group ? { group: clip.group } : {}),
             fps: clip.fps,
             loop: clip.loop,
             loopMode: clip.loopMode,
@@ -348,6 +349,7 @@ async function projectFromSerialized(doc, celBytes, opts = {}) {
         clips.push({
             id: clipJson.id,
             name: clipJson.name,
+            ...(clipJson.group ? { group: clipJson.group } : {}),
             fps: clipJson.fps,
             loop: clipJson.loop,
             loopMode: clipJson.loopMode,
@@ -381,8 +383,11 @@ async function projectFromSerialized(doc, celBytes, opts = {}) {
         trash,
     };
 }
-async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, doc) {
+async function trashEntryFromSerialized(entry, index, celBytes, decodeCache, doc) {
     const decodeTrash = async (src) => {
+        const cached = decodeCache.get(src);
+        if (cached)
+            return cached;
         const bytes = celBytes(src);
         if (!bytes) {
             throw new errors_1.PersistError('MISSING_ENTRY', `trash cel "${src}" is absent from the archive`, { entry: src });
@@ -391,6 +396,7 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
         if (png.width !== doc.width || png.height !== doc.height) {
             throw new errors_1.PersistError('DECODE_FAILED', `trash cel "${src}" dimensions mismatch`, { entry: src });
         }
+        decodeCache.set(src, png.rgba);
         return png.rgba;
     };
     const item = entry.item;
@@ -491,6 +497,7 @@ async function trashEntryFromSerialized(entry, index, celBytes, _decodeCache, do
             clip: {
                 id: clipJson.id,
                 name: clipJson.name,
+                ...(clipJson.group ? { group: clipJson.group } : {}),
                 fps: clipJson.fps,
                 loop: clipJson.loop,
                 loopMode: clipJson.loopMode,

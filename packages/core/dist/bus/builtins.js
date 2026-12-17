@@ -120,6 +120,9 @@ exports.clipSetProps = {
         const name = (0, validate_1.getOptionalString)(patch, 'name', 'clip.setProps');
         if (name !== undefined && name.length > 120)
             (0, errors_1.fail)('clip.setProps: name too long');
+        const group = (0, validate_1.getOptionalString)(patch, 'group', 'clip.setProps');
+        if (group !== undefined && group.trim().length > 64)
+            (0, errors_1.fail)('clip.setProps: group too long');
         (0, validate_1.getOptionalInt)(patch, 'fps', 'clip.setProps', 1, 60);
         (0, validate_1.getOptionalLoopMode)(patch, 'loopMode', 'clip.setProps');
         if (patch.tags !== undefined) {
@@ -141,16 +144,26 @@ exports.clipSetProps = {
     apply(payload, ctx) {
         const { clipId, patch } = payload;
         return {
-            project: (0, access_1.mapClip)(ctx.project, clipId, (c) => ({
-                ...c,
-                ...(patch.name !== undefined ? { name: patch.name } : {}),
-                ...(patch.fps !== undefined ? { fps: Math.min(60, Math.max(1, Math.round(patch.fps))) } : {}),
-                ...(patch.loop !== undefined ? { loop: patch.loop } : {}),
-                ...(patch.loopMode !== undefined ? { loopMode: patch.loopMode } : {}),
-                ...(patch.tags !== undefined
-                    ? { tags: patch.tags.map((t) => ({ name: t.name.trim(), from: t.from, to: t.to })) }
-                    : {}),
-            })),
+            project: (0, access_1.mapClip)(ctx.project, clipId, (c) => {
+                const next = {
+                    ...c,
+                    ...(patch.name !== undefined ? { name: patch.name } : {}),
+                    ...(patch.fps !== undefined ? { fps: Math.min(60, Math.max(1, Math.round(patch.fps))) } : {}),
+                    ...(patch.loop !== undefined ? { loop: patch.loop } : {}),
+                    ...(patch.loopMode !== undefined ? { loopMode: patch.loopMode } : {}),
+                    ...(patch.tags !== undefined
+                        ? { tags: patch.tags.map((t) => ({ name: t.name.trim(), from: t.from, to: t.to })) }
+                        : {}),
+                };
+                if (patch.group !== undefined) {
+                    const trimmed = patch.group.trim();
+                    if (trimmed)
+                        next.group = trimmed;
+                    else
+                        delete next.group;
+                }
+                return next;
+            }),
             label: 'Clip properties',
         };
     },

@@ -43,10 +43,13 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { groupClips, listClipGroups, resolveClipGroup } from '@/lib/pixelforge/clip-groups'
 import { StepperInput } from '@/components/pixelforge/stepper-input'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
@@ -225,10 +228,15 @@ function ExportDialogBody({
     [selectedClips],
   )
 
+  const groupedBuckets = useMemo(() => groupClips(project.clips), [project.clips])
+  const hasAnyGroup = useMemo(() => listClipGroups(project.clips).length > 0, [project.clips])
+
   const filteredClipsForPicker = useMemo(() => {
     const q = clipSearch.trim().toLowerCase()
     if (!q) return project.clips
-    return project.clips.filter((c) => c.name.toLowerCase().includes(q))
+    return project.clips.filter(
+      (c) => c.name.toLowerCase().includes(q) || resolveClipGroup(c).toLowerCase().includes(q),
+    )
   }, [project.clips, clipSearch])
 
   const effectiveMultiProject = useMemo<Project>(
@@ -784,14 +792,30 @@ function ExportDialogBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="max-h-60 border-zinc-800 bg-zinc-950">
-                    {project.clips.map((c) => (
-                      <SelectItem key={c.id} value={c.id} className="font-mono text-xs">
-                        <span className="truncate">{c.name}</span>
-                        <span className="ml-2 text-[10px] text-zinc-500">
-                          ({c.frames.length}f · {c.fps}fps)
-                        </span>
-                      </SelectItem>
-                    ))}
+                    {hasAnyGroup
+                      ? groupedBuckets.map((bucket) => (
+                          <SelectGroup key={bucket.group || '__ungrouped__'}>
+                            <SelectLabel className="font-mono text-[10px] uppercase tracking-wider text-teal-400/80">
+                              {bucket.label} ({bucket.clips.length})
+                            </SelectLabel>
+                            {bucket.clips.map((c) => (
+                              <SelectItem key={c.id} value={c.id} className="font-mono text-xs">
+                                <span className="truncate">{c.name}</span>
+                                <span className="ml-2 text-[10px] text-zinc-500">
+                                  ({c.frames.length}f · {c.fps}fps)
+                                </span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        ))
+                      : project.clips.map((c) => (
+                          <SelectItem key={c.id} value={c.id} className="font-mono text-xs">
+                            <span className="truncate">{c.name}</span>
+                            <span className="ml-2 text-[10px] text-zinc-500">
+                              ({c.frames.length}f · {c.fps}fps)
+                            </span>
+                          </SelectItem>
+                        ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -857,6 +881,33 @@ function ExportDialogBody({
                   </button>
                 </div>
               </div>
+              {hasAnyGroup && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="font-mono text-[9px] uppercase tracking-wider text-zinc-500">Group:</span>
+                  {groupedBuckets.map((b) => {
+                    const ids = b.clips.map((c) => c.id)
+                    const allSelected = ids.length > 0 && ids.every((id) => selectedClipIdSet.has(id)) && selectedClips.length === ids.length
+                    return (
+                      <button
+                        key={b.group || '__ungrouped__'}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMultiClipIds(ids)
+                          if (ids[0]) setPreviewMultiClipId(ids[0])
+                        }}
+                        className={cn(
+                          'rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors',
+                          allSelected
+                            ? 'border-teal-500/60 bg-teal-600/20 text-teal-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200',
+                        )}
+                      >
+                        {b.label} ({b.clips.length})
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
               {project.clips.length > 6 && (
                 <div className="relative">
                   <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-zinc-500" />

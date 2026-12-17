@@ -157,6 +157,8 @@ export interface ClipTag {
 export interface Clip {
     id: string;
     name: string;
+    /** Optional organizational folder/group name (e.g. "Hero", "Enemies", "Props"). */
+    group?: string;
     /** Frames per second, 1..60. */
     fps: number;
     /** false = play once through (C3). */
