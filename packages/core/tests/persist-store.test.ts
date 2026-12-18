@@ -315,6 +315,33 @@ describe('pixelforgeproj store (MemoryFs)', () => {
     expect(records[0]).toMatchObject({ commandType: 'project.rename', origin: 'ai' });
     recorder.detach();
   });
+
+  test('incremental cel PNG cache invalidates on in-place pixel mutation and preserves exact bytes', async () => {
+    const fs = new MemoryFs();
+    const path = '/p/incremental.pixelforgeproj';
+    const project = makeProject('inc');
+    const clip = project.clips[0];
+    const layerId = clip.layers[0].id;
+    const buf = clip.frames[0].cels[layerId].buffer;
+    buf[0] = 12;
+    buf[1] = 34;
+    buf[2] = 56;
+    buf[3] = 255;
+
+    // Cold save populates the WeakMap cache
+    await savePixelforgeproj(fs, path, project, { noBackup: true });
+
+    // Mutate a single pixel IN PLACE on the same Uint8ClampedArray reference
+    buf[0] = 200;
+    buf[1] = 100;
+    buf[2] = 50;
+    buf[3] = 255;
+
+    await savePixelforgeproj(fs, path, project, { noBackup: true });
+    const loaded = await loadPixelforgeproj(fs, path);
+    const reloadedBuf = loaded.project.clips[0].frames[0].cels[layerId].buffer;
+    expect(Array.from(reloadedBuf.slice(0, 4))).toEqual([200, 100, 50, 255]);
+  });
 });
 
 describe('pixelforgeproj store (real fs integration)', () => {

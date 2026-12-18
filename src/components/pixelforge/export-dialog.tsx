@@ -175,6 +175,7 @@ function ExportDialogBody({
   // null = all clips selected; string[] = explicit subset for all-clips / master atlas
   const [selectedMultiClipIds, setSelectedMultiClipIds] = useState<string[] | null>(null)
   const [clipSearch, setClipSearch] = useState('')
+  const [multiClipRenderLimit, setMultiClipRenderLimit] = useState(100)
   const [previewMultiClipId, setPreviewMultiClipId] = useState<string>(() => activeClip.id)
   const [filesExpanded, setFilesExpanded] = useState(false)
 
@@ -913,7 +914,10 @@ function ExportDialogBody({
                   <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-zinc-500" />
                   <Input
                     value={clipSearch}
-                    onChange={(e) => setClipSearch(e.target.value)}
+                    onChange={(e) => {
+                      setClipSearch(e.target.value)
+                      setMultiClipRenderLimit(100)
+                    }}
                     placeholder={`Filter ${project.clips.length} clips…`}
                     aria-label="Filter clips to export"
                     className="h-7 border-zinc-800 bg-zinc-950 pl-8 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-500"
@@ -926,7 +930,8 @@ function ExportDialogBody({
                     No clips match &ldquo;{clipSearch}&rdquo;.
                   </p>
                 ) : (
-                  filteredClipsForPicker.map((c) => {
+                  <>
+                  {filteredClipsForPicker.slice(0, multiClipRenderLimit).map((c) => {
                     const checked = selectedClipIdSet.has(c.id)
                     const isPreviewed = format !== 'atlas' && multiPreviewClip?.id === c.id
                     return (
@@ -981,7 +986,17 @@ function ExportDialogBody({
                         )}
                       </div>
                     )
-                  })
+                  })}
+                  {filteredClipsForPicker.length > multiClipRenderLimit && (
+                    <button
+                      type="button"
+                      onClick={() => setMultiClipRenderLimit((n) => n + 100)}
+                      className="w-full rounded border border-zinc-800 bg-zinc-900/80 py-1 font-mono text-[10px] text-teal-300 transition-colors hover:border-teal-500/40"
+                    >
+                      Show 100 more ({filteredClipsForPicker.length - multiClipRenderLimit} remaining)
+                    </button>
+                  )}
+                  </>
                 )}
               </div>
             </div>

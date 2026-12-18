@@ -26,6 +26,49 @@ const errors_1 = require("./errors");
 const paths_1 = require("./paths");
 const style_profile_1 = require("../style-profile");
 const PNG_POOL_CONCURRENCY = 16;
+/**
+ * Cross-save PNG encode cache keyed by CellBuffer identity, guarded by a full
+ * 64-bit pixel content fingerprint (h1, h2) so in-place buffer mutations always
+ * invalidate the cache immediately while unchanged cels across 300+ clips skip
+ * CompressionStream re-encoding completely. WeakMap ensures zero memory leaks.
+ */
+const encodedCelCache = new WeakMap();
+/** Shared blank (all-zero transparent) PNG cache keyed by `${width}x${height}`. */
+const blankPngCache = new Map();
+/** Fast single-pass 64-bit content fingerprint + all-zero check over RGBA pixels. */
+function fingerprintCellBuffer(buffer) {
+    const len = buffer.byteLength;
+    let h1 = 0x811c9dc5 ^ len;
+    let h2 = 0x9e3779b1 ^ len;
+    let acc = 0;
+    if ((buffer.byteOffset & 3) === 0 && (len & 3) === 0) {
+        const words = new Uint32Array(buffer.buffer, buffer.byteOffset, len >>> 2);
+        for (let i = 0; i < words.length; i++) {
+            const w = words[i];
+            acc |= w;
+            h1 = Math.imul(h1 ^ w, 0x01000193);
+            h2 = Math.imul((h2 + w) | 0, 0x85ebca6b) ^ (h2 >>> 13);
+        }
+    }
+    else {
+        for (let i = 0; i < len; i++) {
+            const b = buffer[i];
+            acc |= b;
+            h1 = Math.imul(h1 ^ b, 0x01000193);
+            h2 = Math.imul((h2 + b) | 0, 0x85ebca6b) ^ (h2 >>> 13);
+        }
+    }
+    return { h1: h1 >>> 0, h2: h2 >>> 0, isZero: acc === 0 };
+}
+async function getBlankPng(width, height) {
+    const key = `${width}x${height}`;
+    let png = blankPngCache.get(key);
+    if (!png) {
+        png = await (0, png_1.encodePng)(width, height, new Uint8ClampedArray(width * height * 4));
+        blankPngCache.set(key, png);
+    }
+    return png;
+}
 async function runPooled(items, concurrency, worker) {
     if (items.length === 0)
         return;
@@ -128,11 +171,37 @@ async function serializeProjectV2(project) {
     for (let ti = 0; ti < project.trash.length; ti++) {
         trash.push(serializeTrashEntry(project.trash[ti], ti, { serializeClip, serializeLayer, put }));
     }
-    // Encode all unique cel buffers in parallel (bounded pool) so multi-clip
-    // projects (e.g., 50–100+ clips) save 5–8× faster without blocking serially.
+    // Encode all unique cel buffers using the content-fingerprinted incremental
+    // cache + shared blank-cel cache, encoding only changed cels in parallel.
     const encodeCache = new Map();
-    await runPooled(Array.from(uniqueBuffers), PNG_POOL_CONCURRENCY, async (buffer) => {
+    const toEncode = [];
+    const blankBuffers = [];
+    for (const buffer of uniqueBuffers) {
+        const fp = fingerprintCellBuffer(buffer);
+        if (fp.isZero) {
+            blankBuffers.push(buffer);
+            continue;
+        }
+        const cached = encodedCelCache.get(buffer);
+        if (cached &&
+            cached.width === project.width &&
+            cached.height === project.height &&
+            cached.h1 === fp.h1 &&
+            cached.h2 === fp.h2) {
+            encodeCache.set(buffer, cached.png);
+            continue;
+        }
+        toEncode.push({ buffer, h1: fp.h1, h2: fp.h2 });
+    }
+    if (blankBuffers.length > 0) {
+        const blankPng = await getBlankPng(project.width, project.height);
+        for (const buffer of blankBuffers) {
+            encodeCache.set(buffer, blankPng);
+        }
+    }
+    await runPooled(toEncode, PNG_POOL_CONCURRENCY, async ({ buffer, h1, h2 }) => {
         const png = await (0, png_1.encodePng)(project.width, project.height, buffer);
+        encodedCelCache.set(buffer, { width: project.width, height: project.height, h1, h2, png });
         encodeCache.set(buffer, png);
     });
     const celPngs = new Map();
@@ -257,6 +326,19 @@ async function projectFromSerialized(doc, celBytes, opts = {}) {
             throw new errors_1.PersistError('DECODE_FAILED', `cel "${src}" is ${png.width}×${png.height} but the project is ${doc.width}×${doc.height}`, { entry: src });
         }
         decodeCache.set(src, png.rgba);
+        // Seed the incremental save cache with the already-verified PNG bytes from
+        // this archive so the first Ctrl+S after opening a 300-clip project skips
+        // re-encoding unchanged cels.
+        const fp = fingerprintCellBuffer(png.rgba);
+        if (!fp.isZero) {
+            encodedCelCache.set(png.rgba, {
+                width: doc.width,
+                height: doc.height,
+                h1: fp.h1,
+                h2: fp.h2,
+                png: bytes,
+            });
+        }
     });
     const decode = async (src, expectedCel) => {
         const cached = decodeCache.get(src);

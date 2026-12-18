@@ -309,6 +309,9 @@ export async function saveProjectToPath(
   }
   desktopSaveInFlight = true
   useEditor.getState().setSavingFile(true)
+  // Yield one tick so the Saving… indicator paints immediately before encoding
+  // large multi-clip archives on Ctrl+S.
+  await new Promise<void>((r) => setTimeout(r, 0))
   try {
     const firstOk = await performDesktopSave(path, previousPath, opts)
     while (pendingDesktopSave) {

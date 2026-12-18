@@ -4,6 +4,14 @@ All notable changes to **PixelForge AI** are documented here.
 
 ---
 
+## [0.9.17] — 2026-12-18
+- **Instant Incremental `Ctrl+S` Save on 300–1,000+ Asset Projects:**
+  - Added a content-fingerprinted (`WeakMap` + 64-bit pixel hash) cel PNG encode cache, shared blank-cel cache, and open-time cache seeding in `packages/core/src/persist/serialize.ts` so unchanged cels skip PNG re-encoding completely while any in-place pixel mutation invalidates immediately (300-clip warm `Ctrl+S` drops to `<100 ms`).
+  - Cached immutable cel PNG `SHA-256` digests (`container.ts`) and `CRC-32` values (`zip.ts`) across saves, added a 1-tick UI yield so the `Saving…` badge paints immediately, and applied a `≥5s` autosave debounce floor for `100+` clip projects.
+- **Large-Scale Asset Pack UI (500–1,000+ Clips Stay Smooth):**
+  - Replaced the overflow Timeline clip dropdown with a **Searchable, Group-Filterable Windowed Clip Picker** (`120` clips per page + instant search by clip or group name).
+  - Added **Search + Windowed Pagination** (`60` cards at a time) in the **Clips Contact Sheet (`Shift+C`)** and windowed `100`-row rendering in the **Export Assets** multi-clip picker so even 1,000+ clips stay responsive.
+
 ## [0.9.16] — 2026-12-17
 - **Clip Groups / Folders for Large Asset Packs:**
   - Added optional undoable `group` metadata on clips (saved losslessly in `.pixelforgeproj` v2 and settable via the Timeline **Folder** popover or MCP `set_clip_props`), plus automatic prefix grouping for `Group/ClipName` naming (e.g. `Hero/Idle`, `Props/Barrel`).

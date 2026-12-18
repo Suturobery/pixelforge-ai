@@ -24,9 +24,7 @@ import { Slider } from '@/components/ui/slider'
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -61,6 +59,7 @@ import {
   Tag,
   LayoutGrid,
   Folder,
+  Search,
 } from 'lucide-react'
 import { groupClips, listClipGroups, resolveClipGroup } from '@/lib/pixelforge/clip-groups'
 import { composeFrameRgba } from '@pixelforge/core'
@@ -715,6 +714,10 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
   const [renamingClip, setRenamingClip] = useState<string | null>(null)
   const [groupPopoverOpen, setGroupPopoverOpen] = useState(false)
   const [groupDraft, setGroupDraft] = useState('')
+  const [clipPickerOpen, setClipPickerOpen] = useState(false)
+  const [clipSearch, setClipSearch] = useState('')
+  const [clipPickerGroup, setClipPickerGroup] = useState<string | null>(null)
+  const [clipPickerLimit, setClipPickerLimit] = useState(120)
   const clipAreaRef = useRef<HTMLDivElement>(null)
   const clipMeasureRef = useRef<HTMLDivElement>(null)
   const clipStripRef = useRef<HTMLDivElement>(null)
@@ -727,6 +730,22 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
   const groupedBuckets = useMemo(() => groupClips(clips), [clips])
   const hasAnyGroup = existingGroups.length > 0
   const activeGroup = activeClip ? resolveClipGroup(activeClip) : ''
+  const effectivePickerGroup =
+    clipPickerGroup !== null && groupedBuckets.some((b) => b.group === clipPickerGroup)
+      ? clipPickerGroup
+      : null
+  const filteredPickerClips = useMemo(() => {
+    const q = clipSearch.trim().toLowerCase()
+    return clips.filter((c) => {
+      if (effectivePickerGroup !== null && resolveClipGroup(c) !== effectivePickerGroup) return false
+      if (!q) return true
+      return c.name.toLowerCase().includes(q) || resolveClipGroup(c).toLowerCase().includes(q)
+    })
+  }, [clips, clipSearch, effectivePickerGroup])
+  const visiblePickerBuckets = useMemo(
+    () => groupClips(filteredPickerClips.slice(0, clipPickerLimit)),
+    [filteredPickerClips, clipPickerLimit],
+  )
 
   useEffect(() => {
     if (clipsOverflow) return
@@ -875,35 +894,149 @@ const ClipSelectorArea = memo(function ClipSelectorArea({
       )}
       {clipsOverflow ? (
         <>
-          <Select value={activeClip.id} onValueChange={selectClip}>
-            <SelectTrigger
-              size="sm"
-              aria-label="Active clip"
-              className="h-7 min-w-0 flex-1 border-zinc-800 bg-zinc-900 font-mono text-[11px]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="max-h-72">
-              {hasAnyGroup
-                ? groupedBuckets.map((bucket) => (
-                    <SelectGroup key={bucket.group || '__ungrouped__'}>
-                      <SelectLabel className="font-mono text-[10px] uppercase tracking-wider text-teal-400/80">
-                        {bucket.label} ({bucket.clips.length})
-                      </SelectLabel>
-                      {bucket.clips.map((c) => (
-                        <SelectItem key={c.id} value={c.id} className="font-mono text-[11px]">
-                          {c.name} · {c.frames.length}f
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))
-                : clips.map((c) => (
-                    <SelectItem key={c.id} value={c.id} className="font-mono text-[11px]">
-                      {c.name} · {c.frames.length}f
-                    </SelectItem>
+          <Popover
+            open={clipPickerOpen}
+            onOpenChange={(nextOpen) => {
+              setClipPickerOpen(nextOpen)
+              if (nextOpen) {
+                setClipSearch('')
+                setClipPickerLimit(120)
+              }
+            }}
+          >
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label="Active clip"
+                className="flex h-7 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 font-mono text-[11px] text-zinc-100 transition-colors hover:border-zinc-700"
+              >
+                <span className="flex min-w-0 items-center gap-1.5 truncate">
+                  {activeGroup && (
+                    <span className="shrink-0 rounded bg-teal-500/15 px-1 py-0.5 text-[9px] text-teal-300">
+                      {activeGroup}
+                    </span>
+                  )}
+                  <span className="truncate">{activeClip.name}</span>
+                  <span className="shrink-0 text-[10px] text-zinc-400">· {activeClip.frames.length}f</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-[10px] text-zinc-500">
+                  <span>{clips.length}</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+                </span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" side="top" className="w-80 space-y-2 border-zinc-800 bg-zinc-950 p-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                <Input
+                  value={clipSearch}
+                  onChange={(e) => {
+                    setClipSearch(e.target.value)
+                    setClipPickerLimit(120)
+                  }}
+                  placeholder={`Search ${clips.length} clips or groups…`}
+                  aria-label="Search clips"
+                  className="h-7 border-zinc-800 bg-zinc-900 pl-8 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-500"
+                />
+              </div>
+              {hasAnyGroup && (
+                <div className="pixelforge-scroll flex max-h-16 flex-wrap gap-1 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClipPickerGroup(null)
+                      setClipPickerLimit(120)
+                    }}
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                      effectivePickerGroup === null
+                        ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    }`}
+                  >
+                    All ({clips.length})
+                  </button>
+                  {groupedBuckets.map((b) => (
+                    <button
+                      key={b.group || '__ungrouped__'}
+                      type="button"
+                      onClick={() => {
+                        setClipPickerGroup(b.group)
+                        setClipPickerLimit(120)
+                      }}
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                        effectivePickerGroup === b.group
+                          ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
+                          : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      }`}
+                    >
+                      {b.label} ({b.clips.length})
+                    </button>
                   ))}
-            </SelectContent>
-          </Select>
+                </div>
+              )}
+              <div className="pixelforge-scroll max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+                {filteredPickerClips.length === 0 ? (
+                  <p className="py-3 text-center font-mono text-[10px] text-zinc-500">
+                    No clips match &ldquo;{clipSearch}&rdquo;.
+                  </p>
+                ) : hasAnyGroup && effectivePickerGroup === null ? (
+                  visiblePickerBuckets.map((bucket) => (
+                    <div key={bucket.group || '__ungrouped__'} className="space-y-0.5">
+                      <div className="px-1.5 pt-1 font-mono text-[9px] font-semibold uppercase tracking-wider text-teal-400/80">
+                        {bucket.label} ({bucket.clips.length})
+                      </div>
+                      {bucket.clips.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            selectClip(c.id)
+                            setClipPickerOpen(false)
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] transition-colors ${
+                            c.id === activeClip.id
+                              ? 'bg-teal-500/20 text-teal-200'
+                              : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">{c.name}</span>
+                          <span className="shrink-0 text-[10px] text-zinc-500">{c.frames.length}f</span>
+                        </button>
+                      ))}
+                    </div>
+                  ))
+                ) : (
+                  filteredPickerClips.slice(0, clipPickerLimit).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        selectClip(c.id)
+                        setClipPickerOpen(false)
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] transition-colors ${
+                        c.id === activeClip.id
+                          ? 'bg-teal-500/20 text-teal-200'
+                          : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
+                      }`}
+                    >
+                      <span className="truncate">{c.name}</span>
+                      <span className="shrink-0 text-[10px] text-zinc-500">{c.frames.length}f</span>
+                    </button>
+                  ))
+                )}
+                {filteredPickerClips.length > clipPickerLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setClipPickerLimit((n) => n + 120)}
+                    className="w-full rounded border border-zinc-800 bg-zinc-900/80 py-1 font-mono text-[10px] text-teal-300 transition-colors hover:border-teal-500/40 hover:bg-zinc-900"
+                  >
+                    Show 120 more ({filteredPickerClips.length - clipPickerLimit} remaining)
+                  </button>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
           {groupPopover}
           <Tooltip>
             <TooltipTrigger asChild>

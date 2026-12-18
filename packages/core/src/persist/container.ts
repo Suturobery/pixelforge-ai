@@ -22,6 +22,17 @@ import { zipRead, zipVerify, zipWrite, type ZipEntry } from './zip';
 
 export const FORMAT_VERSION = 2 as const;
 
+/** Cache SHA-256 digests for immutable cel PNG buffers across saves. */
+const sha256Cache = new WeakMap<Uint8Array, string>();
+
+async function sha256Cached(data: Uint8Array): Promise<string> {
+  const hit = sha256Cache.get(data);
+  if (hit) return hit;
+  const digest = await sha256Hex(data);
+  sha256Cache.set(data, digest);
+  return digest;
+}
+
 export interface ManifestJson {
   formatVersion: typeof FORMAT_VERSION;
   appVersion: string;
@@ -66,9 +77,19 @@ export async function buildPixelforgeproj(opts: BuildContainerOptions): Promise<
 
   const checksums: Record<string, string> = {};
   const HASH_BATCH = 32;
-  for (let i = 0; i < checksumItems.length; i += HASH_BATCH) {
-    const slice = checksumItems.slice(i, i + HASH_BATCH);
-    const digests = await Promise.all(slice.map((item) => sha256Hex(item.data)));
+  const uncached: { name: string; data: Uint8Array }[] = [];
+  for (const item of checksumItems) {
+    const hit = sha256Cache.get(item.data);
+    if (hit) {
+      checksums[item.name] = hit;
+    } else {
+      checksums[item.name] = ''; // preserve deterministic key insertion order
+      uncached.push(item);
+    }
+  }
+  for (let i = 0; i < uncached.length; i += HASH_BATCH) {
+    const slice = uncached.slice(i, i + HASH_BATCH);
+    const digests = await Promise.all(slice.map((item) => sha256Cached(item.data)));
     for (let j = 0; j < slice.length; j++) {
       checksums[slice[j].name] = digests[j];
     }

@@ -19,6 +19,7 @@ import {
 import { useEditor } from '@/lib/pixelforge/store'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/use-toast'
 import {
   Play,
@@ -30,6 +31,7 @@ import {
   CheckCircle2,
   LayoutGrid,
   Folder,
+  Search,
 } from 'lucide-react'
 import { groupClips, listClipGroups, resolveClipGroup } from '@/lib/pixelforge/clip-groups'
 
@@ -291,17 +293,21 @@ function ClipsContactSheetBody({
   const [showGroundLine, setShowGroundLine] = useState(true)
   const [showBounds, setShowBounds] = useState(false)
   const [groupFilter, setGroupFilter] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [renderLimit, setRenderLimit] = useState(60)
   const groupedBuckets = useMemo(() => groupClips(project.clips), [project.clips])
   const hasAnyGroup = useMemo(() => listClipGroups(project.clips).length > 0, [project.clips])
   const effectiveGroupFilter =
     groupFilter !== null && groupedBuckets.some((b) => b.group === groupFilter) ? groupFilter : null
-  const visibleClips = useMemo(
-    () =>
-      effectiveGroupFilter === null
-        ? project.clips
-        : project.clips.filter((c) => resolveClipGroup(c) === effectiveGroupFilter),
-    [project.clips, effectiveGroupFilter],
-  )
+  const visibleClips = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return project.clips.filter((c) => {
+      if (effectiveGroupFilter !== null && resolveClipGroup(c) !== effectiveGroupFilter) return false
+      if (!q) return true
+      return c.name.toLowerCase().includes(q) || resolveClipGroup(c).toLowerCase().includes(q)
+    })
+  }, [project.clips, effectiveGroupFilter, searchQuery])
+  const pagedClips = useMemo(() => visibleClips.slice(0, renderLimit), [visibleClips, renderLimit])
   const [playing, setPlaying] = useState(true)
 
   const cyclesByClip = useMemo<ClipCycleEntry[]>(
@@ -498,45 +504,70 @@ function ClipsContactSheetBody({
           </Button>
         </div>
 
-        {/* Group Filter Bar (shown when any clip has a group or Group/Name prefix) */}
-        {hasAnyGroup && (
+        {/* Search + Group Filter Bar (keeps 300–1,000+ clip sheets fast & easy to navigate) */}
+        {(hasAnyGroup || project.clips.length > 12) && (
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-0.5">
-            <Folder className="h-3.5 w-3.5 text-teal-400/80" aria-hidden />
-            <button
-              type="button"
-              onClick={() => setGroupFilter(null)}
-              className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
-                effectiveGroupFilter === null
-                  ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
-                  : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-              }`}
-            >
-              All ({project.clips.length})
-            </button>
-            {groupedBuckets.map((b) => (
-              <button
-                key={b.group || '__ungrouped__'}
-                type="button"
-                onClick={() => setGroupFilter(b.group)}
-                className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
-                  effectiveGroupFilter === b.group
-                    ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
-                    : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                }`}
-              >
-                {b.label} ({b.clips.length})
-              </button>
-            ))}
+            {project.clips.length > 12 && (
+              <div className="relative w-48 shrink-0">
+                <Search className="pointer-events-none absolute top-1.5 left-2 h-3.5 w-3.5 text-zinc-500" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value)
+                    setRenderLimit(60)
+                  }}
+                  placeholder={`Search ${project.clips.length} clips…`}
+                  aria-label="Search clips in contact sheet"
+                  className="h-6 border-zinc-800 bg-zinc-900 pl-7 font-mono text-[10px] text-zinc-100 placeholder:text-zinc-500"
+                />
+              </div>
+            )}
+            {hasAnyGroup && (
+              <>
+                <Folder className="h-3.5 w-3.5 text-teal-400/80" aria-hidden />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGroupFilter(null)
+                    setRenderLimit(60)
+                  }}
+                  className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                    effectiveGroupFilter === null
+                      ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
+                      : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                  }`}
+                >
+                  All ({project.clips.length})
+                </button>
+                {groupedBuckets.map((b) => (
+                  <button
+                    key={b.group || '__ungrouped__'}
+                    type="button"
+                    onClick={() => {
+                      setGroupFilter(b.group)
+                      setRenderLimit(60)
+                    }}
+                    className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                      effectiveGroupFilter === b.group
+                        ? 'border-teal-500/60 bg-teal-500/20 text-teal-200'
+                        : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    }`}
+                  >
+                    {b.label} ({b.clips.length})
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
 
-        {/* Clips Comparison Grid — adaptive card min-width so big zooms never squish */}
+        {/* Clips Comparison Grid — adaptive card min-width + windowed pagination so 500+ clips stay instant */}
         <div className="pixelforge-scroll min-h-0 flex-1 overflow-y-auto pr-1">
           <div
             className="grid gap-3"
             style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}px), 1fr))` }}
           >
-            {visibleClips.map((c) => (
+            {pagedClips.map((c) => (
               <ClipSheetCard
                 key={c.id}
                 project={project}
@@ -554,6 +585,19 @@ function ClipsContactSheetBody({
               />
             ))}
           </div>
+          {visibleClips.length > renderLimit && (
+            <div className="mt-3 flex justify-center pb-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setRenderLimit((n) => n + 60)}
+                className="h-7 border-zinc-800 bg-zinc-900 font-mono text-[10px] text-teal-300 hover:border-teal-500/50"
+              >
+                Load 60 more ({visibleClips.length - renderLimit} remaining of {visibleClips.length})
+              </Button>
+            </div>
+          )}
         </div>
 
         <p className="shrink-0 font-mono text-[9px] text-zinc-500">

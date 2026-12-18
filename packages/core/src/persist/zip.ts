@@ -27,6 +27,17 @@ const UTF8_FLAG = 0x0800;
 const METHOD_STORE = 0;
 const METHOD_DEFLATE = 8;
 
+/** Cache CRC-32 for immutable entry byte buffers (e.g. cached cel PNGs). */
+const entryCrcCache = new WeakMap<Uint8Array, number>();
+
+function crc32Cached(data: Uint8Array): number {
+  const hit = entryCrcCache.get(data);
+  if (hit !== undefined) return hit;
+  const val = crc32(data);
+  entryCrcCache.set(data, val);
+  return val;
+}
+
 export interface ZipEntry {
   name: string;
   data: Uint8Array;
@@ -67,7 +78,7 @@ export function zipWrite(entries: ZipEntry[]): Uint8Array {
 
     const nameBytes = enc.encode(entry.name);
     if (nameBytes.length > 0xffff) throw new PersistError('ENCODE_FAILED', 'ZIP entry name too long');
-    const crc = crc32(entry.data);
+    const crc = crc32Cached(entry.data);
     const size = entry.data.length;
 
     const lfh = new Uint8Array(30 + nameBytes.length);

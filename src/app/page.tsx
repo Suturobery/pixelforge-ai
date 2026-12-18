@@ -325,7 +325,11 @@ export default function Home() {
     if (!autosave || !dirty) return
     void docVersion
     let t: ReturnType<typeof setTimeout> | null = null
-    const delay = Math.max(500, autosaveDelay)
+    const clipCount = useEditor.getState().project.clips.length
+    // Large multi-clip projects (100+ clips) use a gentler minimum autosave
+    // debounce so rapid edits never thrash disk writes back-to-back.
+    const minDelay = clipCount >= 100 ? 5000 : 500
+    const delay = Math.max(minDelay, autosaveDelay)
     const run = () => {
       // Defer background autosave during active paint strokes OR animation
       // playback so large multi-clip archives never cause a mid-playback hitch.

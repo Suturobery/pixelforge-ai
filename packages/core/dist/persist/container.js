@@ -24,6 +24,16 @@ const digest_1 = require("./digest");
 const paths_1 = require("./paths");
 const zip_1 = require("./zip");
 exports.FORMAT_VERSION = 2;
+/** Cache SHA-256 digests for immutable cel PNG buffers across saves. */
+const sha256Cache = new WeakMap();
+async function sha256Cached(data) {
+    const hit = sha256Cache.get(data);
+    if (hit)
+        return hit;
+    const digest = await (0, digest_1.sha256Hex)(data);
+    sha256Cache.set(data, digest);
+    return digest;
+}
 async function buildPixelforgeproj(opts) {
     const now = (opts.now ?? new Date()).toISOString();
     const projectBytes = new TextEncoder().encode(JSON.stringify(opts.projectJson));
@@ -39,9 +49,20 @@ async function buildPixelforgeproj(opts) {
     }
     const checksums = {};
     const HASH_BATCH = 32;
-    for (let i = 0; i < checksumItems.length; i += HASH_BATCH) {
-        const slice = checksumItems.slice(i, i + HASH_BATCH);
-        const digests = await Promise.all(slice.map((item) => (0, digest_1.sha256Hex)(item.data)));
+    const uncached = [];
+    for (const item of checksumItems) {
+        const hit = sha256Cache.get(item.data);
+        if (hit) {
+            checksums[item.name] = hit;
+        }
+        else {
+            checksums[item.name] = ''; // preserve deterministic key insertion order
+            uncached.push(item);
+        }
+    }
+    for (let i = 0; i < uncached.length; i += HASH_BATCH) {
+        const slice = uncached.slice(i, i + HASH_BATCH);
+        const digests = await Promise.all(slice.map((item) => sha256Cached(item.data)));
         for (let j = 0; j < slice.length; j++) {
             checksums[slice[j].name] = digests[j];
         }
